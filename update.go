@@ -65,6 +65,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		cmd = m.reportError(msg.err)
 		return m, cmd
+	case configMsg:
+		if msg.err != nil {
+			cmd = m.reportError(msg.err)
+		} else if msg.actions != nil {
+			m.setActions(msg.actions)
+		}
+		m.configStamp = msg.stamp // A mistake is reported once, not at every check
+		return m, tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp))
+	case stateSavedMsg:
+		cmd = m.reportError(msg.err)
+		return m, cmd
+	case startErrorMsg:
+		cmd = m.reportError(msg.err)
+		return m, cmd
 	case toastExpiredMsg:
 		if msg.id == m.toastID { // A newer error restarted the timer
 			m.toast = ""

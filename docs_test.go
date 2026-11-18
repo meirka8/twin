@@ -34,8 +34,8 @@ func isFKey(key string) bool {
 	return len(key) > 1 && key[0] == 'f' && strings.Trim(key[1:], "0123456789") == ""
 }
 
-// shortcutTable renders actions as a Markdown table: the keys of each, its F-keys and what
-// it does.
+// shortcutTable renders actions as a Markdown table: the keys of each, its F-keys, what it
+// does and its name in the config.
 func shortcutTable(actions []action) string {
 	var s strings.Builder
 	row := func(cells ...string) {
@@ -48,8 +48,8 @@ func shortcutTable(actions []action) string {
 		}
 		s.WriteString("\n")
 	}
-	row("Key", "F-key", "Action")
-	row("---", "---", "---")
+	row("Key", "F-key", "Action", "Name")
+	row("---", "---", "---", "---")
 	for _, a := range actions {
 		var keys, fKeys []string
 		for _, k := range a.keys {
@@ -60,7 +60,7 @@ func shortcutTable(actions []action) string {
 				keys = append(keys, label)
 			}
 		}
-		row(strings.Join(keys, " "), strings.Join(fKeys, " "), a.help)
+		row(strings.Join(keys, " "), strings.Join(fKeys, " "), a.help, "`"+a.name+"`")
 	}
 	return s.String()
 }

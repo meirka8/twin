@@ -48,8 +48,7 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 		path := entries[f.cursor]
 		if f.cursor < len(m.favorites) {
 			m.openModal(newConfirmModal(fmt.Sprintf("Remove '%s' from favorites?", path), func(m *model) tea.Cmd {
-				m.favorites = slices.DeleteFunc(slices.Clone(m.favorites), func(p string) bool { return p == path })
-				return nil
+				return m.setFavorites(slices.DeleteFunc(slices.Clone(m.favorites), func(p string) bool { return p == path }))
 			}))
 		} else {
 			m.openModal(newConfirmModal(fmt.Sprintf("Unmount '%s'?", path), func(*model) tea.Cmd {

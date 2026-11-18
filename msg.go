@@ -49,3 +49,20 @@ type driveUnmountedMsg struct {
 type toastExpiredMsg struct {
 	id int
 }
+
+// configMsg reports a check of the config file. actions is nil when the file did not
+// change, and also when it has a mistake: err says which, and the keys stay as they were.
+type configMsg struct {
+	stamp   fileStamp
+	actions []action
+	err     error
+}
+
+type stateSavedMsg struct {
+	err error
+}
+
+// startErrorMsg carries what went wrong reading the config and the state at start.
+type startErrorMsg struct {
+	err error
+}

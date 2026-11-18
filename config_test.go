@@ -1,0 +1,254 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+func TestNormalizeKey(t *testing.T) {
+	for _, tt := range []struct{ key, want string }{
+		{"alt+c", "alt+c"},
+		{"Alt+F5", "alt+f5"},
+		{"shift+CTRL+x", "ctrl+shift+x"},
+		{"ENTER", "enter"},
+		{"Alt+D", "alt+d"}, // Bubble Tea reports Alt+Shift+D as alt+shift+d
+		{"D", "D"},         // A character alone is matched as typed
+		{"shift+q", "Q"},   // Bubble Tea reports Shift and a letter as the capital typed
+		{" ", "space"},
+		{"Shift+Space", "shift+space"},
+		{"alt+PgDown", "alt+pgdown"},
+		{"MediaPlay", "mediaplay"},
+		{"ctrl+ ", "ctrl+space"},
+		{"ctrl+Plus", "ctrl+plus"}, // The keypad's +
+		{"+", "+"},
+		{"alt++", "alt++"},
+		{"super+hyper+meta+shift+alt+ctrl+a", "ctrl+alt+shift+meta+hyper+super+a"},
+	} {
+		if got, err := normalizeKey(tt.key); err != nil || got != tt.want {
+			t.Errorf("normalizeKey(%q) = %q, %v; want %q", tt.key, got, err, tt.want)
+		}
+	}
+	for _, key := range []string{
+		"", "alt+", "cmd+c", "alt+option+x",
+		"escape", "pagedown", "return", "del", "alt+enterr", // Not Bubble Tea's names
+		"shift+1",         // Types "!"
+		"ctrl+א", "alt+ש", // Read as the US-layout letter in Kitty-protocol terminals
+		"capslock", "numlock", "leftshift", "rightalt", // Reported only when a terminal reports every key
+	} {
+		if got, err := normalizeKey(key); err == nil {
+			t.Errorf("normalizeKey(%q) = %q, want an error", key, got)
+		}
+	}
+}
+
+// writeConfig writes content to config.toml in a new directory and returns its path.
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// keysOf returns the keys of the action called name.
+func keysOf(actions []action, name string) []string {
+	i := slices.IndexFunc(actions, func(a action) bool { return a.name == name })
+	return actions[i].keys
+}
+
+func TestConfigKeys(t *testing.T) {
+	for _, tt := range []struct {
+		name, config string
+		want         map[string][]string // Action → its keys; the others keep their defaults
+	}{
+		{"no file", "", nil},
+		{"empty section", "[keys]", nil},
+		{"rebind", `[keys]
+copy = ["ctrl+k", "F5"]`, map[string][]string{"copy": {"ctrl+k", "f5"}}},
+		{"take a key from another action", `[keys]
+copy = ["Alt+D"]`, map[string][]string{"copy": {"alt+d"}, "delete": {"f8"}}},
+		{"unbind", `[keys]
+delete = []`, map[string][]string{"delete": {}}},
+		{"swap", `[keys]
+copy = ["alt+m"]
+move = ["alt+c"]`, map[string][]string{"copy": {"alt+m"}, "move": {"alt+c"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml") // Missing for "no file"
+			if tt.config != "" {
+				path = writeConfig(t, tt.config)
+			}
+			actions, err := loadActions(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range defaultActions() {
+				want, ok := tt.want[d.name]
+				if !ok {
+					want = d.keys
+				}
+				if got := keysOf(actions, d.name); !slices.Equal(got, want) {
+					t.Errorf("%s: keys %q, want %q", d.name, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestConfigPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "/xdg/config")
+	if p, err := configPath(); err != nil || p != "/xdg/config/twin/config.toml" {
+		t.Errorf("with XDG_CONFIG_HOME: %q, %v", p, err)
+	}
+	for _, dir := range []string{"", "relative/config"} { // A relative one is ignored, as the spec says
+		t.Setenv("XDG_CONFIG_HOME", dir)
+		if p, err := configPath(); err != nil || p != filepath.Join(home, ".config/twin/config.toml") {
+			t.Errorf("XDG_CONFIG_HOME=%q: %q, %v", dir, p, err)
+		}
+	}
+}
+
+func TestConfigMistakesChangeNothing(t *testing.T) {
+	for _, tt := range []struct{ name, config, want string }{
+		{"invalid TOML", "[keys", "toml"},
+		{"not a list", `[keys]
+copy = "alt+c"`, "keys.copy"},
+		{"unknown setting", `[theme]
+name = "nord"`, "unknown setting theme"},
+		{"unknown action", `[keys]
+cpy = ["alt+c"]`, `no action is called "cpy"`},
+		{"unknown modifier", `[keys]
+copy = ["cmd+c"]`, `unknown modifier "cmd"`},
+		{"key given twice", `[keys]
+copy = ["ctrl+k"]
+move = ["CTRL+k"]`, "ctrl+k is given to both copy and move"},
+		{"key listed twice", `[keys]
+copy = ["ctrl+k", "Ctrl+k"]`, "listed twice"},
+		{"quit without keys", `[keys]
+quit = []`, "quit must keep a key"},
+		{"quit's keys taken", `[keys]
+copy = ["alt+q", "f10", "ctrl+c"]`, "quit must keep a key"},
+		{"quit on a key that types", `[keys]
+quit = ["shift+q"]`, "Q types into the quick search"},
+		{"space", `[keys]
+select = ["space"]`, "space types into the quick search"},
+		{"a keypad key that types", `[keys]
+copy = ["plus"]`, "plus types into the quick search"},
+		{"a key of the pane", `[keys]
+preview = ["Enter"]`, "enter moves around the pane"},
+		{"unknown key name", `[keys]
+copy = ["escape"]`, `unknown key "escape"`},
+		{"two mistakes", `[keys]
+cpy = []
+mve = []`, `no action is called "mve"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, tt.config)
+			actions, err := loadActions(path)
+			if err == nil || actions != nil {
+				t.Fatalf("got %d actions, error %v; want no actions and an error", len(actions), err)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q does not say %q", err, tt.want)
+			}
+			for _, line := range strings.Split(err.Error(), "\n") {
+				if !strings.HasPrefix(line, path+": ") {
+					t.Errorf("error line %q does not name the file", line)
+				}
+			}
+		})
+	}
+}
+
+func TestUnknownSectionIsOneMistake(t *testing.T) {
+	_, err := loadActions(writeConfig(t, "[theme]\nname = \"nord\"\naccent = 1"))
+	if err == nil || strings.Count(err.Error(), "\n") != 0 || !strings.HasSuffix(err.Error(), "unknown setting theme") {
+		t.Fatalf("error %q, want one line about the theme section", err)
+	}
+}
+
+func TestInitWatchesTheConfig(t *testing.T) {
+	defer func(d time.Duration) { configPollInterval = d }(configPollInterval)
+	configPollInterval = 0
+
+	m := newTestModel(t, t.TempDir(), t.TempDir())
+	m.configPath = writeConfig(t, "[keys]\ncopy = [\"ctrl+k\"]") // Written after Twin started
+	batch, ok := m.Init()().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("Init returned a single command")
+	}
+	for _, cmd := range batch {
+		if msg, ok := cmd().(configMsg); ok {
+			if next, _ := m.Update(msg); next.(model).keymap["ctrl+k"].name != "copy" {
+				t.Fatal("the config check started by Init did not apply the file")
+			}
+			return
+		}
+	}
+	t.Fatal("Init does not watch the config file")
+}
+
+func TestConfigReloadsWhenItChanges(t *testing.T) {
+	defer func(d time.Duration) { configPollInterval = d }(configPollInterval)
+	configPollInterval = 0
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	m := newTestModel(t, t.TempDir(), t.TempDir())
+	m.configPath, m.configStamp = path, stampOf(path)
+	// check runs one check of the config file, as Init and every configMsg schedule it.
+	check := func(m model) model {
+		t.Helper()
+		msg := watchConfigCmd(m.configPath, m.configStamp)()
+		next, cmd := m.Update(msg)
+		if cmd == nil {
+			t.Fatal("no next check scheduled")
+		}
+		return next.(model)
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if m = check(m); m.keymap["alt+c"].name != "copy" {
+		t.Fatal("no config file: Alt+C does not copy")
+	}
+
+	write(`[keys]
+copy = ["ctrl+k"]`)
+	m = check(m)
+	if m.keymap["ctrl+k"].name != "copy" || m.keyOf("copy") != "ctrl+k" {
+		t.Fatalf("after the change, ctrl+k runs %q and copy is on %q", m.keymap["ctrl+k"].name, m.keyOf("copy"))
+	}
+	if _, ok := m.keymap["alt+c"]; ok {
+		t.Fatal("Alt+C still bound after copy was moved to Ctrl+K")
+	}
+
+	write(`[keys]
+copy = ["cmd+k"]`) // A mistake: reported once, and the keys stay
+	m = check(m)
+	if m.toast == "" || len(m.errLog) != 1 || m.keymap["ctrl+k"].name != "copy" {
+		t.Fatalf("mistake: toast %q, log %v, ctrl+k runs %q", m.toast, m.errLog, m.keymap["ctrl+k"].name)
+	}
+	if m = check(m); len(m.errLog) != 1 {
+		t.Fatalf("the same mistake was reported again: %v", m.errLog)
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if m = check(m); m.keymap["alt+c"].name != "copy" {
+		t.Fatal("config file removed: Alt+C does not copy again")
+	}
+}
