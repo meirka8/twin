@@ -185,20 +185,3 @@ The flow for a roadmap item: `architect` plans → the user settles its open que
 engineer builds each step (independent steps in parallel, each in its own worktree) →
 `go-reviewer`, plus `safety-auditor` when files are written, moved or deleted → `qa-driver` →
 fixes → `docs-keeper` → commit. Small fixes skip the architect; nothing skips the review.
-
-## CVC (Continuity/Version Context) MCP
-
-If the `cvc` MCP server is installed and available (tools named `mcp__cvc__*`), use it to track
-reasoning across the session:
-
-- Call `mcp__cvc__get_context` for a file before editing it, to see whether it's clean or has an
-  outstanding dirty/patch state from a prior session.
-- After completing a non-trivial reasoning step, investigation, or fix, call
-  `mcp__cvc__commit_thought` with the task, your reasoning (including what you ruled out and
-  why), and the response/action taken. Do this especially when the fix wasn't obvious from
-  reading the current code alone (e.g. required digging through `git log`/`git blame`/merge
-  history), so the "why" is preserved for future sessions.
-- Use `mcp__cvc__read_history` when picking up unfamiliar or in-progress work to see what
-  reasoning already happened before re-deriving it.
-- If the `cvc` MCP tools are not present in the tool list, skip this section entirely — do not
-  attempt to install or configure it unprompted.
