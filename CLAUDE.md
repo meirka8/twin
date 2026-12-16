@@ -140,6 +140,12 @@ responsibility rather than by feature:
   `pane.boxSize()` the size on screen, `pane.listRows()` the entries it shows (PgUp/PgDn move
   by that).
 - `styles.go` — all `lipgloss.Style` definitions used by `view.go`.
+- `git.go` — git status for the panes (not yet shown; Phase 2 wires it into the view):
+  `newGitCache()` (owned by the model) runs `git status --porcelain=v2 -z` once per repo root
+  inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /
+  `marks` / `dirMark` turn it into per-entry marks. Browsed repositories are untrusted: read
+  the "Trust" comment before changing how git is run — repo-scope filters are pinned, no
+  fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status.
 - `utils.go` — small pure helpers (`fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`).
 
