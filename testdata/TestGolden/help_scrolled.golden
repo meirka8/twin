@@ -1,9 +1,9 @@
 ╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
 │ Help                                 ││ ..                                   │
-│                 mode (size, age,     ││ 2025                          -   2d │
-│                 permissions) and     ││ notes.txt                    10   2d │
-│                 Brief mode (names in ││                                      │
-│                 columns)             ││                                      │
+│                 columns)             ││ 2025                          -   2d │
+│ Ctrl+R          Read the active      ││ notes.txt                    10   2d │
+│                 pane's directory and ││                                      │
+│                 its git status again ││                                      │
 │                                      ││                                      │
 │ Favorites and drives                 ││                                      │
 │ Alt+F           Favorites and drives ││                                      │

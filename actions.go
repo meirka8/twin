@@ -58,6 +58,7 @@ func defaultActions() []action {
 		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", group: groupPanes, keys: []string{"alt+o"}, enabled: onDirectory, needs: "a directory under the cursor", run: (*model).openInOther},
 		{name: "error_log", title: "Log", help: "Error log", group: groupTwin, keys: []string{"alt+l"}, run: opens(logModal{})},
 		{name: "listing_mode", title: "Brief/Full", help: "Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns)", group: groupPanes, keys: []string{"alt+t"}, run: (*model).toggleListingMode},
+		{name: "reread", title: "Reread", help: "Read the active pane's directory and its git status again", group: groupPanes, keys: []string{"ctrl+r"}, run: (*model).reread},
 	}
 }
 
@@ -176,7 +177,15 @@ func opens(md modal) func(*model) tea.Cmd {
 
 func (m *model) quit() tea.Cmd {
 	m.quitting = true
+	m.stopWatching() // Its goroutine and the command waiting on it end now
 	return tea.Quit
+}
+
+// reread reads the active pane's directory again, and its git status; a directory that is
+// gone takes the pane up to the nearest one left. Changes the watcher misses (another
+// machine writing to an NFS share, a watcher that could not start) show this way.
+func (m *model) reread() tea.Cmd {
+	return m.activePane().refreshCmd("")
 }
 
 func (m *model) switchPane() tea.Cmd {
@@ -196,6 +205,9 @@ func (m *model) preview() tea.Cmd {
 func (m *model) transfer(move bool) tea.Cmd {
 	p, dst := m.activePane(), m.inactivePane()
 	if err := localOnly(transferAction(move), p.source, dst.source); err != nil {
+		return m.reportError(err)
+	}
+	if err := p.checkSelection(transferAction(move)); err != nil {
 		return m.reportError(err)
 	}
 	files := p.targets()
@@ -226,15 +238,44 @@ func (m *model) deleteTargets() tea.Cmd {
 	if err := localOnly("Delete", p.source); err != nil {
 		return m.reportError(err)
 	}
-	src, dir, files := p.source, p.path, p.targets()
-	prompt := fmt.Sprintf("Delete %d items?", len(files))
-	if len(files) == 1 {
-		prompt = fmt.Sprintf("Delete %s?", files[0].Name)
+	if err := p.checkSelection("Delete"); err != nil {
+		return m.reportError(err)
 	}
-	m.openModal(newConfirmModal(prompt, func(m *model) tea.Cmd {
+	src, dir, files := p.source, p.path, p.targets()
+	m.openModal(newConfirmModal(deletePrompt(files), func(m *model) tea.Cmd {
 		m.activePane().selected = make(map[string]fileID) // Clear selection
 		return deleteFilesCmd(src, dir, files)
 	}))
+	return nil
+}
+
+// deletePrompt asks whether to delete files, saying when a folder goes with everything in
+// it. A symlink to a folder is only the link.
+func deletePrompt(files []file) string {
+	folders := 0
+	for _, f := range files {
+		if f.IsDir && !f.IsSymlink {
+			folders++
+		}
+	}
+	switch {
+	case len(files) == 1 && folders == 1:
+		return fmt.Sprintf("Delete folder %s and everything in it?", files[0].Name)
+	case len(files) == 1:
+		return fmt.Sprintf("Delete %s?", files[0].Name)
+	case folders == 1:
+		return fmt.Sprintf("Delete %d items, 1 of them a folder with everything in it?", len(files))
+	case folders > 1:
+		return fmt.Sprintf("Delete %d items, %d of them folders with everything in them?", len(files), folders)
+	}
+	return fmt.Sprintf("Delete %d items?", len(files))
+}
+
+// checkSelection refuses action while the selection is lost (see pane.selectionLost).
+func (p *pane) checkSelection(action string) error {
+	if p.selectionLost {
+		return fmt.Errorf("%s: the selection changed on disk; select again", action)
+	}
 	return nil
 }
 

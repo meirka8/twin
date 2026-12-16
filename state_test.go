@@ -225,7 +225,8 @@ func TestStartReportsMistakes(t *testing.T) {
 	if m.keymap["alt+c"].name != "copy" {
 		t.Error("a config with a mistake changed the keys")
 	}
-	m.configPath = "" // Init would also start watching it, which send would wait on forever
+	m.configPath = ""  // Init would also start watching it, which send would wait on forever
+	m.newWatcher = nil // And the panes' directories, the same
 	if m = send(t, m, m.Init()()); len(m.errLog) != 2 {
 		t.Errorf("Init logged %v, want one entry per mistake", m.errLog)
 	}
@@ -270,7 +271,8 @@ func TestStateFixedWhileTwinRunsKeepsItsFavorites(t *testing.T) {
 	if !m.stateUnread {
 		t.Fatal("an unreadable state file is not noted")
 	}
-	m.configPath = "" // Init would also start watching it, which send would wait on forever
+	m.configPath = ""  // Init would also start watching it, which send would wait on forever
+	m.newWatcher = nil // And the panes' directories, the same
 	m = send(t, send(t, m, tea.WindowSizeMsg{Width: 84, Height: 28}), m.Init()())
 
 	path := filepath.Join(stateDir, "state.json")

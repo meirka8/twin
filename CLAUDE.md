@@ -224,6 +224,19 @@ responsibility rather than by feature:
   padding in `Width`/`Height`: `pane.width`/`height` are the content size inside the border,
   `pane.boxSize()` the size on screen, `pane.listRows()` the entries it shows, the whole content height (PgUp/PgDn move
   by that).
+- `watch.go` — auto-refresh of the panes. One shared `dirWatcher` (`fsWatcher` on fsnotify;
+  tests use fakes) watches each shown local directory once, not recursively. After each
+  installed listing `retargetWatch` sets the watched directories through a numbered command
+  (`watchSetMsg`; an older number is ignored, since commands finish in any order). Events reach
+  `Update` through `watchNextCmd`, a Cmd loop that blocks on the watcher's channel after a 50 ms
+  collection window, so a storm is one `watchEventsMsg`. Each pane has a `watchBurst`: a reload
+  runs `watchQuiet` (200 ms) after the last event and at most every `watchEvery` (1 s) during a
+  burst, timed by `m.watchTick` (`tea.Tick`, replaced in tests), and goes through `refreshCmd`;
+  `pane.pending` stops a reload being asked while one is in flight. During a burst the git
+  status is read at most every `watchGitEvery` (5 s): the other reloads set `keepGit`, which
+  keeps the cached status. Failures (no inotify, the watch limit) are reported once.
+  `[view] watch` (`viewConfig.watchOn`, default true) starts and stops it live. `newModel` has
+  no watcher, so tests never start one. Ctrl+R (`reread`) is the manual path.
 - `theme.go` — a `palette` of semantic colours (`tokens()` names them for `[theme.colors]`), the
   built-in `themes` in a dark and a light mode, and `themeConfig` (`[theme]`: `name`, `mode`,
   `colors`, parsed by `check`). `themeConfig.pick` chooses the palette for the terminal's colour
@@ -274,6 +287,13 @@ responsibility rather than by feature:
 - Text from the filesystem, errors or files is drawn only through `safeText` / `safePreview`
   (`utils.go`) at the drawing boundary, never changed in the model or in the paths operations
   use. `TestHostileNamesRenderInert` must cover any new draw site.
+- A target set that was a selection never silently becomes the cursor entry. When a reload
+  leaves no selected file as it was, `pane.selectionLost` is set and `checkSelection` makes
+  copy, move and delete refuse; only moving the cursor to another entry, Insert or showing
+  another directory clears it (Esc and keys that move nothing do not). `applyListing` also
+  returns `replaced` when the directory itself is a different one (its `fileID` changed): the
+  cursor goes to the top, the selection is dropped and the change is logged.
+  `deletePrompt` words the delete question (folder, count of folders, a symlink is a link).
 - Errors go through `m.reportError(err)`, which appends to the error log (Alt+L) and shows
   a status-bar toast; return the command it gives back so the toast expires. Never drop an
   error or store it without reporting it.

@@ -1778,3 +1778,204 @@ func TestCopyPathNoticeKeepsTheName(t *testing.T) {
 		t.Errorf("status bar on 30 columns: %q", bar)
 	}
 }
+
+// replaceFile puts a new file at path, as an editor or a build does: written aside and
+// renamed over it, so that it is another file under the same name.
+func replaceFile(t *testing.T, path string) {
+	t.Helper()
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A reload that leaves nothing of the selection never lets copy, move or delete fall back
+// on the entry under the cursor, which the user did not choose; a key in the pane, or
+// Insert, ends that.
+func TestLostSelectionIsNeverTheCursorEntry(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	writeFiles(t, dir, "", "a.o", "b.o")
+	mkdirs(t, dir, "precious")
+	writeFiles(t, filepath.Join(dir, "precious"), "", "keep")
+	m := newTestModel(t, dir, other)
+	m = send(t, cursorTo(t, m, "a.o"), press(tea.KeyInsert))
+	m = send(t, m, press(tea.KeyInsert)) // b.o
+	replaceFile(t, filepath.Join(dir, "a.o"))
+	replaceFile(t, filepath.Join(dir, "b.o"))
+	m = reload(t, m, "")
+	m = cursorTo(t, m, "precious")
+	if len(m.leftPane.selected) != 0 || !m.leftPane.selectionLost {
+		t.Fatalf("selection %v, lost %v", m.leftPane.selected, m.leftPane.selectionLost)
+	}
+	logged := len(m.errLog)
+	for _, k := range []rune{tea.KeyF5, tea.KeyF6, tea.KeyF8} {
+		m = send(t, m, press(k))
+		if top(m) != nil {
+			t.Fatalf("F%d opened %T", k-tea.KeyF1+1, top(m))
+		}
+	}
+	if len(m.errLog) != logged+3 || !strings.Contains(m.errLog[logged].text, "the selection changed on disk; select again") {
+		t.Errorf("log %v", m.errLog[logged:])
+	}
+	if _, err := os.Stat(filepath.Join(dir, "precious", "keep")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(other, "precious")); err == nil {
+		t.Fatal("precious was copied or moved")
+	}
+
+	// Moving the cursor ends it: F8 then asks about the entry under the cursor.
+	m = send(t, m, press(tea.KeyUp))
+	m = send(t, cursorTo(t, m, "precious"), press(tea.KeyF8))
+	if c, ok := top(m).(confirmModal); !ok || !strings.Contains(c.prompt, "precious") {
+		t.Errorf("after a key in the pane, F8 opened %#v", top(m))
+	}
+	m = send(t, m, key('n'))
+
+	// So does Insert; and a reload that keeps part of the selection loses nothing.
+	m.leftPane.selectionLost = true
+	m = send(t, cursorTo(t, m, "a.o"), press(tea.KeyInsert))
+	m = send(t, m, press(tea.KeyInsert))
+	if m.leftPane.selectionLost || len(m.leftPane.selected) != 2 {
+		t.Fatalf("after Insert: lost %v, selected %v", m.leftPane.selectionLost, m.leftPane.selected)
+	}
+	replaceFile(t, filepath.Join(dir, "a.o"))
+	if m = reload(t, m, ""); m.leftPane.selectionLost || len(m.leftPane.selected) != 1 {
+		t.Errorf("part of the selection left: lost %v, selected %v", m.leftPane.selectionLost, m.leftPane.selected)
+	}
+}
+
+// A directory replaced under the pane (here by a symlink to another one) is a new
+// location: the cursor does not stay on a file of the same name there, and the selection
+// is dropped, with a report.
+func TestDirectoryReplacedUnderThePane(t *testing.T) {
+	parent, elsewhere := t.TempDir(), t.TempDir()
+	dir := filepath.Join(parent, "d")
+	mkdirs(t, parent, "d")
+	writeFiles(t, dir, "", "notes.txt", "other.txt")
+	writeFiles(t, elsewhere, "precious", "notes.txt", "other.txt")
+	m := newTestModel(t, dir, t.TempDir())
+	m = send(t, cursorTo(t, m, "other.txt"), press(tea.KeyInsert))
+	m = cursorTo(t, m, "notes.txt")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, dir); err != nil {
+		t.Fatal(err)
+	}
+	m = send(t, m, ctrl('r'))
+	if m.leftPane.cursor != 0 || len(m.leftPane.selected) != 0 || !m.leftPane.selectionLost {
+		t.Errorf("cursor %d, selected %v", m.leftPane.cursor, m.leftPane.selected)
+	}
+	if last := m.errLog[len(m.errLog)-1].text; !strings.Contains(last, dir+" is now a different directory") {
+		t.Errorf("reported %q", last)
+	}
+	m = send(t, m, press(tea.KeyF8))
+	if top(m) != nil {
+		t.Errorf("F8 opened %#v", top(m))
+	}
+	if readFile(t, filepath.Join(elsewhere, "notes.txt")) != "precious" {
+		t.Error("the other directory's file changed")
+	}
+}
+
+func TestDeletePrompt(t *testing.T) {
+	f := file{Name: "a.txt"}
+	d := file{Name: "src", IsDir: true}
+	l := file{Name: "link", IsDir: true, IsSymlink: true}
+	for _, c := range []struct {
+		files []file
+		want  string
+	}{
+		{[]file{f}, "Delete a.txt?"},
+		{[]file{d}, "Delete folder src and everything in it?"},
+		{[]file{l}, "Delete link?"},
+		{[]file{f, l}, "Delete 2 items?"},
+		{[]file{f, d}, "Delete 2 items, 1 of them a folder with everything in it?"},
+		{[]file{d, d, f}, "Delete 3 items, 2 of them folders with everything in them?"},
+	} {
+		if got := deletePrompt(c.files); got != c.want {
+			t.Errorf("deletePrompt(%v) = %q, want %q", c.files, got, c.want)
+		}
+	}
+}
+
+// Only a key that puts the cursor on another entry ends a lost selection: Esc (to dismiss
+// the toast), Right in Full mode, Home at the top or Backspace with no search leave the
+// cursor where it was, and F6 still refuses; Down then moves the entry it lands on.
+func TestLostSelectionNeedsTheCursorToMove(t *testing.T) {
+	lost := func(t *testing.T) (model, string, string) {
+		t.Helper()
+		dir, other := t.TempDir(), t.TempDir()
+		writeFiles(t, dir, "", "a.o", "b.o")
+		mkdirs(t, dir, "precious")
+		m := newTestModel(t, dir, other)
+		m = send(t, cursorTo(t, m, "a.o"), press(tea.KeyInsert))
+		m = send(t, m, press(tea.KeyInsert))
+		replaceFile(t, filepath.Join(dir, "a.o"))
+		replaceFile(t, filepath.Join(dir, "b.o"))
+		m = cursorTo(t, reload(t, m, ""), "precious")
+		if !m.leftPane.selectionLost {
+			t.Fatal("selection not lost")
+		}
+		return m, dir, other
+	}
+	for _, c := range []struct {
+		name string
+		keys []tea.KeyPressMsg
+	}{
+		{"esc", []tea.KeyPressMsg{press(tea.KeyEscape)}},
+		{"right in full mode", []tea.KeyPressMsg{press(tea.KeyRight)}},
+		{"backspace without a search", []tea.KeyPressMsg{press(tea.KeyBackspace)}},
+		{"home then back", []tea.KeyPressMsg{press(tea.KeyHome), press(tea.KeyDown)}}, // Back on precious: still, it moved
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, dir, other := lost(t)
+			for _, k := range c.keys {
+				m = send(t, m, k)
+			}
+			moved := c.name == "home then back"
+			m = send(t, m, press(tea.KeyF6))
+			_, err := os.Lstat(filepath.Join(other, "precious"))
+			if moved != (err == nil) {
+				t.Errorf("precious moved: %v, want %v (log %v)", err == nil, moved, m.errLog)
+			}
+			if !moved {
+				if _, err := os.Stat(filepath.Join(dir, "precious")); err != nil {
+					t.Error(err)
+				}
+				if last := m.errLog[len(m.errLog)-1].text; !strings.Contains(last, "select again") {
+					t.Errorf("F6 not refused: %q", last)
+				}
+			}
+		})
+	}
+	t.Run("home at the top", func(t *testing.T) {
+		m, _, _ := lost(t)
+		m.leftPane.cursor = 0
+		m = send(t, m, press(tea.KeyHome))
+		if !m.leftPane.selectionLost {
+			t.Error("Home at the top ended the lost selection")
+		}
+	})
+	t.Run("down", func(t *testing.T) {
+		m, dir, other := lost(t)
+		m = send(t, m, press(tea.KeyDown)) // On a.o
+		m = send(t, m, press(tea.KeyF6))
+		if _, err := os.Lstat(filepath.Join(other, "a.o")); err != nil {
+			t.Errorf("a.o not moved after Down: %v, log %v", err, m.errLog)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "precious")); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("quick search jump", func(t *testing.T) {
+		m, _, _ := lost(t)
+		if m = send(t, m, key('b')); m.leftPane.selectionLost {
+			t.Error("a quick-search jump to b.o did not end the lost selection")
+		}
+	})
+}

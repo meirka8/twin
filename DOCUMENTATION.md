@@ -113,7 +113,8 @@ the item count goes first, then the size.
 nothing the repository configures: a repository's own filters, fsmonitor and transports are
 turned off for the run, so entering a cloned archive cannot start its programs. The status is
 read once per repository and kept, and read again when a pane reloads or enters the
-repository. If git is missing, or fails in a repository, the header just has no branch; a
+repository. During a burst of changes (see [Refreshing](#refreshing-the-panes)) it is read at
+most every 5 seconds, and always once the burst settles. If git is missing, or fails in a repository, the header just has no branch; a
 failure is written to the [error log](#errors) once per repository, not at every reload. Twin
 never writes to the repository (`git status` runs with `--no-optional-locks`).
 
@@ -166,6 +167,7 @@ action as in the last column.
 | `Alt+O` | | Open the directory under the cursor in the other pane | `open_in_other` |
 | `Alt+L` | | Error log | `error_log` |
 | `Alt+T` | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
+| `Ctrl+R` | | Read the active pane's directory and its git status again | `reread` |
 <!-- end of shortcuts -->
 
 ### Command palette
@@ -210,6 +212,24 @@ ignoring case; if there is none, to the first entry that contains the query's ch
 order (`cmg` finds `commands.go`). Backspace deletes the last character of the query. Esc,
 ↑/↓, PgUp/PgDn and Enter clear the query.
 
+## Refreshing the panes
+
+A pane showing a local directory reads it again when the directory changes: a file that is
+created, removed, renamed or written appears in the listing without a key. Twin reloads 200 ms
+after the changes settle, and at most once a second while they keep coming, so a build writing
+into the directory shows progress without flicker. The watch is not recursive: a change inside
+a subfolder does not reload the pane, though the folder's own entry updates when the folder
+itself changes. The cursor stays on its file, as after any reload.
+
+Ctrl+R (`reread`) reads the active pane and its git status again. Use it for what the watcher
+cannot see: changes made on an NFS or FUSE mount by another machine, a drive that was
+unmounted, or a watcher that failed.
+
+If the watcher cannot start, or the system's limit of inotify watches is reached, Twin says so
+once in the [error log](#errors); the message names `sysctl fs.inotify.max_user_watches`, the
+limit to raise. Panes then refresh only on Ctrl+R and after Twin's own operations.
+`[view] watch = false` turns the watching off (see [Configuration](#configuration)).
+
 ## Working with files
 
 ### Which files an operation acts on
@@ -223,6 +243,14 @@ The selection is dropped when the pane goes to another directory, and when its d
 longer be read. A reload of the same directory keeps it, also after a file was edited or its
 permissions changed. A selected file that another program replaced (deleted and created again
 under the same name) or removed is deselected, and the error log says how many.
+
+If a reload leaves none of the selected files as they were (every one changed on disk or is
+gone), Copy, Move and Delete refuse with `the selection changed on disk; select again`, rather
+than act on the entry under the cursor. Moving the cursor to another entry (quick search included), Insert, or opening another directory ends the refusal.
+
+If the directory a pane shows is replaced (deleted and created again, swapped for a symlink to
+elsewhere, or mounted over), the next reload treats it as a new directory: the cursor goes to the
+top, the selection is dropped and the error log says `PATH is now a different directory`.
 
 Each file is checked again right before Copy, Move or Delete acts on it. One that changed since
 the pane listed it is refused with `NAME changed since it was listed; reload (or re-enter the
@@ -314,7 +342,9 @@ Known limits of the copy engine:
 
 ### Delete
 
-Alt+D (F8) asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. `y` deletes; `n` or Esc
+Alt+D (F8) asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. For a folder it asks `Delete
+folder NAME and everything in it?`, and for several items it says how many are folders. A
+symbolic link to a folder counts as a link: only the link is deleted. `y` deletes; `n` or Esc
 cancels. **Deleting is permanent**: there is no trash and no undo yet. Directories are deleted
 with everything in them. A symbolic link is removed itself, never what it points to. Each file
 that cannot be deleted is its own line in the error log, and the others are still deleted. After
@@ -394,6 +424,7 @@ switch_pane = ["tab", "ctrl+w"]
 mode = "brief"                   # Both panes start in Brief mode
 columns = ["size", "age"]        # Full mode shows only these, in this order
 icons = "none"                   # Names without icons
+watch = false                    # Panes refresh only on Ctrl+R
 ```
 
 - Each line names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
@@ -421,6 +452,9 @@ icons = "none"                   # Names without icons
   none. An unknown or repeated column is an error. Narrow panes still drop columns from the right.
 - `[view] git` is `true` (the default) or `false`. `false` never starts git, and hides the git
   column and the branch in the header. It applies as soon as the file is saved.
+- `[view] watch` is `true` (the default) or `false`. `false` stops watching the panes'
+  directories; `true` starts again. It applies as soon as the file is saved. See
+  [Refreshing the panes](#refreshing-the-panes).
 - `[view] icons` is `"auto"` (the default), `"nerd"` or `"none"`. Icons are Nerd Font glyphs, so
   the terminal's font must have them. `auto` shows icons on kitty, WezTerm and Ghostty, which
   come with the Nerd Font symbols; Twin detects them from `TERM`, `TERM_PROGRAM`,
@@ -588,6 +622,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
   `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the
   numeric uid.
+- NFS, FUSE and other network mounts may not report changes made elsewhere; press Ctrl+R.
+- While a copy runs, a listing of the destination may briefly show its `.twin-copy-*`
+  temporary files.
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
 
@@ -630,6 +667,7 @@ the list showing.
 | `msg.go` | The message types |
 | `fs.go` | Local filesystem helpers: reading a directory, the copy/move plan, drives |
 | `copy.go` | The copy engine: copying and moving a planned batch, placing files, free space, cleanup |
+| `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
 | `state.go` | Saving and reading the state: favorites and the right pane's directory |
 | `view.go`, `styles.go` | Rendering and its styles |
