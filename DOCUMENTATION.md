@@ -44,6 +44,10 @@ it was in when Twin last quit, or in the current directory if that one is gone (
   follows the freshness. The permissions are written as in `ls -l`. The columns drop from the
   right as the pane narrows: permissions first, then age, then size (a column for git status is
   reserved and not drawn yet).
+- **Icons.** A name may have an icon in front of it, by what the entry is: a directory, a link,
+  an executable, or a file by its name or extension. An icon takes 2 cells (the glyph and a
+  space). When the pane narrows, the columns drop to leave room for the name and never for the
+  icon. See `[view] icons` in the [configuration](#configuration).
 - **Brief mode.** Names only, in 1 to 3 columns of at least 16 cells, filled down and then
   across. Alt+T switches the active pane between Full and Brief (`listing_mode`). A terminal
   without the keyboard protocol sends Alt+T as Esc then `t`; GNOME Terminal with its menu bar
@@ -294,6 +298,7 @@ switch_pane = ["tab", "ctrl+w"]
 [view]
 mode = "brief"                   # Both panes start in Brief mode
 columns = ["size", "age"]        # Full mode shows only these, in this order
+icons = "none"                   # Names without icons
 ```
 
 - Each line names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
@@ -319,6 +324,12 @@ columns = ["size", "age"]        # Full mode shows only these, in this order
 - `[view] columns` lists the Full mode columns after the name, which is always first and cannot
   be listed: `"git"`, `"size"`, `"age"` and `"perms"`. Left out, all show; an empty list shows
   none. An unknown or repeated column is an error. Narrow panes still drop columns from the right.
+- `[view] icons` is `"auto"` (the default), `"nerd"` or `"none"`. Icons are Nerd Font glyphs, so
+  the terminal's font must have them. `auto` shows icons on kitty, WezTerm and Ghostty, which
+  come with the Nerd Font symbols; Twin detects them from `TERM`, `TERM_PROGRAM`,
+  `KITTY_WINDOW_ID`, `WEZTERM_PANE` and `GHOSTTY_RESOURCES_DIR`, so a tmux or screen session
+  started inside one of them counts too. `nerd` always shows icons. `none` never does: names
+  stand alone, the ASCII mode. Any other value is an error.
 - `left` and `right` stay with the pane (they move a column in Brief mode), so binding them is
   an error: a config that does so leaves the default keys until it is fixed.
 - A mistake is reported in the error log, and the whole file is then ignored, so the keys stay
@@ -397,6 +408,28 @@ What the terminal can show:
   bold, selected entries are underlined, and the active pane has a double border. `[theme.colors]`
   is not used, and the log says so as above.
 
+With `ls_colors = true` in `[theme]` (off by default), names take their colours from the
+`LS_COLORS` variable, as GNU `ls` draws them:
+
+```toml
+[theme]
+ls_colors = true
+```
+
+- Twin reads the file types `fi di ln or pi so bd cd su sg ex tw ow st` and the `*suffix` entries
+  (`*.tar=01;31`). The last matching suffix in the variable wins. Case matters only between
+  entries that differ by case alone and have different colours (`*.Z` and `*.z`); otherwise a
+  suffix matches in any case.
+- `ex`, `su`, `sg`, `tw`, `ow`, `st` and `or` with an empty value, `0` or `00` are not set: the
+  file takes the next rule, as in `ls`.
+- A kind of entry that `LS_COLORS` does not mention keeps the theme's colour. A selected entry
+  keeps the theme's `selected` colour.
+- On the cursor row an `LS_COLORS` colour stays only at a contrast of 3:1 against the cursor,
+  otherwise the name takes `cursor.fg`. Of the style only bold carries over.
+- `mono`, and a terminal with no colour, ignore `LS_COLORS`.
+- An entry Twin cannot read is skipped without a message, as `ls` does. A change to the setting
+  applies within two seconds; Twin reads the variable once, at start.
+
 On the cursor row, an entry keeps its own colour (directory, executable, link) only where it
 reads on the cursor's background, with a contrast of at least 3:1; otherwise its name takes the
 `cursor.fg` colour. A selected entry under the cursor is bold and underlined. On a 16-colour
@@ -448,6 +481,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - Delete is permanent; there is no trash and no undo.
 - Copy and move show no progress and cannot be cancelled.
 - The config file sets the keys, the theme and the view so far.
+- `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
+- Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
+  terminal may keep them on; set `icons = "none"` there.
 
 ## Under the hood
 

@@ -243,7 +243,8 @@ func TestToggleModeKeepsTheCursorInView(t *testing.T) {
 }
 
 // Every row of a pane is exactly as wide as the pane, in either mode, however long or
-// wide the names: a longer one would wrap in the border.
+// wide the names, with icons or without, in LS_COLORS or the theme's colours: a longer one
+// would wrap in the border.
 func TestRowsNeverWrap(t *testing.T) {
 	names := []string{
 		"a file name that is much longer than any pane it could be listed in.tar.gz",
@@ -251,32 +252,40 @@ func TestRowsNeverWrap(t *testing.T) {
 		"とても長い日本語のファイル名がここにありますとても長い日本語のファイル名.txt",
 		"🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉 party.md",
 		"x",
+		"Makefile",
+		"run.sh",
 	}
-	l := listing{now: goldenNow(), columns: columnNames}
-	for _, st := range []styles{newStyles(palette{}, true), newStyles(themes[defaultTheme].dark, false)} {
+	lsColored := newStyles(themes[defaultTheme].dark, false)
+	lsColored.ls = parseLSColors(dircolorsFixture(t))
+	for _, st := range []styles{newStyles(palette{}, true), newStyles(themes[defaultTheme].dark, false), lsColored} {
 		for _, mode := range []listingMode{listingFull, listingBrief} {
-			for width := range 70 {
+			for step := range 140 { // Every width, without icons and with them
+				width, l := step/2, listing{now: goldenNow(), columns: columnNames, icons: step%2 == 1}
 				p := newPane(0, localFS{}, "/d")
 				p.width, p.height, p.mode = width, 8, mode
 				for i, n := range names {
 					p.files = append(p.files, file{Name: n, Path: "/d/" + n, ModTime: goldenTime, Size: int64(i) << 20, Mode: 0o644})
 				}
+				p.files = append(p.files,
+					file{Name: "a directory with a long name", Path: "/d/dir", IsDir: true, Mode: fs.ModeDir | 0o777, ModTime: goldenTime},
+					file{Name: "dangling link", Path: "/d/link", IsSymlink: true, BrokenLink: true, Mode: fs.ModeSymlink | 0o777, ModTime: goldenTime})
+				p.files[len(names)-1].Mode = 0o755
 				p.cursor = 2
 				p.selected[p.files[3].Path] = fileID{}
 				// Each row is built exactly as wide as the pane, before fitRow's guard, from the
 				// width where the frame of a row (a space each side) fits.
-				cols, nameWidth := fitColumns(l.columns, width)
+				cols, nameWidth := l.fitColumns(width)
 				for i := range p.files {
 					var row string
 					if mode == listingFull {
-						row = p.fullRow(i, cols, nameWidth, &st, l.now)
+						row = p.fullRow(i, cols, nameWidth, &st, l)
 					} else if i < p.listRows() {
-						row = p.briefRow(i, &st)
+						row = p.briefRow(i, &st, l)
 					} else {
 						continue
 					}
 					if w := ansi.StringWidth(row); width >= 2 && w != width {
-						t.Errorf("mode %d, width %d: row %d is %d wide: %q", mode, width, i, w, ansi.Strip(row))
+						t.Errorf("mode %d, width %d, icons %v: row %d is %d wide: %q", mode, width, l.icons, i, w, ansi.Strip(row))
 					}
 				}
 				lines := strings.Split(p.view(&st, l), "\n")
@@ -285,7 +294,7 @@ func TestRowsNeverWrap(t *testing.T) {
 				}
 				for _, line := range lines {
 					if w := ansi.StringWidth(line); w != width+paneBorder {
-						t.Errorf("mode %d, width %d: a line is %d wide: %q", mode, width, w, ansi.Strip(line))
+						t.Errorf("mode %d, width %d, icons %v: a line is %d wide: %q", mode, width, l.icons, w, ansi.Strip(line))
 					}
 				}
 			}
@@ -339,7 +348,8 @@ func TestViewConfig(t *testing.T) {
 		"[view]\nmode = \"long\"\n":                     `view.mode: "long" is not a mode; the modes are full, brief`,
 		"[view]\ncolumns = [\"name\", \"size\"]\n":      `view.columns: no column is called "name"`,
 		"[view]\ncolumns = [\"size\", \"size\"]\n":      "view.columns: size is listed twice",
-		"[view]\nicons = true\n":                        "unknown setting view.icons",
+		"[view]\nicons = true\n":                        "view.icons",
+		"[view]\nicons = \"ascii\"\n":                   `view.icons: "ascii" is not a choice; write one of auto, nerd, none`,
 		"[view]\ncolumns = \"size\"\n":                  "columns",
 		"[view]\nmode = \"brief\"\ncolumns = [\"x\"]\n": `no column is called "x"`,
 	} {

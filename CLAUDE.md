@@ -73,7 +73,21 @@ responsibility rather than by feature:
   own, toggled by Alt+T. `file.BrokenLink` marks a link that is broken or loops.
 - `pane_view.go` — the pane's rendering: `pane.view(st, listing)` with the model's `m.listing()`
   (mode, columns, `m.now` for relative ages, which tests fix), `fullRow` / `briefRow` and `fitRow`
-  to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left.
+  to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left. `nameCell`
+  puts the icon in front of a name; `listing.fitColumns` leaves room for it, so columns drop
+  before the icon does; `rowFrame` is the 2 cells of space around a name.
+- `icons.go` — Nerd Font icons: `iconOf(file)` looks up kind (`..`, broken link, link, directory
+  and `dirIcons`), then whole name (`nameIcons`), the name before its first dot (`stemIcons`),
+  the extension (`extIcons`), then the execute bit, then a plain file. `iconModes` are the values
+  of `[view] icons`; `iconWidth` is the 2 cells of glyph and space. `nerdFontTerminal(getenv)`
+  decides `auto` from the environment; `m.showIcons()` applies the setting.
+- `lscolors.go` — `parseLSColors` reads `LS_COLORS` into `lsColors` (type styles, `*suffix`
+  entries, `ln=target`); `parseSGR` turns SGR parameters into a style and a bad entry is skipped
+  silently. `resolveSuffixes` gives GNU ls's precedence: newest entry first, and case counts
+  only between entries that differ by case alone with different styles. `lsColors.style(file)`
+  picks the style as ls does (link, directory bits, setuid/setgid/execute, suffix, `fi`) and
+  says whether LS_COLORS has one. `lsFallThrough` lists the types that, empty or `0`, fall
+  through to the next rule.
 - `source.go` — the `Source` interface (`List`, `Parent`, `Open`) and `localFS`, the only
   implementation so far. A pane reads only through its source, so archives, SFTP or search
   results can plug in later. `List` may return entries together with an error (some could
@@ -185,7 +199,9 @@ responsibility rather than by feature:
   `colors`, parsed by `check`). `themeConfig.pick` chooses the palette for the terminal's colour
   profile and background: 16 colours gives the ansi theme, none (or `mono`) no colour, and both
   leave out the config's colours. `m.restyle()` rebuilds `m.styles` from it, and
-  `setTerminalColors` takes `tea.ColorProfileMsg` and `tea.BackgroundColorMsg` (`update.go`
+  `terminalEnv` (`m.env`: `nerdFont`, `lsColors`) is the terminal's environment, read by
+  `readTerminalEnv` only in `initialModel`; `newModel` leaves it empty so tests never depend on
+  the terminal running them. `setTerminalColors` takes `tea.ColorProfileMsg` and `tea.BackgroundColorMsg` (`update.go`
   routes them; `Init` requests the background). `m.colorsDropped` keeps `logNotice` (a log line
   without a toast) to one note per config read. The unknown-colour error says the colours are
   listed in DOCUMENTATION.md, so a new token goes in that table.
@@ -195,7 +211,10 @@ responsibility rather than by feature:
   `disabled`, `panel`, `heading`, `secondary`, `note` and `infoToast`; `inactiveCursor()` is the
   cursor row of a command the palette cannot run. `st.entry` styles a
   row; the cursor row has a style per entry kind, in the active and the inactive pane, chosen
-  by `contrast` (WCAG luminance) against the cursor's background. `TestGoldenThemes` holds an
+  by `contrast` (WCAG luminance) against the cursor's background. With `[theme] ls_colors`,
+  `restyle` sets `styles.ls` from `m.env.lsColors` (nil for mono) and `entry` returns the
+  LS_COLORS style, except for a selected entry; on the cursor `lsOnCursor` keeps its colour at
+  `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
   ANSI golden per theme.
 - `git.go` — git status for the panes (not yet shown; Phase 2 wires it into the view):
   `newGitCache()` (owned by the model) runs `git status --porcelain=v2 -z` once per repo root

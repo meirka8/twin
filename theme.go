@@ -234,6 +234,9 @@ type themeConfig struct {
 	// Colors overrides the theme's tokens: "dir" = "#89b4fa". A token with a dot can be
 	// written quoted ("git.modified") or as a dotted key, which TOML makes a table.
 	Colors any `toml:"colors"`
+	// LSColors gives names the colours of the LS_COLORS variable, as ls draws them,
+	// instead of the theme's; see lscolors.go.
+	LSColors bool `toml:"ls_colors"`
 
 	colors map[string]color.Color // Colors parsed by check
 }
@@ -337,12 +340,16 @@ func (v themeVariants) mode(mode string, lightBG bool) palette {
 	return v.dark
 }
 
-// restyle builds the styles from the config's theme for the terminal as known so far. When
+// restyle builds the styles from the config's theme for the terminal as known so far, with
+// the LS_COLORS of the environment when the config asks for them and there is colour. When
 // the terminal leaves the config's [theme.colors] out, the log says so, once for each
 // reading of the config (setConfig clears colorsDropped).
 func (m *model) restyle() {
 	p, plain, dropped := m.cfg.Theme.pick(m.profile, m.lightBG)
 	m.styles = newStyles(p, plain)
+	if m.cfg.Theme.LSColors && !plain {
+		m.styles.ls = parseLSColors(m.env.lsColors)
+	}
 	if dropped && !m.colorsDropped {
 		m.colorsDropped = true
 		used := "ansi"
