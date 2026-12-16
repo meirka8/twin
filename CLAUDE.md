@@ -32,7 +32,8 @@ findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs 
 `Update` with key messages and runs the returned commands (see its `send` helper), which is
 how to test anything that goes through the modal flow. A model from `newModel` has no config
 or state path, so tests never touch the real ones; tests of `initialModel` point `HOME` and
-`XDG_*` at temporary directories (see `startIn` in `state_test.go`). `docs_test.go` checks that the
+`XDG_*` at temporary directories (see `startIn` in `state_test.go`). Tests stub `lookupUser` (owner names) and `diskFree` (free space) so a header or status line
+is the same on every machine. `docs_test.go` checks that the
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `go test -run TestDocumentationShortcutTable -update` rewrites it.
 
@@ -70,7 +71,23 @@ responsibility rather than by feature:
   the last request or a newer listing of the directory shown (`shownSeq`). `targets()` /
   `selectedFiles()` pick what an operation acts on; `toggleSelection()` is Insert;
   `update()` handles navigation and quick search; `listingMode` (Full or Brief) is the pane's
-  own, toggled by Alt+T. `file.BrokenLink` marks a link that is broken or loops.
+  own, toggled by Alt+T. `file.BrokenLink` marks a link that is broken or loops. A listing also
+  carries what the header and status line show, read in the command (`listCmd`): `file.Owner`,
+  `file.LinkTarget` and the free space (`free`, `freeKnown`, through `spaceReporter`); `itemCount`
+  is the entries without `..`. The git fields are `git` (the `*gitStatus` of the repository, nil
+  outside one), `gitMarks` (by name), `gitRoot` and `gitSeq`. The model has `gitCache`, `gitErrs`
+  (roots whose failure is logged already) and `home` (what a header writes as `~`; empty in tests).
+- `pane_header.go` — the pane's top and bottom border: `pane.header` (breadcrumb, git branch,
+  free space) and `pane.footer` (selection with its size, item count) return a `borderText`
+  that `borderLine` fits to the width, dropping parts in a fixed order (see the comment at the
+  top). Pure drawing: no I/O. The path is here, not in the content, so `listRows` is the whole
+  content height.
+- `pane_git.go` — `m.gitCmd(p, refresh)` is the only place git is wired to a pane: it asks
+  `gitCache` for the status inside a command and `gitLoadedMsg` installs it (marks, branch);
+  nothing else calls git. `m.setGit` starts or stops it when `[view] git` changes. A failure is
+  logged once per root.
+- `owner.go` — `ownerName(uid)` looks the user up once per uid (`lookupUser`, which tests stub);
+  `ownerOf(info)` for a `fs.FileInfo`. Run in the listing command, never in `View`.
 - `pane_view.go` — the pane's rendering: `pane.view(st, listing)` with the model's `m.listing()`
   (mode, columns, `m.now` for relative ages, which tests fix), `fullRow` / `briefRow` and `fitRow`
   to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left. `nameCell`
@@ -92,8 +109,9 @@ responsibility rather than by feature:
   implementation so far. A pane reads only through its source, so archives, SFTP or search
   results can plug in later. `List` may return entries together with an error (some could
   not be read): the pane shows them and reports it; no entries means the directory was not read.
-  Optional interfaces: `statSource` (the time of `..`) and `dirIdentifier` (`DirID`, to
-  recognise a directory under another path). Everything that changes files or hands them to another program
+  Optional interfaces: `statSource` (the time of `..`), `dirIdentifier` (`DirID`, to
+  recognise a directory under another path) and `spaceReporter` (`FreeSpace`, for the header;
+  `localFS` uses `diskFree`, which tests stub). Everything that changes files or hands them to another program
   (copy, move, delete, mkdir, xdg-open, favorites) runs only on `localFS`, so a path of another
   source never reaches `os`: the shortcut refuses with `localOnly` for the user's sake, and the
   command, which takes the source(s), checks again. Copy Path is the exception: it copies text.
@@ -192,7 +210,7 @@ responsibility rather than by feature:
   modal's pane view is
   cut to the pane's box, so it never shifts the other pane. Lip Gloss v2 counts borders and
   padding in `Width`/`Height`: `pane.width`/`height` are the content size inside the border,
-  `pane.boxSize()` the size on screen, `pane.listRows()` the entries it shows (PgUp/PgDn move
+  `pane.boxSize()` the size on screen, `pane.listRows()` the entries it shows, the whole content height (PgUp/PgDn move
   by that).
 - `theme.go` — a `palette` of semantic colours (`tokens()` names them for `[theme.colors]`), the
   built-in `themes` in a dark and a light mode, and `themeConfig` (`[theme]`: `name`, `mode`,
@@ -216,7 +234,7 @@ responsibility rather than by feature:
   LS_COLORS style, except for a selected entry; on the cursor `lsOnCursor` keeps its colour at
   `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
   ANSI golden per theme.
-- `git.go` — git status for the panes (not yet shown; Phase 2 wires it into the view):
+- `git.go` — git status for the panes (shown through `pane_git.go`, `pane_header.go` and the git column of `pane_view.go`):
   `newGitCache()` (owned by the model) runs `git status --porcelain=v2 -z` once per repo root
   inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /
   `marks` / `dirMark` turn it into per-entry marks. Browsed repositories are untrusted: read

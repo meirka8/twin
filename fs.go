@@ -380,6 +380,14 @@ func entryFiles(dirPath string, entries []os.DirEntry) ([]file, error) {
 			broken = errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR)
 		}
 
+		var target, owner string
+		if isSymlink {
+			target, _ = os.Readlink(path) // Only shown: a link that cannot be read shows none
+		}
+		if st.Mask&unix.STATX_UID != 0 {
+			owner = ownerName(st.Uid)
+		}
+
 		files = append(files, file{
 			Name:       entry.Name(),
 			Path:       path,
@@ -390,6 +398,8 @@ func entryFiles(dirPath string, entries []os.DirEntry) ([]file, error) {
 			IsSymlink:  isSymlink,
 			BrokenLink: broken,
 			ID:         statxID(st),
+			Owner:      owner,
+			LinkTarget: target,
 		})
 	}
 

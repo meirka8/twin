@@ -1,8 +1,8 @@
-╭──────────────────────────────────────╮┌──────────────────────────────────────┐
-│  > Type to find an action            ││/home/user/backup                     │
-│                                      ││ ..                                   │
-│ Quit                Alt+Q F10 Ctrl+C ││ 2025                          -   2d │
-│ Help                              F1 ││ notes.txt                    10   2d │
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│  > Type to find an action            ││ ..                                   │
+│                                      ││ 2025                          -   2d │
+│ Quit                Alt+Q F10 Ctrl+C ││ notes.txt                    10   2d │
+│ Help                              F1 ││                                      │
 │ Switch Pane                      Tab ││                                      │
 │ View                        Alt+V F3 ││                                      │
 │ Copy                        Alt+C F5 ││                                      │
@@ -19,6 +19,6 @@
 │ Brief/Full                     Alt+T ││                                      │
 │                                      ││                                      │
 │ Quit, without asking                 ││                                      │
-╰──────────────────────────────────────╯└──────────────────────────────────────┘
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

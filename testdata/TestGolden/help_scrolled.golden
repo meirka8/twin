@@ -1,8 +1,8 @@
-╭──────────────────────────────────────╮┌──────────────────────────────────────┐
-│ Help                                 ││/home/user/backup                     │
-│                 mode (size, age,     ││ ..                                   │
-│                 permissions) and     ││ 2025                          -   2d │
-│                 Brief mode (names in ││ notes.txt                    10   2d │
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│ Help                                 ││ ..                                   │
+│                 mode (size, age,     ││ 2025                          -   2d │
+│                 permissions) and     ││ notes.txt                    10   2d │
+│                 Brief mode (names in ││                                      │
 │                 columns)             ││                                      │
 │                                      ││                                      │
 │ Favorites and drives                 ││                                      │
@@ -19,6 +19,6 @@
 │                 name and run it      ││                                      │
 │ Alt+L           Error log            ││                                      │
 │ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close  ││                                      │
-╰──────────────────────────────────────╯└──────────────────────────────────────┘
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

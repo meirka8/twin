@@ -1,0 +1,6 @@
+┌─ …u/w/agent-a0862f40be42076df-feature  feature ↑1 ↓2 ●3 ─┐┌─ /h/u/w/agent-a0862f40be42076df-feature ────── 41G free ─┐
+│ ..                                                       ││ ..                                                       │
+│ main.go                                0   2d -rw-r--r-- ││ main.go                                0   2d -rw-r--r-- │
+└───────────────────────────────────────────────── 1 item ─┘└───────────────────────────────────────────────── 1 item ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help          3View          5Copy          6Move          7MkDir         8Delete        9Palette       10Quit

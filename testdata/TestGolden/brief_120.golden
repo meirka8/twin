@@ -1,12 +1,12 @@
-┌──────────────────────────────────────────────────────────┐┌──────────────────────────────────────────────────────────┐
-│/home/user/mix                                            ││/home/user/mix                                            │
-│ ..               │ Привет мир.md    │                    ││ ..                                                       │
-│ src              │ שלום עולם.txt    │                    ││ src                                    -   5m drwxr-xr-x │
-│ a-very-l…-cut.go │ 日本語の…す.txt  │                    ││ a-very-long-file-n…he-middle-cut.go  512  now -rw-r--r-- │
-│ dangling@        │ 🎉 party plan.md │                    ││ dangling@                              7   1w lrwxrwxrwx │
+┌─ /home/user/mix ─────────────────────────────────────────┐┌─ /home/user/mix ─────────────────────────────────────────┐
+│ ..               │ 日本語の…す.txt  │                    ││ ..                                                       │
+│ src              │ 🎉 party plan.md │                    ││ src                                    -   5m drwxr-xr-x │
+│ a-very-l…-cut.go │                  │                    ││ a-very-long-file-n…he-middle-cut.go  512  now -rw-r--r-- │
+│ dangling@        │                  │                    ││ dangling@                              7   1w lrwxrwxrwx │
 │ latest@          │                  │                    ││ latest@                                9   2d lrwxrwxrwx │
 │ run.sh           │                  │                    ││ run.sh                              2.0K   1d -rwsr-xr-x │
-│                                                          ││                                                          │
-└──────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
- Привет мир.md | -rw------- | 2026-02-22 17:09:26
+│ Привет мир.md    │                  │                    ││ Привет мир.md                       1.5M   3w -rw------- │
+│ שלום עולם.txt    │                  │                    ││ שלום עולם.txt                        12K   3h -rw-r--r-- │
+└─ 1 selected · 512 B ─────────────────────────── 9 items ─┘└──────────────────────────────────────────────── 9 items ─┘
+ Привет мир.md | -rw------- | user | 1.5M | 2026-02-22 17:09:26
 1Help          3View          5Copy          6Move          7MkDir         8Delete        9Palette       10Quit

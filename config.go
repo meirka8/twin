@@ -317,7 +317,9 @@ func (msg configMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		cmd = m.reportError(msg.err)
 	} else if msg.changed {
+		was := m.cfg.View.gitOn()
 		m.setConfig(msg.cfg, msg.actions)
+		cmd = m.setGit(was)
 	}
 	m.configStamp = msg.stamp // A mistake is reported once, not at every check
 	return tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp))

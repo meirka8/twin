@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestSafeText(t *testing.T) {
@@ -75,6 +77,10 @@ func assertInert(t *testing.T, where, screen string) {
 
 // Every place that draws a name, a path, an error or a file's text draws it inert.
 func TestHostileNamesRenderInert(t *testing.T) {
+	screen := func(where string, m model) {
+		t.Helper()
+		assertInert(t, where, m.render())
+	}
 	base := filepath.Join(t.TempDir(), "dir\x1b[2J\u202e")
 	src, dst := filepath.Join(base, "src"), filepath.Join(base, "dst")
 	mkdirs(t, base, "src", "dst")
@@ -85,15 +91,42 @@ func TestHostileNamesRenderInert(t *testing.T) {
 			}
 		}
 	}
-	m := newTestModel(t, src, dst)
-	if len(m.leftPane.files) != len(hostileNames)+1 {
-		t.Fatalf("listed %d entries, want %d", len(m.leftPane.files), len(hostileNames)+1)
+	// The base is a repository on a branch with a hostile name, where git reports every
+	// hostile file as untracked: the header shows the branch, the rows their marks.
+	mkdirs(t, base, ".git")
+	if err := os.WriteFile(filepath.Join(base, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status := "# branch.oid (initial)\x00# branch.head evil\x1b]0;pwned\x07\u202e\x1b[2J\x00# branch.ab +1 -2\x00"
+	for _, name := range hostileNames {
+		status += "? src/" + name + "\x00"
+	}
+	stubStatus(t, func(context.Context, string, []string) ([]byte, error) { return []byte(status), nil })
+	// A link whose target is hostile, shown in the status bar.
+	const link = "link"
+	if err := os.Symlink("target\x1b]52;c;cHduZWQ=\x07\u202e\r", filepath.Join(src, link)); err != nil {
+		t.Fatal(err)
 	}
 
-	screen := func(where string, m model) {
-		t.Helper()
-		assertInert(t, where, m.render())
+	m := newTestModel(t, src, dst)
+	if len(m.leftPane.files) != len(hostileNames)+2 {
+		t.Fatalf("listed %d entries, want %d", len(m.leftPane.files), len(hostileNames)+2)
 	}
+	if m.leftPane.git == nil || len(m.leftPane.gitMarks) != len(hostileNames) {
+		t.Fatalf("git status %+v, marks %v", m.leftPane.git, m.leftPane.gitMarks)
+	}
+	wide := send(t, m, tea.WindowSizeMsg{Width: 240, Height: 30}) // Room for the whole header
+	if h := ansi.Strip(wide.leftPane.view(&wide.styles, wide.listing())); !strings.Contains(h, "dir?[2J?/src  evil?]0;pwned???[2J ↑1 ↓2 ●11 ") {
+		t.Errorf("header without the path or the branch:\n%s", h)
+	}
+	screen("wide panes", wide)
+	screen("status bar on a hostile link target", cursorTo(t, m, link))
+	selected := m
+	for range hostileNames {
+		selected = send(t, selected, press(tea.KeyInsert))
+	}
+	screen("footer with a selection", selected)
+
 	screen("panes", m)
 	for _, name := range hostileNames {
 		m := cursorTo(t, m, name)

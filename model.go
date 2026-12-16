@@ -32,6 +32,12 @@ type file struct {
 	// ID tells this file from another one that later takes its name; zero when the source
 	// cannot tell (see fileID).
 	ID fileID
+	// Owner is the name of the user who owns the entry, or their uid when it has no name;
+	// empty when the source does not say. Looked up with the listing (see ownerName), so
+	// that the status bar only reads it.
+	Owner string
+	// LinkTarget is what a symlink points to, as written in the link; empty otherwise.
+	LinkTarget string
 }
 
 // fileID identifies a file as it was listed: the device and inode of the entry itself (a
@@ -116,7 +122,14 @@ type model struct {
 	favoritesSave int  // Number of the last save of the favorites, 0 if none; see saveOnExit
 	stateUnread   bool // The state file could not be read at start: the favorites are not its
 
-	width, height int // Size of the terminal; see resize
+	width, height int    // Size of the terminal; see resize
+	home          string // The user's home, which pane headers write as "~"; "" in tests
+
+	// gitCache holds the git status of each repository the panes show (see pane_git.go);
+	// gitErrs are the roots whose failure the log has already, so that it is not reported
+	// at every reload.
+	gitCache *gitCache
+	gitErrs  map[string]bool
 	// now is the clock the ages in the panes count from: time.Now, fixed in tests so that
 	// a snapshot shows the same ages at every run.
 	now func() time.Time
@@ -157,6 +170,7 @@ func initialModel() model {
 	m.env = readTerminalEnv(os.Getenv)
 	m.statePath = stateFile
 	m.stateUnread = unread
+	m.home, _ = os.UserHomeDir() // Without one, headers write paths in full
 	m.favorites = st.Favorites
 	if m.favorites == nil {
 		m.favorites = getStandardPaths()
@@ -186,6 +200,7 @@ func newModel(left, right string) model {
 		leftPane:  newPane(0, localFS{}, left),
 		rightPane: newPane(1, localFS{}, right),
 		now:       time.Now,
+		gitCache:  newGitCache(),
 	}
 	m.leftPane.active = true
 	m.setActions(defaultActions())

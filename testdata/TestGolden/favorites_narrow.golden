@@ -1,8 +1,8 @@
-                    ┌──────────────────┐
-                    │/home/user/backup │
+                    ┌─ /h/user/backup ─┐
                     │ ..               │
-╭──────────────────╮│ 2025             │
-│                  ││ notes.txt        │
+                    │ 2025             │
+╭──────────────────╮│ notes.txt        │
+│                  ││                  │
 │  Favorites       ││                  │
 │                  ││                  │
 │  > /home/user    ││                  │
@@ -19,6 +19,6 @@
 ╰──────────────────╯│                  │
                     │                  │
                     │                  │
-                    └──────────────────┘
+                    └──────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | …
 1Help3View5Copy6Move7MkDi8Dele9Pale10Qui

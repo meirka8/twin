@@ -172,17 +172,37 @@ func TestFitColumns(t *testing.T) {
 		{30, []string{"perms", "age"}, "perms", 30 - 2 - 11}, // The rightmost goes first
 		{80, nil, "", 78},
 	} {
-		cols, nameWidth := fitColumns(c.columns, c.width)
+		cols, nameWidth := fitColumns(c.columns, c.width, false)
 		if got := names(cols); got != c.want || nameWidth != c.nameWide {
 			t.Errorf("fitColumns(%v, %d) = %q and a name of %d; want %q and %d", c.columns, c.width, got, nameWidth, c.want, c.nameWide)
 		}
 	}
+
+	// In a repository, the git column comes first, and goes last.
+	for _, c := range []struct {
+		width    int
+		want     string
+		nameWide int
+	}{
+		{80, "git size age perms", 80 - 2 - 2 - 5 - 5 - 11},
+		{41, "git size age perms", 16},
+		{40, "git size age", 40 - 2 - 2 - 5 - 5},
+		{25, "git size", 16},
+		{24, "git", 20},
+		{20, "git", 20 - 2 - 2},
+		{19, "", 17},
+	} {
+		cols, nameWidth := fitColumns(columnNames, c.width, true)
+		if got := names(cols); got != c.want || nameWidth != c.nameWide {
+			t.Errorf("fitColumns with git, %d = %q and a name of %d; want %q and %d", c.width, got, nameWidth, c.want, c.nameWide)
+		}
+	}
 }
 
-// listingPane is a pane of n files named f0, f1..., width×(rows+2) cells, in mode.
+// listingPane is a pane of n files named f0, f1..., width×rows cells, in mode.
 func listingPane(n, width, rows int, mode listingMode) pane {
 	p := newPane(0, localFS{}, "/d")
-	p.width, p.height, p.mode = width, rows+2, mode
+	p.width, p.height, p.mode = width, rows, mode
 	for i := range n {
 		p.files = append(p.files, file{Name: "f" + string(rune('a'+i%26)) + strings.Repeat("x", i/26), Path: "/d/" + string(rune('a'+i))})
 	}
@@ -274,7 +294,7 @@ func TestRowsNeverWrap(t *testing.T) {
 				p.selected[p.files[3].Path] = fileID{}
 				// Each row is built exactly as wide as the pane, before fitRow's guard, from the
 				// width where the frame of a row (a space each side) fits.
-				cols, nameWidth := l.fitColumns(width)
+				cols, nameWidth := l.fitColumns(width, false)
 				for i := range p.files {
 					var row string
 					if mode == listingFull {

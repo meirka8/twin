@@ -168,8 +168,8 @@ func TestIconsInRows(t *testing.T) {
 
 	l := listing{columns: columnNames, icons: true}
 	for width := range 80 {
-		cols, nameWidth := l.fitColumns(width)
-		plainCols, plainName := fitColumns(columnNames, width)
+		cols, nameWidth := l.fitColumns(width, false)
+		plainCols, plainName := fitColumns(columnNames, width, false)
 		if len(cols) > len(plainCols) {
 			t.Errorf("width %d: %d columns with icons, %d without", width, len(cols), len(plainCols))
 		}

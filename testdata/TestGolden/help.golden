@@ -1,8 +1,8 @@
-╭──────────────────────────────────────╮┌──────────────────────────────────────┐
-│ Help                                 ││/home/user/backup                     │
-│ In a pane                            ││ ..                                   │
-│ Up              Cursor up            ││ 2025                          -   2d │
-│ Down            Cursor down          ││ notes.txt                    10   2d │
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│ Help                                 ││ ..                                   │
+│ In a pane                            ││ 2025                          -   2d │
+│ Up              Cursor up            ││ notes.txt                    10   2d │
+│ Down            Cursor down          ││                                      │
 │ Left            Column left (Brief   ││                                      │
 │                 mode)                ││                                      │
 │ Right           Column right (Brief  ││                                      │
@@ -19,6 +19,6 @@
 │                 search               ││                                      │
 │ Backspace       Delete the last      ││                                      │
 │ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close  ││                                      │
-╰──────────────────────────────────────╯└──────────────────────────────────────┘
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit
