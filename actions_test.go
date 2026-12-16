@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -153,9 +154,19 @@ func TestToastNamesTheLogKey(t *testing.T) {
 
 func TestHintBarComesFromTheActions(t *testing.T) {
 	m := newTestModel(t, t.TempDir(), t.TempDir())
+	m = send(t, m, tea.WindowSizeMsg{Width: 300, Height: 28}) // Wide enough for every hint
 	const want = "Alt q Quit v View c Copy m Move n MkDir d Delete p Copy Path f Favorites a Add Fav i Sync Panes o Open in Other l Log"
 	if got := strings.Join(strings.Fields(ansi.Strip(m.hintsView())), " "); got != want {
 		t.Errorf("hint bar:\n%s\nwant:\n%s", got, want)
+	}
+
+	// A narrower terminal shows the hints that fit, whole and in their order.
+	m = send(t, m, tea.WindowSizeMsg{Width: 40, Height: 28})
+	if got := strings.Join(strings.Fields(ansi.Strip(m.hintsView())), " "); got != "Alt q Quit v View" { // Copy would take it to 42
+		t.Errorf("hint bar on 40 columns: %q", got)
+	}
+	if w := lipgloss.Width(m.hintsView()); w > 40 {
+		t.Errorf("hint bar is %d wide on 40 columns", w)
 	}
 
 	m.setActions([]action{

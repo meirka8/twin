@@ -7,7 +7,13 @@ import (
 	"testing"
 )
 
-var updateDocs = flag.Bool("update", false, "rewrite the generated shortcut table in DOCUMENTATION.md")
+// updating reports whether the tests run with -update, which rewrites generated files: the
+// shortcut table here and the golden snapshots (golden_test.go). The flag is the one
+// x/exp/golden defines, since a test binary can define it only once.
+func updating() bool {
+	f := flag.Lookup("update")
+	return f != nil && f.Value.String() == "true"
+}
 
 // The shortcut table in DOCUMENTATION.md is generated from defaultActions and sits between
 // these markers. TestDocumentationShortcutTable fails when it is out of date, and rewrites
@@ -79,7 +85,7 @@ func TestDocumentationShortcutTable(t *testing.T) {
 	want := shortcutTable(defaultActions())
 	switch {
 	case table == want:
-	case *updateDocs:
+	case updating():
 		if err := os.WriteFile("DOCUMENTATION.md", []byte(before+shortcutsStart+want+shortcutsEnd+after), 0o644); err != nil {
 			t.Fatal(err)
 		}

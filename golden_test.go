@@ -1,0 +1,336 @@
+package main
+
+import (
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/exp/golden"
+)
+
+// Golden snapshots of the screen. Each test renders the model after a few keys and compares
+// the frame with testdata/<test name>.golden; `go test ./... -update` rewrites the files,
+// which is only ever done on purpose, after looking at the diff. The frames are plain text
+// (ansi.Strip), except TestGoldenStartupANSI, which keeps the colours so that a change of
+// style shows. Nothing in a frame may depend on the machine: the panes are on fixtureFS,
+// with fixed paths and times, or on a local directory whose path is too long for the pane
+// header, which then shows only its fixed tail (see longTempDir).
+
+// goldenTime is the modification time of everything in the fixtures, in UTC so that the
+// status bar shows the same date in every time zone.
+var goldenTime = time.Date(2026, 3, 14, 15, 9, 26, 0, time.UTC)
+
+func init() {
+	// Times of local files come in the local time zone: the tests run in UTC, so that the
+	// status bar shows the same time on every machine.
+	time.Local = time.UTC
+}
+
+// fixtureFS is memSource with the modes and times a pane and the status bar show, and
+// directories that fail to list (unreadable).
+type fixtureFS struct {
+	*memSource
+	unreadable map[string]bool
+}
+
+var (
+	_            = assertComparable[*fixtureFS]
+	_ statSource = (*fixtureFS)(nil)
+)
+
+// newFixtureFS is a fixtureFS of the files given, path → content.
+func newFixtureFS(files map[string]string, unreadable ...string) *fixtureFS {
+	s := &fixtureFS{memSource: &memSource{files: files}, unreadable: map[string]bool{}}
+	for _, dir := range unreadable {
+		s.unreadable[dir] = true
+	}
+	return s
+}
+
+func (s *fixtureFS) List(dir string) ([]file, error) {
+	if s.unreadable[dir] {
+		return nil, &fs.PathError{Op: "open", Path: dir, Err: fs.ErrPermission}
+	}
+	files, err := s.memSource.List(dir)
+	for i, f := range files {
+		files[i].ModTime, files[i].Mode, files[i].Size = goldenTime, 0o644, int64(len(s.files[f.Path]))
+		if f.IsDir {
+			files[i].Mode, files[i].Size = fs.ModeDir|0o755, 4096
+		}
+	}
+	return files, err
+}
+
+// Stat describes a directory, for the time of "..".
+func (s *fixtureFS) Stat(p string) (fs.FileInfo, error) {
+	return fixtureInfo{name: path.Base(p)}, nil
+}
+
+// fixtureInfo is a directory of fixtureFS.
+type fixtureInfo struct{ name string }
+
+func (i fixtureInfo) Name() string       { return i.name }
+func (i fixtureInfo) Size() int64        { return 4096 }
+func (i fixtureInfo) Mode() fs.FileMode  { return fs.ModeDir | 0o755 }
+func (i fixtureInfo) ModTime() time.Time { return goldenTime }
+func (i fixtureInfo) IsDir() bool        { return true }
+func (i fixtureInfo) Sys() any           { return nil }
+
+// fixtureHome is the tree most snapshots show: a project with names in several scripts.
+func fixtureHome() *fixtureFS {
+	return newFixtureFS(
+		map[string]string{
+			"/home/user/projects/docs/readme.md":  "# Docs\n",
+			"/home/user/projects/src/main.go":     "package main\n",
+			"/home/user/projects/locked/secret":   "",
+			"/home/user/projects/notes.txt":       "Twin notes\n\nCopy goes from the active pane to the other one.\nA long line that the preview has to wrap, because it is wider than the pane it is shown in.\n",
+			"/home/user/projects/go.mod":          "module example\n",
+			"/home/user/projects/שלום עולם.txt":   "Hebrew",
+			"/home/user/projects/Привет мир.md":   "Russian",
+			"/home/user/projects/日本語のファイル.txt":    "Japanese",
+			"/home/user/projects/🎉 party plan.md": "Emoji",
+			"/home/user/backup/notes.txt":         "old notes\n",
+			"/home/user/backup/2025/report.pdf":   "%PDF",
+		},
+		"/home/user/projects/locked",
+	)
+}
+
+// goldenModel is a model on a width×height terminal with the left pane, active, on left
+// and the right pane on right, both of src and loaded.
+func goldenModel(t *testing.T, width, height int, src Source, left, right string) model {
+	t.Helper()
+	m := newModel(left, right)
+	m.leftPane = newPane(0, src, left)
+	m.leftPane.active = true
+	m.rightPane = newPane(1, src, right)
+	m = send(t, m, tea.WindowSizeMsg{Width: width, Height: height})
+	return send(t, m, m.Init()())
+}
+
+// frame is the screen of m as plain text, as a terminal of its size shows it: lines past
+// its height and cells past its width are cut, and spaces at the end of a line dropped.
+func frame(m model) string {
+	lines := strings.Split(ansi.Strip(m.render()), "\n")
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+	}
+	var s strings.Builder
+	for _, line := range lines {
+		if m.width > 0 {
+			line = ansi.Truncate(line, m.width, "")
+		}
+		s.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	return s.String()
+}
+
+// longTempDir returns a new empty local directory whose path ends in a name longer than
+// any pane, so that a pane header shows the same tail of it on every machine.
+func longTempDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), strings.Repeat("x", 120))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// fixLocal gives the files under dir, and dir itself, the modes and times of the fixtures,
+// so that the status bar does not depend on the umask or the clock.
+func fixLocal(t *testing.T, dir string) {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if d.IsDir() {
+			mode = 0o755
+		}
+		paths = append(paths, p)
+		return os.Chmod(p, mode)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(paths) - 1; i >= 0; i-- { // Children first: changing them touches the parent
+		if err := os.Chtimes(paths[i], goldenTime, goldenTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestGoldenStartupANSI(t *testing.T) {
+	m := goldenModel(t, 80, 24, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	golden.RequireEqual(t, m.render()+"\n")
+}
+
+func TestGolden(t *testing.T) {
+	const projects, backup = "/home/user/projects", "/home/user/backup"
+	tests := []struct {
+		name          string
+		width, height int
+		src           func() *fixtureFS
+		left, right   string
+		keys          []tea.Msg
+		setup         func(t *testing.T, m model) model
+	}{
+		{name: "startup", width: 80, height: 24},
+		{name: "tiny_20x5", width: 20, height: 5},
+		{name: "tiny_1x1", width: 1, height: 1},
+		{name: "odd_width_85", width: 85, height: 24},
+		{name: "cursor_on_file", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyEnd)}},
+		{name: "right_pane_active", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyTab), press(tea.KeyDown)}},
+		{name: "quick_search", width: 80, height: 24, keys: []tea.Msg{key('g'), key('o')}},
+		{name: "favorites", width: 80, height: 24, keys: []tea.Msg{alt('f')}, setup: func(t *testing.T, m model) model {
+			fakeMounts(t, `/run/media/user/USB\040STICK`) // As /proc/mounts escapes a space
+			m.favorites = []string{"/home/user", projects, "/home/user/Downloads"}
+			return m
+		}},
+		{name: "error_log", width: 80, height: 24, setup: func(t *testing.T, m model) model {
+			m = cursorTo(t, m, "locked")
+			m = send(t, m, press(tea.KeyEnter)) // Cannot be listed: an error
+			m = send(t, m, alt('l'))
+			for i := range m.errLog {
+				m.errLog[i].time = goldenTime
+			}
+			return m
+		}},
+		{name: "error_log_empty", width: 80, height: 24, keys: []tea.Msg{alt('l')}},
+		{name: "preview", width: 80, height: 24, setup: func(t *testing.T, m model) model {
+			return send(t, cursorTo(t, m, "notes.txt"), alt('v'))
+		}},
+		{name: "unicode_names", width: 80, height: 24, setup: func(t *testing.T, m model) model {
+			return cursorTo(t, m, "שלום עולם.txt")
+		}},
+		{name: "unicode_names_narrow", width: 40, height: 16, setup: func(t *testing.T, m model) model {
+			return cursorTo(t, m, "日本語のファイル.txt")
+		}},
+		{
+			name: "long_names", width: 80, height: 24,
+			src: func() *fixtureFS {
+				return newFixtureFS(map[string]string{
+					"/data/a file name that is much longer than the pane it is listed in.tar.gz": "",
+					"/data/another-directory-with-a-name-that-goes-on-and-on-and-on/x":           "",
+					"/data/שם קובץ ארוך מאוד בעברית שלא נכנס בחלונית אחת בשום אופן.txt":          "",
+					"/data/とても長い日本語のファイル名がここにありますとても長い日本語のファイル名.txt":                             "",
+					"/data/short.txt": "",
+				})
+			},
+			left: "/data", right: "/data",
+			setup: func(t *testing.T, m model) model {
+				return send(t, m, press(tea.KeyEnd))
+			},
+		},
+		{
+			name: "long_path", width: 80, height: 24,
+			src: func() *fixtureFS {
+				return newFixtureFS(map[string]string{
+					"/home/user/projects/a/very/deeply/nested/directory/structure/that/does/not/fit/in/the/pane/file.txt": "",
+					"/home/user/מסמכים/日本語/emoji 🎉/and a long name to push it past the pane/file.txt":                     "",
+				})
+			},
+			left:  "/home/user/projects/a/very/deeply/nested/directory/structure/that/does/not/fit/in/the/pane",
+			right: "/home/user/מסמכים/日本語/emoji 🎉/and a long name to push it past the pane",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src, left, right := fixtureHome(), projects, backup
+			if tt.src != nil {
+				src, left, right = tt.src(), tt.left, tt.right
+			}
+			m := goldenModel(t, tt.width, tt.height, src, left, right)
+			if tt.setup != nil {
+				m = tt.setup(t, m)
+			}
+			for _, msg := range tt.keys {
+				m = send(t, m, msg)
+			}
+			golden.RequireEqual(t, frame(m))
+		})
+	}
+}
+
+// The prompts that work on the local filesystem only, which then has to look the same on
+// every machine.
+func TestGoldenLocal(t *testing.T) {
+	t.Run("conflict_prompt", func(t *testing.T) {
+		base := longTempDir(t)
+		mkdirs(t, base, "src", "dst")
+		writeFiles(t, filepath.Join(base, "src"), "new", "a", "b")
+		writeFiles(t, filepath.Join(base, "dst"), "old", "b")
+		fixLocal(t, base)
+		m := newTestModel(t, filepath.Join(base, "src"), filepath.Join(base, "dst"))
+		m = send(t, m, press(tea.KeyDown))
+		m = send(t, m, press(tea.KeyInsert))
+		m = send(t, m, press(tea.KeyInsert))
+		m = send(t, m, alt('c'))
+		if _, ok := top(m).(conflictModal); !ok {
+			t.Fatalf("no conflict prompt, got %T", top(m))
+		}
+		golden.RequireEqual(t, frame(m))
+	})
+
+	t.Run("mkdir_prompt", func(t *testing.T) {
+		base := longTempDir(t)
+		mkdirs(t, base, "work/sub")
+		writeFiles(t, filepath.Join(base, "work"), "x", "file.txt")
+		fixLocal(t, base)
+		m := newTestModel(t, filepath.Join(base, "work"), filepath.Join(base, "work"))
+		m = send(t, m, alt('n'))
+		m = typeText(t, m, "new folder ✓")
+		if _, ok := top(m).(inputModal); !ok {
+			t.Fatalf("no prompt, got %T", top(m))
+		}
+		golden.RequireEqual(t, frame(m))
+	})
+}
+
+// The screen never takes more than the terminal: not wider, not higher, whatever is open.
+// A short terminal drops the hint bar first, then the status bar.
+func TestRenderFitsTheTerminal(t *testing.T) {
+	states := map[string][]tea.Msg{
+		"panes":     nil,
+		"favorites": {alt('f')},
+		"log":       {alt('l')},
+		"preview":   {press(tea.KeyEnd), alt('v')},
+		"search":    {key('n'), key('o')},
+	}
+	for _, size := range [][2]int{{80, 24}, {85, 24}, {40, 12}, {20, 5}, {20, 4}, {20, 3}, {1, 1}} {
+		for name, keys := range states {
+			m := goldenModel(t, size[0], size[1], fixtureHome(), "/home/user/projects", "/home/user/backup")
+			m.favorites = []string{"/home/user", "/home/user/projects"}
+			for _, msg := range keys {
+				m = send(t, m, msg)
+			}
+			screen := m.render()
+			if w, h := lipgloss.Width(screen), lipgloss.Height(screen); w > size[0] || h > size[1] {
+				t.Errorf("%s on %dx%d: the screen is %dx%d", name, size[0], size[1], w, h)
+			}
+		}
+	}
+
+	bars := func(width, height int) int {
+		m := goldenModel(t, width, height, fixtureHome(), "/home/user/projects", "/home/user/backup")
+		return len(m.barHeights())
+	}
+	if n := bars(80, 24); n != 2 {
+		t.Errorf("80x24 shows %d bars, want both", n)
+	}
+	if n := bars(20, 5); n != 1 {
+		t.Errorf("20x5 shows %d bars, want the status bar only", n)
+	}
+	if n := bars(20, 4); n != 0 {
+		t.Errorf("20x4 shows %d bars, want none", n)
+	}
+}
