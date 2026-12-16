@@ -168,7 +168,7 @@ type model struct {
 	statePath   string    // Where the state is saved; "" when it is not (tests)
 	startErr    error     // From reading the config and the state; Init reports it
 
-	jobs *jobSet // Copies and moves running in the background; quitting cancels them
+	jobs *jobManager // Copies, moves and deletes, queued and running; see jobs.go
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,
@@ -224,7 +224,7 @@ func newModel(left, right string) model {
 		rightPane: newPane(1, localFS{}, right),
 		now:       time.Now,
 		gitCache:  newGitCache(),
-		jobs:      newJobSet(),
+		jobs:      newJobManager(defaultJobConcurrency),
 		watchTick: tea.Tick,
 	}
 	m.leftPane.active = true

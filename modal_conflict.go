@@ -67,7 +67,7 @@ func (c conflictModal) run(m *model) tea.Cmd {
 	if len(items) == 0 {
 		return nil
 	}
-	return transferFilesCmd(m.jobs, c.src, items, c.dst, c.dest, c.move)
+	return m.startJob(transferJob(c.src, items, c.dst, c.dest, c.move))
 }
 
 func (c conflictModal) paneView(*model, int, int) string { return "" }

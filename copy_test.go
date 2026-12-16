@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -55,14 +54,6 @@ func assertNoTemporaryFiles(t *testing.T, dir string) {
 		}
 		return nil
 	})
-}
-
-// errorLines returns the lines of err, as the error log shows them.
-func errorLines(err error) []string {
-	if err == nil {
-		return nil
-	}
-	return strings.Split(err.Error(), "\n")
 }
 
 // cancelAt is a progress that cancels its batch once at least at bytes are written.
@@ -567,45 +558,6 @@ func TestOverwriteNeverWritesThroughASymlink(t *testing.T) {
 	}
 }
 
-func TestJobSetStopCancelsAndWaits(t *testing.T) {
-	s := newJobSet()
-	ctx, end := s.begin()
-	ended := make(chan struct{})
-	go func() {
-		<-ctx.Done() // A job that only ends once cancelled
-		end()
-		close(ended)
-	}()
-	if !s.stop(time.Minute) {
-		t.Fatal("stop did not wait for the job")
-	}
-	<-ended
-	if later, _ := s.begin(); later.Err() == nil {
-		t.Fatal("a job begun after stop runs")
-	}
-
-	stuck := newJobSet()
-	_, endStuck := stuck.begin()
-	if stuck.stop(0) {
-		t.Fatal("stop reported a job that has not ended as ended")
-	}
-	endStuck()
-}
-
-// After quitting, a copy whose command had not started yet copies nothing.
-func TestTransferAfterQuitDoesNothing(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	writeFiles(t, src, "data", "a")
-	m := newTestModel(t, src, dst)
-	cmd := transferFilesCmd(m.jobs, localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, dst, false)
-	m.jobs.stop(time.Minute)
-	msg := cmd().(fileOperationMsg)
-	if msg.err == nil || !strings.Contains(msg.err.Error(), "cancelled") {
-		t.Fatalf("error %v", msg.err)
-	}
-	assertGone(t, filepath.Join(dst, "a"))
-}
-
 // xdevDir returns a new directory under $TWIN_XDEV_DIR, which must be on another
 // filesystem than the system temp directory (e.g. a tmpfs mount in CI), or skips the test.
 func xdevDir(t *testing.T) string {
@@ -827,9 +779,9 @@ func TestRemoveSourcesKeepsWhatItShouldNotRemove(t *testing.T) {
 		{{src: filepath.Join(root, "was-a-dir"), dst: dst, dir: true}},
 		// A read-only directory kept because its file changed: its mode comes back, and it
 		// is not a line of its own.
-		{{src: ro, dir: true}, {src: filepath.Join(ro, "changed"), dst: filepath.Join(dst, "changed"), source: changed, placed: placed("changed")}},
+		{{src: ro, dir: true}, {src: filepath.Join(ro, "changed"), dst: filepath.Join(dst, "changed"), source: changed, placed: placed("changed"), mount: mountAt(t, ro)}},
 		// A file in a directory the move did not copy, which it cannot write.
-		{{src: filepath.Join(locked, "f"), dst: filepath.Join(dst, "f"), source: f, placed: placed("f")}},
+		{{src: filepath.Join(locked, "f"), dst: filepath.Join(dst, "f"), source: f, placed: placed("f"), mount: mountAt(t, locked)}},
 	})
 	if len(c.errs) != 3 {
 		t.Fatalf("errors %q", c.errs)
@@ -968,26 +920,6 @@ func TestFreeBytes(t *testing.T) {
 			t.Errorf("freeBytes(%+v) = %d, want %d", c.sf, got, c.want)
 		}
 	}
-}
-
-// Jobs begin and end while Twin quits: every one is cancelled, and stop waits for those
-// that were running.
-func TestJobSetStopWhileJobsBegin(t *testing.T) {
-	s := newJobSet()
-	var wg sync.WaitGroup
-	for range 50 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ctx, end := s.begin()
-			<-ctx.Done()
-			end()
-		}()
-	}
-	if !s.stop(time.Minute) {
-		t.Error("stop did not wait for the jobs")
-	}
-	wg.Wait()
 }
 
 // Found by the safety audit: a copy removed or replaced at the destination before the end

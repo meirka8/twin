@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -44,6 +45,21 @@ func versionString(v string, info *debug.BuildInfo) string {
 	return "devel-" + rev[:min(len(rev), 12)] + dirty
 }
 
+// runTwin runs m until it quits or ctx is cancelled (by a signal), then cancels the jobs
+// still queued or running and waits up to quitWait for them to clean up, saying on stderr
+// if one did not.
+func runTwin(ctx context.Context, m model, stderr io.Writer, opts ...tea.ProgramOption) (tea.Model, error) {
+	final, err := tea.NewProgram(m, append([]tea.ProgramOption{tea.WithContext(ctx)}, opts...)...).Run()
+	if fm, ok := final.(model); ok {
+		fm.stopWatching() // A window close ends Run without Quit, which closes the watcher
+	}
+	// A copy or move still running is cancelled, and removes its temporary file.
+	if !m.jobs.stop(quitWait) {
+		_, _ = fmt.Fprintln(stderr, "twin: a job did not stop in time; a .twin-copy-* temporary file may be left at its destination")
+	}
+	return final, err
+}
+
 func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
 		info, _ := debug.ReadBuildInfo()
@@ -51,19 +67,11 @@ func main() {
 		return
 	}
 	// Closing the terminal sends SIGHUP, and a shutdown or `kill` SIGTERM, which Bubble Tea
-	// does not handle: end the program then too, so that the state is saved and running
-	// copies are cancelled and clean up.
+	// does not handle: end the program then too, without asking, so that the state is saved
+	// and running jobs are cancelled and clean up.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
-	m := initialModel()
-	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	final, err := runTwin(ctx, initialModel(), os.Stderr)
 	stop()
-	if fm, ok := final.(model); ok {
-		fm.stopWatching() // A window close ends Run without Quit, which closes the watcher
-	}
-	// A copy or move still running is cancelled, and removes its temporary file.
-	if !m.jobs.stop(quitWait) {
-		fmt.Fprintln(os.Stderr, "twin: a copy or move did not stop in time; a .twin-copy-* temporary file may be left at its destination")
-	}
 	if err := saveOnExit(final); err != nil {
 		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
 	}

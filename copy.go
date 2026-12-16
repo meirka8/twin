@@ -87,8 +87,9 @@ type progress interface {
 	addBytes(n int64)
 	// addFiles adds files done; negative when a copy is rolled back.
 	addFiles(n int64)
-	// wait is called before every chunk of a copy, so the job engine can pause a batch by
-	// blocking in it. It returns ctx's error once ctx is cancelled.
+	// wait is called before every item of the batch and every chunk of a copy, so the job
+	// engine can pause a batch by blocking in it. It returns ctx's error once ctx is
+	// cancelled.
 	wait(ctx context.Context) error
 }
 
@@ -156,6 +157,19 @@ var (
 	errNotRegular = errors.New("not a regular file")
 )
 
+// cancelError is a line of a batch's error saying the batch was cancelled. It is a
+// context.Canceled, so that the job engine tells a cancelled job from a failed one,
+// without the line saying so.
+type cancelError struct{ msg string }
+
+func (e cancelError) Error() string { return e.msg }
+func (e cancelError) Unwrap() error { return context.Canceled }
+
+// cancelLine is a cancelError of the formatted text.
+func cancelLine(format string, args ...any) error {
+	return cancelError{msg: fmt.Sprintf(format, args...)}
+}
+
 // isCancel reports whether err comes from a cancelled batch.
 func isCancel(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
@@ -187,7 +201,7 @@ func transferFiles(ctx context.Context, items []transferItem, destDir string, mo
 	prog.start(total.bytes, total.files)
 
 	for i, it := range items {
-		if ctx.Err() != nil {
+		if prog.wait(ctx) != nil { // Blocks while the job is paused
 			c.cancelled(move, i, len(items))
 			break
 		}
@@ -260,6 +274,9 @@ type copied struct {
 	// placed is what the copy left at dst, created or replacing: a file's or symlink's
 	// source is removed only while its copy is still that (see sourceState.matches).
 	placed sourceState
+	// mount is the mount of the source's directory as it was copied: a source is removed
+	// only while its directory is still on it, never through a mount that appeared since.
+	mount mountKey
 }
 
 // sourceState is a file as a move copied it or left it: a source is removed only while it
@@ -339,7 +356,7 @@ func (k fsKinds) loose(dir string) bool {
 
 // fail records that the file name (relative to the batch's directory) was not transferred.
 func (c *copier) fail(name string, err error) {
-	if errors.Is(err, errAppeared) || errors.Is(err, errDestChanged) {
+	if errors.Is(err, errAppeared) || errors.Is(err, errDestChanged) || errors.Is(err, errMountPoint) {
 		c.errs = append(c.errs, fmt.Errorf("%s %w", name, err))
 		return
 	}
@@ -352,7 +369,7 @@ func (c *copier) cancelled(move bool, i, n int) {
 	if move {
 		what = "what was moved stays moved, the rest is still in the source"
 	}
-	c.errs = append(c.errs, fmt.Errorf("%s cancelled: %s; %d of %d items not done", transferAction(move), what, n-i, n))
+	c.errs = append(c.errs, cancelLine("%s cancelled: %s; %d of %d items not done", transferAction(move), what, n-i, n))
 }
 
 // record adds e to the journal while one is kept; created says the copy made e.dst rather
@@ -362,10 +379,24 @@ func (c *copier) record(e copied, created bool) {
 		return
 	}
 	e.placed = stateOf(e.dst)
+	e.mount, _ = mountOfPath(filepath.Dir(e.src)) // Unknown, the source is kept (removeSources)
 	if created {
 		e.dstID = e.placed.id
 	}
 	c.journal = append(c.journal, e)
+}
+
+// onMount returns an error if the directory at path is not on mount: it is a mount point,
+// whose files a batch leaves alone.
+func onMount(path string, mount mountKey) error {
+	now, err := mountOfPath(path)
+	if err != nil {
+		return err
+	}
+	if otherMount(path, mount, now) != nil {
+		return fmt.Errorf("%w; skipped", errMountPoint)
+	}
+	return nil
 }
 
 // copyEntry copies the file, symlink or directory src to dst. name is src relative to
@@ -601,6 +632,10 @@ func (c *copier) copyDir(src, dst, name string, t target) error {
 	if err != nil {
 		return err
 	}
+	mount, err := mountOfPath(src)
+	if err != nil {
+		return err
+	}
 	created, err := makeDir(dst, t)
 	if err != nil {
 		return err
@@ -617,7 +652,10 @@ func (c *copier) copyDir(src, dst, name string, t target) error {
 		entryName := filepath.Join(name, entry.Name())
 		entrySrc, entryDst := filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())
 		var err error
-		if inner.replace { // Something may be there already
+		if entry.IsDir() { // Never into another mount, as cp -x
+			err = onMount(entrySrc, mount)
+		}
+		if err == nil && inner.replace { // Something may be there already
 			err = refuseSameFile(entrySrc, entryDst, entry.Type()&fs.ModeSymlink != 0)
 		}
 		if err == nil {
@@ -788,6 +826,10 @@ func (c *copier) moveFile(src, dst, name string, t target, count *treeCount) err
 // It goes on after an entry fails; what failed stays in src. Once every entry is moved,
 // src is removed with the sources of the batch (see finishMoves), if it is empty by then.
 func (c *copier) mergeDir(src, dst, name string) error {
+	mount, err := mountOfPath(src)
+	if err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		return err
@@ -799,7 +841,13 @@ func (c *copier) mergeDir(src, dst, name string) error {
 		}
 		entryName := filepath.Join(name, entry.Name())
 		entrySrc, entryDst := filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())
-		err := refuseSameFile(entrySrc, entryDst, entry.Type()&fs.ModeSymlink != 0)
+		var err error
+		if entry.IsDir() { // Never another mount's files
+			err = onMount(entrySrc, mount)
+		}
+		if err == nil {
+			err = refuseSameFile(entrySrc, entryDst, entry.Type()&fs.ModeSymlink != 0)
+		}
 		if err == nil {
 			err = c.moveFile(entrySrc, entryDst, entryName, target{replace: true}, nil)
 		}
@@ -825,6 +873,15 @@ func (c *copier) mergeDir(src, dst, name string) error {
 // fails, or the batch is cancelled, it removes what it created at dst again and keeps the
 // source whole; otherwise the source is removed at the end of the batch (see finishMoves).
 func (c *copier) moveAcrossDevices(src, dst, name string, t target) error {
+	// A mounted drive is never moved by copying it and emptying it: its mount point would
+	// be left, emptied, and what was on the drive be removed.
+	parent, err := mountOfPath(filepath.Dir(src))
+	if err != nil {
+		return err
+	}
+	if err := onMount(src, parent); err != nil {
+		return err
+	}
 	if err := c.openFlusher(filepath.Dir(dst)); err != nil {
 		return err
 	}
@@ -1021,6 +1078,10 @@ func (c *copier) removeSources(journals [][]copied) {
 				keep(e, fmt.Errorf("%s: the copy at the destination changed or is gone; the source was kept", e.name))
 				continue
 			}
+			if now, err := mountOfPath(filepath.Dir(e.src)); err != nil || now != e.mount {
+				keep(e, fmt.Errorf("%s: its directory is on another mount than when it was copied; the source was kept", e.src))
+				continue
+			}
 			inode := [2]uint64{e.source.id.dev, e.source.id.ino}
 			if !e.source.matches(e.src, kinds.loose(filepath.Dir(e.src)), removed[inode]) {
 				keep(e, fmt.Errorf("%s changed while it was moved; it is kept, and %s may be the older version", e.src, e.dst))
@@ -1106,12 +1167,16 @@ func freeBytes(sf *unix.Statfs_t) int64 {
 // without following symlinks. What cannot be read counts as nothing; the copy reports it.
 func treeSize(ctx context.Context, path string) treeCount {
 	var n treeCount
-	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+	root, rootErr := mountOfPath(path)
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
 			return nil // Best effort: an unreadable entry fails the copy, which reports it
+		}
+		if d.IsDir() && p != path && rootErr == nil && onMount(p, root) != nil {
+			return fs.SkipDir // Not copied (see copyDir)
 		}
 		switch {
 		case d.Type().IsRegular():

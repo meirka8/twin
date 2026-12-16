@@ -1,0 +1,840 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// The job manager: copies, moves and deletes run as jobs in the background, a few at a
+// time, each with its progress, and each can be paused, resumed and cancelled.
+//
+// How a job runs. Update adds it (m.startJob) and gets back the command that runs it. That
+// command is the job: it works out the real paths the job touches, waits in the queue for
+// its turn, does the work and reports a jobDoneMsg, whose apply reports the job's errors
+// (one log line per file) and reloads the panes. Nothing else runs a job, so no goroutine
+// outlives one, and none touches the model.
+//
+// The queue. At most limit jobs run at once ([jobs] concurrency; a paused job keeps its
+// place). Jobs start in the order they were added, except that one may start before an
+// earlier job that waits only if the two touch no common path. Two jobs overlap when a
+// path one of them reads, writes or removes (its sources, and for a copy or move their
+// places at the destination) is the same as, or inside, or holds, a path of the other.
+// Paths are compared by name, with their directories' symlinks resolved, and by the
+// identity (device and inode) of what is there and of the directories above it, so that a
+// bind mount, a hard link or another case on a case-insensitive filesystem is the same
+// path (see jobpaths.go). So a delete of a folder never starts while a copy out of it or
+// into it runs, and a second copy to the same file waits for the first: the order the
+// user gave is the order on disk. A job that touches no path overlaps nothing. A queued
+// job can be held (paused before it starts): it does not start until resumed, and still
+// holds back the later jobs it overlaps. Working out a job's paths reads the disk, on the
+// job's goroutine; until it is done, the job holds back every later job, and on a hung
+// mount that lasts until the job is cancelled (see run).
+//
+// Progress. The job's progress (see copy.go's progress) is counted with atomics by the
+// goroutine that does the work. The model hears about it through one subscription for
+// all jobs (listenCmd): a command that waits for a change and returns a jobsTickMsg at
+// most every jobTickInterval, and at least every jobHeartbeat while a job is not done,
+// so that throughput falls while one is stalled or paused. Each tick takes a sample for
+// the throughput, which is measured over the last jobRateWindow.
+//
+// Pause blocks the job in progress.wait, which the copy engine calls before each chunk
+// of a file (so within copyChunk) and before each item, and a delete before each entry;
+// cancel cancels the job's context, which stops it at the same points (see the top of
+// copy.go for what a cancelled copy or move leaves, and deleteFiles for a delete). A job
+// cancelled while queued never touches a file.
+//
+// Quitting. stop cancels every job, and every job added later, and waits a bounded time
+// for those that had started to end. Twin asks before quitting while jobs are not done;
+// a SIGHUP or SIGTERM cancels them without asking (see main).
+
+// jobKind is what a job does.
+type jobKind int
+
+const (
+	jobCopy jobKind = iota
+	jobMove
+	jobDelete
+)
+
+func (k jobKind) String() string {
+	switch k {
+	case jobCopy:
+		return "copy"
+	case jobMove:
+		return "move"
+	default:
+		return "delete"
+	}
+}
+
+// jobState is where a job is in its life. queued, running and paused are active; the
+// others are final.
+type jobState int
+
+const (
+	jobQueued jobState = iota
+	jobRunning
+	jobPaused
+	jobDone      // Ended without an error
+	jobFailed    // Ended, and some files were not done: see its errors
+	jobCancelled // Cancelled, while queued or while running
+)
+
+func (s jobState) String() string {
+	return [...]string{"queued", "running", "paused", "done", "failed", "cancelled"}[s]
+}
+
+// active reports whether a job in state s is not over yet.
+func (s jobState) active() bool { return s <= jobPaused }
+
+const (
+	// defaultJobConcurrency is how many jobs run at once unless [jobs] concurrency says.
+	defaultJobConcurrency = 2
+	// maxJobConcurrency is the most [jobs] concurrency may ask for.
+	maxJobConcurrency = 16
+	// maxFinishedJobs is how many finished jobs list keeps, the latest.
+	maxFinishedJobs = 50
+	// jobRateWindow is how far back throughput is measured.
+	jobRateWindow = 5 * time.Second
+)
+
+var (
+	// jobTickInterval is the shortest time between two progress updates of the model: at
+	// most 10 a second, whatever the number of jobs.
+	jobTickInterval = 100 * time.Millisecond
+	// jobHeartbeat is the longest time between two updates while a job is not over.
+	jobHeartbeat = time.Second
+)
+
+// clock is the time as the job manager sees it; tests give it a fake one.
+type clock interface {
+	now() time.Time
+	after(d time.Duration) <-chan time.Time
+}
+
+type realClock struct{}
+
+func (realClock) now() time.Time                         { return time.Now() }
+func (realClock) after(d time.Duration) <-chan time.Time { return time.After(d) }
+
+// jobSpec is a job to add: what it is and the work it does.
+type jobSpec struct {
+	kind  jobKind
+	title string // "Copy 3 items to /mnt/usb"
+	dest  string // The destination directory of a copy or move, or the directory of a delete
+	// paths are every path the job reads, writes or removes, for the overlap rule.
+	paths []string
+	// work does the job, reporting to prog and stopping soon after ctx is cancelled. It
+	// returns the result to apply when the job is over and the error that result reports,
+	// one line per file not done.
+	work func(ctx context.Context, prog progress) (result, error)
+	// skipped is the result of a job cancelled before it started, with err saying so.
+	skipped func(err error) result
+}
+
+// job is a job in the manager. The fields under jobManager.mu are marked; the counters are
+// atomics, written by the job's goroutine and read by list.
+type job struct {
+	jobSpec
+	id     int
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	// Under jobManager.mu.
+	state     jobState
+	resolved  []jobPath     // paths as the overlap rule compares them; see isResolved
+	isResolv  bool          // resolved is set: until then the job holds back later ones
+	scheduled bool          // It got a place: ready is closed
+	ready     chan struct{} // Closed when the job may start
+	started   bool          // It got past the queue, and does its work; stop waits for it
+	done      chan struct{} // Closed once a started job's work has ended
+	gate      chan struct{} // Non-nil while a scheduled job is paused; closed to resume
+	rate      rateWindow    // Samples for the throughput
+	errLines  []string      // The lines of the error it ended with, one per file not done
+	startedAt time.Time     // When its work began; zero until then
+	endedAt   time.Time     // When it was over; zero until then
+
+	totalBytes, totalFiles atomic.Int64
+	bytes, files           atomic.Int64
+	nameMu                 sync.Mutex
+	name                   string // The entry being worked on
+
+	m *jobManager
+}
+
+// jobManager runs the jobs: see the top of this file. Its methods are safe from any
+// goroutine. The model holds a pointer to it, so every copy of the model shares it; it is
+// never nil (newModel makes one), and no method accepts a nil one.
+type jobManager struct {
+	mu       sync.Mutex
+	limit    int
+	nextID   int
+	queue    []*job // Active jobs, in the order they were added
+	finished []*job // The latest jobs that are over, oldest first
+	stopped  bool   // Twin is quitting: no job starts any more
+
+	clock clock
+	// changed wakes the subscription; it holds one signal, so changes coalesce.
+	changed   chan struct{}
+	quit      chan struct{} // Closed by stop: the subscription returns
+	listening bool          // A listenCmd is out; only Update sets it
+	lastTick  time.Time     // When the subscription last returned
+}
+
+func newJobManager(limit int) *jobManager {
+	return &jobManager{
+		limit:   max(limit, 1),
+		clock:   realClock{},
+		changed: make(chan struct{}, 1),
+		quit:    make(chan struct{}),
+	}
+}
+
+// notify wakes the subscription, without ever blocking.
+func (jm *jobManager) notify() {
+	select {
+	case jm.changed <- struct{}{}:
+	default:
+	}
+}
+
+// setLimit sets how many jobs may run at once, and starts more if they now can.
+func (jm *jobManager) setLimit(n int) {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	jm.limit = max(n, 1)
+	jm.schedule()
+}
+
+// add puts a job in the queue and returns it with the command that runs it. After stop,
+// the job is cancelled from the start, and its command touches nothing.
+func (jm *jobManager) add(spec jobSpec) (*job, tea.Cmd) {
+	ctx, cancel := context.WithCancel(context.Background())
+	jm.mu.Lock()
+	jm.nextID++
+	j := &job{jobSpec: spec, id: jm.nextID, ctx: ctx, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), m: jm}
+	jm.queue = append(jm.queue, j)
+	if jm.stopped {
+		jm.end(j, jobCancelled)
+	}
+	jm.mu.Unlock()
+	jm.notify()
+	return j, func() tea.Msg { return jm.run(j) }
+}
+
+// run is the job's command: it works out what the job touches, waits for its turn, does
+// its work, and reports.
+//
+// Working out the paths reads the disk, here on the job's own goroutine, never in Update.
+// On a hung mount it may not return; the job then holds back the jobs added after it (it
+// is not known what they would overlap) until it is cancelled, which takes it out of the
+// queue at once, so the others go on.
+func (jm *jobManager) run(j *job) tea.Msg {
+	jm.mu.Lock()
+	over := !j.state.active() // Cancelled already: not even the paths are looked at
+	jm.mu.Unlock()
+	var resolved []jobPath
+	if !over {
+		resolved = resolveJobPaths(j.paths) // Reads the disk: not under the lock
+	}
+	jm.mu.Lock()
+	j.resolved, j.isResolv = resolved, true
+	jm.schedule()
+	jm.mu.Unlock()
+
+	select {
+	case <-j.ready:
+	case <-j.ctx.Done():
+	}
+	jm.mu.Lock()
+	if !j.state.active() || j.ctx.Err() != nil || jm.stopped {
+		if j.state.active() {
+			jm.end(j, jobCancelled)
+		}
+		jm.mu.Unlock()
+		jm.notify()
+		err := fmt.Errorf("%s cancelled before it started; nothing was changed", j.title)
+		return jobDoneMsg{id: j.id, res: j.skipped(err)}
+	}
+	j.started = true
+	j.startedAt = jm.clock.now()
+	jm.mu.Unlock()
+
+	res, err := j.work(j.ctx, j)
+
+	jm.mu.Lock()
+	j.errLines = errorLines(err)
+	jm.end(j, endState(err))
+	jm.mu.Unlock()
+	close(j.done)
+	jm.notify()
+	return jobDoneMsg{id: j.id, res: res}
+}
+
+// endState is the state of a job whose work returned err: by what the work says, not by
+// whether it was cancelled meanwhile, since a cancel that came as the work completed
+// changed nothing.
+func endState(err error) jobState {
+	switch {
+	case err == nil:
+		return jobDone
+	case isCancel(err):
+		return jobCancelled
+	default:
+		return jobFailed
+	}
+}
+
+// errorLines returns the lines of err, one per file not done.
+func errorLines(err error) []string {
+	if err == nil {
+		return nil
+	}
+	return strings.Split(err.Error(), "\n")
+}
+
+// end makes j's state final, takes it out of the queue and starts what can start now.
+// Called with mu held.
+func (jm *jobManager) end(j *job, state jobState) {
+	j.state = state
+	j.endedAt = jm.clock.now()
+	if j.gate != nil {
+		close(j.gate)
+		j.gate = nil
+	}
+	j.cancel() // Its context is done with
+	jm.queue = slices.DeleteFunc(jm.queue, func(q *job) bool { return q == j })
+	jm.finished = append(jm.finished, j)
+	if len(jm.finished) > maxFinishedJobs {
+		jm.finished = slices.Delete(jm.finished, 0, len(jm.finished)-maxFinishedJobs)
+	}
+	jm.schedule()
+}
+
+// schedule starts the queued jobs that may start: in the order they were added, as long
+// as a place is free, each one that overlaps no earlier active job. A held job (paused
+// while queued) does not start, but still holds back the later ones it overlaps. A job
+// whose paths are not worked out yet holds back every later one, since it is not known
+// what it overlaps. Called with mu held.
+func (jm *jobManager) schedule() {
+	if jm.stopped {
+		return
+	}
+	running := 0
+	for _, j := range jm.queue {
+		if j.scheduled {
+			running++
+		}
+	}
+	for i, j := range jm.queue {
+		if running >= jm.limit || !j.isResolv {
+			return
+		}
+		if j.state != jobQueued {
+			continue
+		}
+		if slices.ContainsFunc(jm.queue[:i], func(e *job) bool { return overlap(e.resolved, j.resolved) }) {
+			continue
+		}
+		j.state, j.scheduled = jobRunning, true
+		close(j.ready)
+		running++
+	}
+}
+
+// pause pauses the job id. A running one stops at its next chunk or entry and keeps its
+// place; a queued one is held: it does not start until resumed. It reports whether the
+// job was running or queued.
+func (jm *jobManager) pause(id int) bool {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	j := jm.find(id)
+	if j == nil || (j.state != jobRunning && j.state != jobQueued) {
+		return false
+	}
+	if j.scheduled {
+		j.gate = make(chan struct{})
+	}
+	j.state = jobPaused
+	jm.notify()
+	return true
+}
+
+// resume lets the paused job id go on, or puts a held one back in the queue. It reports
+// whether the job was paused.
+func (jm *jobManager) resume(id int) bool {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	j := jm.find(id)
+	if j == nil || j.state != jobPaused {
+		return false
+	}
+	if j.scheduled {
+		j.state = jobRunning
+		close(j.gate)
+		j.gate = nil
+	} else {
+		j.state = jobQueued
+		jm.schedule()
+	}
+	jm.notify()
+	return true
+}
+
+// cancel cancels the job id: one that has no place yet (queued or held) is over at once,
+// without touching any file, and a running or paused one stops at its next chunk or entry
+// and then ends. It reports whether the job was active.
+func (jm *jobManager) cancel(id int) bool {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	j := jm.find(id)
+	if j == nil {
+		return false
+	}
+	j.cancel()
+	if !j.scheduled {
+		jm.end(j, jobCancelled) // Its command then reports it
+	}
+	jm.notify()
+	return true
+}
+
+// clearFinished forgets the jobs that are over.
+func (jm *jobManager) clearFinished() {
+	jm.mu.Lock()
+	jm.finished = nil
+	jm.mu.Unlock()
+	jm.notify()
+}
+
+// find returns the active job id, or nil. Called with mu held.
+func (jm *jobManager) find(id int) *job {
+	for _, j := range jm.queue {
+		if j.id == id {
+			return j
+		}
+	}
+	return nil
+}
+
+// activeCount is how many jobs are not over: queued, held, running or paused.
+func (jm *jobManager) activeCount() int {
+	running, queued := jm.counts()
+	return running + queued
+}
+
+// counts returns how many jobs have a place (running or paused) and how many wait for
+// one (queued or held).
+func (jm *jobManager) counts() (running, queued int) {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	for _, j := range jm.queue {
+		if j.scheduled {
+			running++
+		} else {
+			queued++
+		}
+	}
+	return running, queued
+}
+
+// stop cancels every job, and every job added later, and waits for those that had started
+// to end, for at most timeout. It reports whether they all ended. Quitting calls it.
+func (jm *jobManager) stop(timeout time.Duration) bool {
+	jm.mu.Lock()
+	if !jm.stopped {
+		jm.stopped = true
+		close(jm.quit)
+	}
+	var started []chan struct{}
+	for _, j := range slices.Clone(jm.queue) {
+		j.cancel()
+		if j.started {
+			started = append(started, j.done)
+		} else {
+			jm.end(j, jobCancelled)
+		}
+	}
+	jm.mu.Unlock()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for _, done := range started {
+		select {
+		case <-done:
+		case <-deadline.C:
+			return false
+		}
+	}
+	return true
+}
+
+// The job's progress, which copy.go's transferFiles and deleteFiles report to.
+
+func (j *job) start(totalBytes, totalFiles int64) {
+	j.totalBytes.Store(totalBytes)
+	j.totalFiles.Store(totalFiles)
+	j.m.notify()
+}
+
+func (j *job) current(name string) {
+	j.nameMu.Lock()
+	j.name = name
+	j.nameMu.Unlock()
+	j.m.notify()
+}
+
+func (j *job) addBytes(n int64) { j.bytes.Add(n); j.m.notify() }
+func (j *job) addFiles(n int64) { j.files.Add(n); j.m.notify() }
+
+// wait blocks while the job is paused, and returns ctx's error once it is cancelled.
+func (j *job) wait(ctx context.Context) error {
+	for {
+		j.m.mu.Lock()
+		gate := j.gate
+		j.m.mu.Unlock()
+		if gate == nil {
+			return ctx.Err()
+		}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+var _ progress = (*job)(nil)
+
+// rateWindow measures throughput from samples of the bytes done, over jobRateWindow.
+type rateWindow struct {
+	samples []rateSample
+}
+
+type rateSample struct {
+	at    time.Time
+	bytes int64
+}
+
+// add records that bytes were done at t, and forgets the samples older than the window,
+// keeping one at or before its start to measure from.
+func (w *rateWindow) add(t time.Time, bytes int64) {
+	w.samples = append(w.samples, rateSample{at: t, bytes: bytes})
+	cut := t.Add(-jobRateWindow)
+	i := 0
+	for i+1 < len(w.samples) && !w.samples[i+1].at.After(cut) {
+		i++
+	}
+	w.samples = w.samples[i:]
+}
+
+// rate is the throughput over the window in bytes a second; 0 before two samples, and
+// never negative (a rolled-back copy takes bytes back).
+func (w rateWindow) rate() float64 {
+	if len(w.samples) < 2 {
+		return 0
+	}
+	first, last := w.samples[0], w.samples[len(w.samples)-1]
+	dt := last.at.Sub(first.at).Seconds()
+	if dt <= 0 {
+		return 0
+	}
+	return max(float64(last.bytes-first.bytes)/dt, 0)
+}
+
+// sample takes a throughput sample of every running job; each tick does.
+func (jm *jobManager) sample() {
+	now := jm.clock.now()
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	for _, j := range jm.queue {
+		if j.scheduled {
+			j.rate.add(now, j.bytes.Load())
+		}
+	}
+}
+
+// jobInfo is a snapshot of a job, for the display.
+type jobInfo struct {
+	id    int
+	kind  jobKind
+	title string
+	dest  string
+	state jobState
+
+	bytes, totalBytes int64
+	files, totalFiles int64
+	current           string        // The entry being worked on, relative to its batch
+	throughput        float64       // Bytes a second over the last jobRateWindow
+	eta               time.Duration // Time left at that throughput; see etaKnown
+	etaKnown          bool          // False while nothing is moving or the total is unknown
+	errors            []string      // The lines of the error the job ended with
+	// held: paused while queued, so it does not start until resumed (state is jobPaused).
+	held               bool
+	startedAt, endedAt time.Time // Zero until its work began, and until it is over
+}
+
+// list returns a snapshot of every job: the finished ones it keeps, oldest first, then the
+// active ones in the order they were added.
+func (jm *jobManager) list() []jobInfo {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	infos := make([]jobInfo, 0, len(jm.finished)+len(jm.queue))
+	for _, j := range slices.Concat(jm.finished, jm.queue) {
+		infos = append(infos, j.info())
+	}
+	return infos
+}
+
+// info is a snapshot of j. Called with mu held.
+func (j *job) info() jobInfo {
+	j.nameMu.Lock()
+	name := j.name
+	j.nameMu.Unlock()
+	in := jobInfo{
+		id: j.id, kind: j.kind, title: j.title, dest: j.dest, state: j.state,
+		bytes: j.bytes.Load(), totalBytes: j.totalBytes.Load(),
+		files: j.files.Load(), totalFiles: j.totalFiles.Load(),
+		current: name, errors: slices.Clone(j.errLines),
+		held:      j.state == jobPaused && !j.scheduled,
+		startedAt: j.startedAt, endedAt: j.endedAt,
+	}
+	if j.scheduled && j.state.active() {
+		in.throughput = j.rate.rate()
+	}
+	in.eta, in.etaKnown = eta(in.totalBytes-in.bytes, in.throughput)
+	return in
+}
+
+// eta is how long left bytes take at rate bytes a second; unknown when nothing moves.
+func eta(left int64, rate float64) (time.Duration, bool) {
+	if rate <= 0 || left < 0 {
+		return 0, false
+	}
+	return time.Duration(float64(left) / rate * float64(time.Second)).Round(time.Second), true
+}
+
+// percent is how much of the job is done, by bytes, else by files; -1 when unknown.
+func (in jobInfo) percent() int {
+	switch {
+	case in.totalBytes > 0:
+		return int(min(max(in.bytes, 0)*100/in.totalBytes, 100))
+	case in.totalFiles > 0:
+		return int(min(max(in.files, 0)*100/in.totalFiles, 100))
+	}
+	return -1
+}
+
+// jobsTickMsg tells the model the jobs' progress changed; see listenCmd.
+type jobsTickMsg struct{}
+
+// apply samples the throughput and listens for the next change while a job is active.
+func (jobsTickMsg) apply(m *model) tea.Cmd {
+	m.jobs.sample()
+	return m.jobs.relisten()
+}
+
+// listenCmd is the subscription to the jobs' progress: it returns a jobsTickMsg once a job
+// changed, or jobHeartbeat passed, but not sooner than jobTickInterval after the last one;
+// at once after stop.
+func (jm *jobManager) listenCmd() tea.Cmd {
+	return func() tea.Msg {
+		heartbeat := jm.clock.after(jobHeartbeat)
+		select {
+		case <-jm.changed:
+		case <-heartbeat:
+		case <-jm.quit:
+			return nil
+		}
+		jm.mu.Lock()
+		wait := jm.lastTick.Add(jobTickInterval).Sub(jm.clock.now())
+		jm.mu.Unlock()
+		if wait > 0 {
+			select {
+			case <-jm.clock.after(wait):
+			case <-jm.quit:
+				return nil
+			}
+		}
+		jm.mu.Lock()
+		jm.lastTick = jm.clock.now()
+		jm.mu.Unlock()
+		return jobsTickMsg{}
+	}
+}
+
+// listen returns the subscription if none is out; from Update only.
+func (jm *jobManager) listen() tea.Cmd {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	if jm.listening {
+		return nil
+	}
+	jm.listening = true
+	return jm.listenCmd()
+}
+
+// relisten is listen for a tick that came back: the subscription goes on while a job is
+// active, and ends with the last one. From Update only.
+func (jm *jobManager) relisten() tea.Cmd {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	if len(jm.queue) == 0 || jm.stopped {
+		jm.listening = false
+		return nil
+	}
+	return jm.listenCmd()
+}
+
+// jobDoneMsg is what a job's command reports once the job is over.
+type jobDoneMsg struct {
+	id  int
+	res result // What the job did, for the panes and the log
+}
+
+// apply reports the job's errors and reloads the panes, through its result.
+func (msg jobDoneMsg) apply(m *model) tea.Cmd { return msg.res.apply(m) }
+
+// startJob adds a job and returns the commands that run it and, if none is out, the
+// subscription to the progress. The job's command comes first.
+func (m *model) startJob(spec jobSpec) tea.Cmd {
+	_, run := m.jobs.add(spec)
+	return tea.Batch(run, m.jobs.listen())
+}
+
+// countItems says "3 items", or names the one file.
+func countItems(files []file) string {
+	if len(files) == 1 {
+		return files[0].Name
+	}
+	return fmt.Sprintf("%d items", len(files))
+}
+
+// transferJob is the job that copies or moves items from src into destDir of dst.
+func transferJob(src Source, items []transferItem, dst Source, destDir string, move bool) jobSpec {
+	files := make([]file, len(items))
+	paths := make([]string, 0, 2*len(items))
+	for i, it := range items {
+		files[i] = it.file
+		paths = append(paths, it.file.Path, filepath.Join(destDir, it.file.Name))
+	}
+	kind := jobCopy
+	if move {
+		kind = jobMove
+	}
+	return jobSpec{
+		kind:  kind,
+		title: fmt.Sprintf("%s %s to %s", transferAction(move), countItems(files), destDir),
+		dest:  destDir,
+		paths: paths,
+		work: func(ctx context.Context, prog progress) (result, error) {
+			if err := localOnly(transferAction(move), src, dst); err != nil {
+				return fileOperationMsg{err: err}, err
+			}
+			err := transferFiles(ctx, items, destDir, move, prog)
+			return fileOperationMsg{err: err}, err
+		},
+		skipped: func(err error) result { return fileOperationMsg{err: err} },
+	}
+}
+
+// deleteJob is the job that deletes files, the entries of dir of src, for good.
+func deleteJob(src Source, dir string, files []file) jobSpec {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	return jobSpec{
+		kind:  jobDelete,
+		title: fmt.Sprintf("Delete %s in %s", countItems(files), dir),
+		dest:  dir,
+		paths: paths,
+		work: func(ctx context.Context, prog progress) (result, error) {
+			msg := deleteFiles(ctx, src, dir, files, prog)
+			return msg, msg.err
+		},
+		skipped: func(err error) result {
+			return fileDeletedMsg{err: err, source: src, dir: dir, deleted: map[string]struct{}{}}
+		},
+	}
+}
+
+// jobsStatus sums up the active jobs for the status bar: the first one that runs, as
+// "copy 1/3 → usb 58% 42M/s 3s left" (files done of all, and the destination's name),
+// and how many others are not over. "" when none is.
+func jobsStatus(infos []jobInfo) string {
+	var first *jobInfo
+	active := 0
+	for i := range infos {
+		in := &infos[i]
+		if !in.state.active() {
+			continue
+		}
+		active++
+		if first == nil || (first.state == jobQueued && in.state != jobQueued) {
+			first = in
+		}
+	}
+	if first == nil {
+		return ""
+	}
+	others := active - 1
+	s := first.kind.String()
+	if first.totalFiles > 0 {
+		s += fmt.Sprintf(" %d/%d", max(first.files, 0), first.totalFiles)
+	}
+	if first.kind != jobDelete && first.dest != "" {
+		s += " → " + filepath.Base(first.dest)
+	}
+	switch first.state {
+	case jobQueued:
+		s += " queued"
+	case jobPaused:
+		s += " paused"
+	}
+	if p := first.percent(); p >= 0 && first.state != jobQueued {
+		s += fmt.Sprintf(" %d%%", p)
+	}
+	if first.state == jobRunning && first.throughput > 0 {
+		s += " " + formatBytes(int64(first.throughput)) + "/s"
+	}
+	if first.etaKnown && first.state == jobRunning {
+		s += " " + first.eta.String() + " left"
+	}
+	if others > 0 {
+		s += fmt.Sprintf(" +%d", others)
+	}
+	return s
+}
+
+// quitQuestion is the question asked before quitting while jobs are not over: running
+// ones (paused included) and queued ones (held included).
+func quitQuestion(running, queued int) string {
+	jobs := func(n int) string {
+		if n == 1 {
+			return "1 job"
+		}
+		return fmt.Sprintf("%d jobs", n)
+	}
+	var what string
+	switch {
+	case running > 0 && queued > 0:
+		what = fmt.Sprintf("%s running, %d queued", jobs(running), queued)
+	case running > 0:
+		what = jobs(running) + " running"
+	default:
+		what = jobs(queued) + " queued"
+	}
+	it := "them"
+	if running+queued == 1 {
+		it = "it"
+	}
+	return fmt.Sprintf("%s: quit and cancel %s?", what, it)
+}

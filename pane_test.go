@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -188,11 +189,11 @@ func TestCopyIntoAnotherSourceIsRefused(t *testing.T) {
 		if msg := planTransferCmd(localFS{}, []file{a}, mem, "/docs", move)().(transferPlannedMsg); len(msg.plan.rejected) != 1 || len(msg.plan.clean) != 0 {
 			t.Fatalf("planned into a memory source: %+v", msg.plan)
 		}
-		if msg := transferFilesCmd(nil, localFS{}, []transferItem{cleanItem(a)}, mem, "/docs", move)().(fileOperationMsg); msg.err == nil {
+		if _, err := transferJob(localFS{}, []transferItem{cleanItem(a)}, mem, "/docs", move).work(context.Background(), noProgress{}); err == nil {
 			t.Fatal("transferred into a memory source")
 		}
 	}
-	if msg := deleteFilesCmd(mem, local, []file{a})().(fileDeletedMsg); msg.err == nil || readFile(t, a.Path) != "keep" {
+	if msg := deleteFiles(context.Background(), mem, local, []file{a}, noProgress{}); msg.err == nil || readFile(t, a.Path) != "keep" {
 		t.Fatalf("deleted through a memory source: %v", msg.err)
 	}
 	if msg := createFolderCmd(0, mem, local, "new")().(folderCreatedMsg); msg.err == nil {

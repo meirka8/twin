@@ -144,6 +144,11 @@ func (m model) statusBarView() string {
 	if q := activePane.search.Value(); q != "" {
 		search = m.styles.searchChip.Render("Search: " + safeText(q))
 	}
+	// Until the job strip (3.4), the status bar shows how the jobs are going.
+	if jobs := jobsStatus(m.jobs.list()); jobs != "" {
+		width := max(m.width/2-m.styles.searchChip.GetHorizontalFrameSize(), 1)
+		search = m.styles.searchChip.Render(ansi.Truncate(safeText(jobs), width, "…")) + search
+	}
 
 	f, ok := activePane.cursorFile()
 	if !ok {
