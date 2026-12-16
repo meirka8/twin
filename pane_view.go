@@ -30,6 +30,7 @@ type viewConfig struct {
 	// Columns are the columns of Full mode after the name, left to right, from
 	// columnNames; nil is all of them, and an empty list none.
 	Columns []string `toml:"columns"`
+	Icons   string   `toml:"icons"` // One of iconModes; "" is auto. See icons.go
 }
 
 // check validates the section. Every mistake is reported.
@@ -37,6 +38,9 @@ func (v viewConfig) check() error {
 	var errs []error
 	if v.Mode != "" && !slices.Contains(listingModes, v.Mode) {
 		errs = append(errs, fmt.Errorf("view.mode: %q is not a mode; the modes are %s", v.Mode, strings.Join(listingModes, ", ")))
+	}
+	if v.Icons != "" && !slices.Contains(iconModes, v.Icons) {
+		errs = append(errs, fmt.Errorf("view.icons: %q is not a choice; write one of %s", v.Icons, strings.Join(iconModes, ", ")))
 	}
 	seen := make(map[string]bool)
 	for _, c := range v.Columns {
@@ -90,6 +94,7 @@ var columnNames = func() []string {
 }()
 
 const (
+	rowFrame            = 2  // A space before the name and one at the end of a row or a Brief column
 	minNameWidth        = 16 // Full mode drops columns rather than give the name less
 	minBriefColumnWidth = 16 // Brief mode shows as many columns of names as fit this
 	maxBriefColumns     = 3
@@ -98,10 +103,11 @@ const (
 )
 
 // listing is what a pane's view takes from the model, besides the styles: the time the
-// ages are counted from, and the columns of Full mode.
+// ages are counted from, the columns of Full mode, and whether names have icons.
 type listing struct {
 	now     time.Time
 	columns []string // Names of columns, left to right
+	icons   bool     // An icon in front of each name; see icons.go
 }
 
 // listing returns the model's current listing options for the panes' views. The time
@@ -115,7 +121,7 @@ func (m *model) listing() listing {
 	if names == nil {
 		names = columnNames
 	}
-	return listing{now: now(), columns: names}
+	return listing{now: now(), columns: names, icons: m.showIcons()}
 }
 
 // view renders the pane with st: its path, then the entries that fit, in its border.
@@ -123,7 +129,7 @@ func (p pane) view(st *styles, l listing) string {
 	var s strings.Builder
 	s.WriteString(truncateStart(safeText(p.path), p.width) + "\n")
 	if p.mode == listingBrief {
-		p.briefRows(&s, st)
+		p.briefRows(&s, st, l)
 	} else {
 		p.fullRows(&s, st, l)
 	}
@@ -146,7 +152,7 @@ func fitColumns(names []string, width int) (shown []column, nameWidth int) {
 		}
 	}
 	for {
-		nameWidth = width - 2
+		nameWidth = width - rowFrame
 		for _, c := range shown {
 			nameWidth -= c.width + 1
 		}
@@ -157,11 +163,25 @@ func fitColumns(names []string, width int) (shown []column, nameWidth int) {
 	}
 }
 
+// fitColumns is fitColumns for the listing's columns, with the room of the icons on top of
+// the name's: the columns drop for the name, not for its icon.
+func (l listing) fitColumns(width int) (shown []column, nameWidth int) {
+	if !l.icons {
+		return fitColumns(l.columns, width)
+	}
+	shown, _ = fitColumns(l.columns, width-iconWidth)
+	nameWidth = width - rowFrame
+	for _, c := range shown {
+		nameWidth -= c.width + 1
+	}
+	return shown, max(nameWidth, 0)
+}
+
 // fullRows writes the rows of Full mode: one entry a row, its name and then its columns.
 func (p pane) fullRows(s *strings.Builder, st *styles, l listing) {
-	cols, nameWidth := fitColumns(l.columns, p.width)
+	cols, nameWidth := l.fitColumns(p.width)
 	for i := p.viewportY; i < len(p.files) && i < p.viewportY+p.listRows(); i++ {
-		s.WriteString(fitRow(p.fullRow(i, cols, nameWidth, st, l.now), p.width) + "\n")
+		s.WriteString(fitRow(p.fullRow(i, cols, nameWidth, st, l), p.width) + "\n")
 	}
 }
 
@@ -173,12 +193,12 @@ func fitRow(row string, width int) string {
 }
 
 // fullRow is the row of entry i in Full mode, with the columns cols after a name of
-// nameWidth cells (see fitColumns).
-func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, now time.Time) string {
+// nameWidth cells (see fitColumns), the icon included.
+func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing) string {
 	f := p.files[i]
 	_, selected := p.selected[f.Path]
 	cursor := i == p.cursor
-	name := " " + fitName(f, nameWidth)
+	name := " " + nameCell(f, nameWidth, l.icons)
 	pad := strings.Repeat(" ", max(1+nameWidth-ansi.StringWidth(name), 0))
 
 	var cells []string // Each with the space before it
@@ -186,7 +206,7 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, now time.
 	for _, c := range cols {
 		text, style := "", lipgloss.Style{}
 		if !f.IsParent {
-			text, style = c.cell(f, now, st)
+			text, style = c.cell(f, l.now, st)
 		}
 		cells = append(cells, " "+padLeft(ansi.Truncate(text, c.width, ""), c.width))
 		cellStyles = append(cellStyles, style)
@@ -216,14 +236,14 @@ func (p pane) briefColumns() int {
 
 // briefRows writes the rows of Brief mode: names in columns, running down each column and
 // then on to the next, split by a line.
-func (p pane) briefRows(s *strings.Builder, st *styles) {
+func (p pane) briefRows(s *strings.Builder, st *styles, l listing) {
 	for r := 0; r < p.listRows() && p.viewportY+r < len(p.files); r++ {
-		s.WriteString(fitRow(p.briefRow(r, st), p.width) + "\n")
+		s.WriteString(fitRow(p.briefRow(r, st, l), p.width) + "\n")
 	}
 }
 
 // briefRow is row r of Brief mode, counted from the top of the pane.
-func (p pane) briefRow(r int, st *styles) string {
+func (p pane) briefRow(r int, st *styles, l listing) string {
 	cols, rows := p.briefColumns(), p.listRows()
 	cellWidth := (p.width - (cols - 1)) / cols // Each column is the name between two spaces
 	var row strings.Builder
@@ -242,7 +262,7 @@ func (p pane) briefRow(r int, st *styles) string {
 		}
 		f := p.files[i]
 		_, selected := p.selected[f.Path]
-		name := " " + fitName(f, width-2)
+		name := " " + nameCell(f, width-rowFrame, l.icons)
 		if i == p.cursor { // The bar spans the column
 			row.WriteString(st.entry(f, selected, true, p.active).Render(padRight(name, width)))
 		} else {
@@ -258,6 +278,15 @@ func activeIndex(active bool) int {
 		return 1
 	}
 	return 0
+}
+
+// nameCell is f's name as a row shows it in width cells or fewer: fitName, after f's icon
+// when icons is set and there is room for the icon and a cell of the name.
+func nameCell(f file, width int, icons bool) string {
+	if !icons || width < iconWidth+1 {
+		return fitName(f, width)
+	}
+	return iconOf(f) + " " + fitName(f, width-iconWidth)
 }
 
 // fitName is f's name as a pane shows it (see safeText), cut in the middle to width cells:

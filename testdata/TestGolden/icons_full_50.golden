@@ -1,0 +1,20 @@
+┌───────────────────────┐┌───────────────────────┐
+│/home/user/mix         ││/home/user/other       │
+│  ..                  ││  ..                  │
+│  src                 ││  x                   │
+│  a-very-lon…e-cut.go ││                       │
+│  dangling@           ││                       │
+│  latest@             ││                       │
+│  run.sh              ││                       │
+│  Привет мир.md       ││                       │
+│  שלום עולם.txt       ││                       │
+│  日本語のフ…です.txt ││                       │
+│  🎉 party plan.md    ││                       │
+│                       ││                       │
+│                       ││                       │
+│                       ││                       │
+│                       ││                       │
+│                       ││                       │
+└───────────────────────┘└───────────────────────┘
+ dangling | lrwxrwxrwx | 2026-03-07 17:09:26
+1Help  3View 5Copy 6Move 7MkDir8Delet9Palet10Quit

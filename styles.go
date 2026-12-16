@@ -56,6 +56,10 @@ type styles struct {
 	heading   lipgloss.Style // A group of keys on the help screen
 	secondary lipgloss.Style // Text that explains: the keys in the palette, its help line
 	note      lipgloss.Style // Why the palette did not run an action
+
+	// ls gives names their LS_COLORS styles instead of their kind's colour, with [theme]
+	// ls_colors on; nil otherwise, and always without colour (see restyle).
+	ls *lsColors
 }
 
 // entryKind is what an entry is, as far as its colour goes.
@@ -239,15 +243,40 @@ func (s *styles) entry(f file, selected, cursor, active bool) lipgloss.Style {
 	if active {
 		pane = 1
 	}
-	switch {
-	case cursor && selected:
-		return s.selectedOnCursor[pane]
-	case cursor:
-		return s.onCursor[pane][kindOf(f)]
-	case selected:
+	if selected {
+		if cursor {
+			return s.selectedOnCursor[pane]
+		}
 		return s.selected
 	}
+	ls, ok := s.ls.style(f)
+	switch {
+	case ok && cursor:
+		return s.lsOnCursor(ls, pane)
+	case ok:
+		return ls
+	case cursor:
+		return s.onCursor[pane][kindOf(f)]
+	}
 	return s.names[kindOf(f)]
+}
+
+// lsOnCursor is LS_COLORS style ls on the cursor row of pane, by the rule of newStyles:
+// the bar's own background, and ls's colour only where it reads on the bar
+// (minCursorContrast), otherwise cursor.fg. Of its attributes only bold stays: underline
+// and reverse would look like a selection or hide the bar.
+func (s *styles) lsOnCursor(ls lipgloss.Style, pane int) lipgloss.Style {
+	bar := s.onCursor[pane][kindFile] // The bar in cursor.fg
+	if ls.GetBold() {
+		bar = bar.Bold(true)
+	}
+	fg, bg := ls.GetForeground(), bar.GetBackground()
+	_, none := fg.(lipgloss.NoColor)
+	_, basic := bg.(ansi.BasicColor)
+	if !none && !basic && contrast(fg, bg) >= minCursorContrast {
+		bar = bar.Foreground(fg)
+	}
+	return bar
 }
 
 // contrast is the WCAG 2 contrast ratio of colours a and b, from 1 to 21.

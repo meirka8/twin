@@ -79,6 +79,18 @@ type fileConflict struct {
 	Destination string
 }
 
+// terminalEnv is what Twin reads from its environment about the terminal, once, at start.
+// newModel leaves it empty, so tests draw the same whatever terminal runs them.
+type terminalEnv struct {
+	nerdFont bool   // The terminal comes with Nerd Font symbols: see nerdFontTerminal
+	lsColors string // The LS_COLORS variable
+}
+
+// readTerminalEnv reads the terminal's environment through getenv.
+func readTerminalEnv(getenv func(string) string) terminalEnv {
+	return terminalEnv{nerdFont: nerdFontTerminal(getenv), lsColors: getenv("LS_COLORS")}
+}
+
 // logEntry is one line of the error log.
 type logEntry struct {
 	time time.Time
@@ -115,6 +127,8 @@ type model struct {
 	// colorsDropped: the log says already that this config's [theme.colors] are not used.
 	colorsDropped bool
 
+	env terminalEnv // What the environment says about the terminal; empty in tests
+
 	cfg         config    // The config file as last read without a mistake
 	configPath  string    // config.toml, watched for changes; "" when there is none (tests)
 	configStamp fileStamp // The config file as last read
@@ -140,6 +154,7 @@ func initialModel() model {
 	}
 
 	m := newModel(cwd, startDir(st.RightDir, cwd))
+	m.env = readTerminalEnv(os.Getenv)
 	m.statePath = stateFile
 	m.stateUnread = unread
 	m.favorites = st.Favorites

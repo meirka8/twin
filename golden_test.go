@@ -236,6 +236,26 @@ func TestGoldenColumnsANSI(t *testing.T) {
 	golden.RequireEqual(t, m.render()+"\n")
 }
 
+// withIcons turns the icons on, as [view] icons = "nerd" does.
+func withIcons(_ *testing.T, m model) model {
+	m.cfg.View.Icons = "nerd"
+	return m
+}
+
+// Icons and the colours of LS_COLORS (dircolors' defaults), with a selection and the
+// cursor on a directory, which keeps LS_COLORS' blue on the bar where it reads.
+func TestGoldenIconsLSColorsANSI(t *testing.T) {
+	m := goldenModel(t, 120, 20, fixtureColumns(), "/home/user/mix", "/home/user/other")
+	m.env.lsColors = dircolorsFixture(t)
+	m.cfg.View.Icons = "nerd"
+	m.cfg.Theme.LSColors = true
+	m.restyle()
+	for _, msg := range columnKeys {
+		m = send(t, m, msg)
+	}
+	golden.RequireEqual(t, m.render()+"\n")
+}
+
 func TestGolden(t *testing.T) {
 	const projects, backup = "/home/user/projects", "/home/user/backup"
 	tests := []struct {
@@ -316,6 +336,12 @@ func TestGolden(t *testing.T) {
 		{name: "brief_120", width: 120, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys},
 		{name: "brief_80", width: 80, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys},
 		{name: "brief_50", width: 50, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys},
+		// Icons in front of the names, in both modes, and on a tiny terminal.
+		{name: "icons_full_80", width: 80, height: 20, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/other", keys: columnKeys, setup: withIcons},
+		{name: "icons_full_50", width: 50, height: 20, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/other", keys: columnKeys, setup: withIcons},
+		{name: "icons_brief_80", width: 80, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys, setup: withIcons},
+		{name: "icons_startup", width: 80, height: 24, setup: withIcons},
+		{name: "icons_tiny_20x5", width: 20, height: 5, setup: withIcons},
 		{
 			name: "long_path", width: 80, height: 24,
 			src: func() *fixtureFS {
