@@ -28,9 +28,15 @@ type pane struct {
 	width     int             // Width of the pane's content, inside its border
 	search    textinput.Model // Quick-search query
 	loadSeq   int             // Number of the last listing asked for; see loadDirectoryCmd
+	pending   int             // loadSeq of a listing asked for and not answered yet; 0 if none
 	shownSeq  int             // Number of the listing shown, -1 before the first
 	dirID     fileID          // Identity of the directory shown, if its source tells
 	mode      listingMode     // Full or Brief; see pane_view.go
+	watch     watchBurst      // Changes the watcher saw, not reloaded yet; see watch.go
+	// selectionLost: a reload took away every selected file (they changed on disk, or the
+	// directory was replaced). Copy, move and delete then refuse, rather than act on the
+	// entry under the cursor the user never chose; the next key in the pane clears it.
+	selectionLost bool
 
 	// What the header and the git column show (see pane_header.go), each from a command
 	// run after a listing. git is the status of the repository the directory is in, nil
@@ -84,6 +90,7 @@ type directoryLoadedMsg struct {
 	focusPath string
 	free      int64 // Bytes free on path's filesystem, if freeKnown
 	freeKnown bool  // The source is a spaceReporter and said
+	keepGit   bool  // A reload that uses the cached git status; see watchDueMsg
 }
 
 // apply installs the listing in its pane if it is the last one the pane asked for, or a
@@ -93,28 +100,38 @@ type directoryLoadedMsg struct {
 func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 	errs := []error{msg.err}
 	var cmds []tea.Cmd
+	installed := false
 	for _, p := range m.panes() {
 		if p.id != msg.paneID {
 			continue
 		}
 		latest := msg.seq == p.loadSeq
+		if latest {
+			p.pending = 0
+		}
 		ofHere := msg.source == p.source && msg.requested == p.path && msg.seq > p.shownSeq
 		if !latest && !ofHere {
 			continue
 		}
 		dir := p.path // Where the selection was, before the listing may move the pane
 		reload := msg.source == p.source && msg.path == p.path
-		installed, deselected := p.applyListing(msg)
-		if installed {
+		shown, deselected, replaced := p.applyListing(msg)
+		if shown {
 			p.shownSeq = msg.seq
-			cmds = append(cmds, m.gitCmd(p, reload))
+			cmds = append(cmds, m.gitCmd(p, reload && !msg.keepGit))
+			installed = true
 		}
 		switch {
+		case replaced:
+			errs = append(errs, fmt.Errorf("%s is now a different directory; the cursor went to the top and the selection was dropped", dir))
 		case deselected == 1:
 			errs = append(errs, fmt.Errorf("1 selected file in %s changed on disk or is gone, and was deselected", dir))
 		case deselected > 1:
 			errs = append(errs, fmt.Errorf("%d selected files in %s changed on disk or are gone, and were deselected", deselected, dir))
 		}
+	}
+	if installed {
+		cmds = append(cmds, m.retargetWatch()) // The pane may be elsewhere now
 	}
 	return tea.Batch(append(cmds, m.reportError(errors.Join(errs...)))...)
 }
@@ -124,6 +141,7 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 // only if it asks for no other listing in the meantime: each request is numbered.
 func (p *pane) loadDirectoryCmd(src Source, dir, focusPath string) tea.Cmd {
 	p.loadSeq++
+	p.pending = p.loadSeq
 	return p.listCmd(p.loadSeq, src, dir, focusPath, false)
 }
 
@@ -137,6 +155,7 @@ func (p *pane) reloadCmd(focusPath string) tea.Cmd {
 // if it is gone, the pane goes to its nearest ancestor that is still there.
 func (p *pane) refreshCmd(focusPath string) tea.Cmd {
 	p.loadSeq++
+	p.pending = p.loadSeq
 	return p.listCmd(p.loadSeq, p.source, p.path, focusPath, true)
 }
 
@@ -224,15 +243,30 @@ func listDir(src Source, dir string) (files []file, listed bool, err error) {
 // no longer be read. A reload keeps only the selected entries that are still the same
 // files (see fileID), and counts the others: a file replaced under the same name is not
 // selected any more. The listing can be out of date by the time an operation runs, so the
-// operations check each file again right before they act on it (see unchanged).
-func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected int) {
+// operations check each file again right before they act on it (see unchanged). When
+// nothing selected is left, selectionLost is set, so that the cursor's entry does not
+// silently become the target in its place.
+//
+// A listing of the pane's own path whose directory has another identity (replaced, by a
+// symlink to elsewhere or a new directory, or a mount over it) is a new location: the
+// cursor goes to the top and the selection is dropped, since an entry of the same name is
+// another file. replaced reports it.
+func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected int, replaced bool) {
 	focus := msg.focusPath
+	replaced = msg.source == p.source && msg.path == p.path && msg.listed &&
+		msg.dirID.known() && p.dirID.known() && !msg.dirID.same(p.dirID)
 	switch {
+	case replaced:
+		p.selectionLost = len(p.selected) > 0
+		p.selected = make(map[string]fileID)
+		p.git, p.gitRoot, p.gitMarks = nil, "", nil
+		p.cursor, p.viewportY, focus = 0, 0, ""
 	case msg.source != p.source || msg.path != p.path:
 		if !msg.listed {
-			return false, 0
+			return false, 0, false
 		}
 		p.selected = make(map[string]fileID)
+		p.selectionLost = false
 		// The header keeps the branch while the pane stays in its repository, until the
 		// status of the new directory comes; the marks were the old directory's.
 		if p.gitRoot != "" && (msg.source != p.source || !insideDir(msg.path, p.gitRoot)) {
@@ -243,6 +277,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		p.cursor = 0
 		p.viewportY = 0
 	case !msg.listed:
+		p.selectionLost = p.selectionLost || len(p.selected) > 0
 		p.selected = make(map[string]fileID)
 	default:
 		if f, ok := p.cursorFile(); ok && focus == "" {
@@ -271,6 +306,9 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		}
 		deselected = len(p.selected) - len(kept)
 		p.selected = kept // A new map: an older model may share the old one
+		if len(kept) == 0 {
+			p.selectionLost = true
+		}
 	}
 	if focus != "" {
 		if i := slices.IndexFunc(p.files, func(f file) bool { return f.Path == focus }); i >= 0 {
@@ -280,7 +318,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 	p.cursor = clampIndex(p.cursor, len(p.files))
 	p.viewportY = min(p.viewportY, p.cursor)
 	p.followCursor()
-	return true, deselected
+	return true, deselected, replaced
 }
 
 // cursorFile is the entry under the cursor; ok is false in an empty listing.
@@ -316,8 +354,21 @@ func (p pane) targets() []file {
 // an action, which would take them from the pane, until they are actions themselves.
 var paneKeys = []string{"up", "down", "left", "right", "pgup", "pgdown", "home", "end", "enter", "esc", "backspace"}
 
-// update handles the keys and pastes no action takes: navigation and quick search.
+// update handles the keys and pastes no action takes: navigation and quick search. A key
+// that puts the cursor on another entry (a move, or a quick-search jump) ends a lost
+// selection (see selectionLost): the user has then chosen the entry under the cursor. A
+// key that leaves it where it was (Esc, Home at the top, Right in Full mode) does not.
 func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
+	before, _ := p.cursorFile()
+	p, cmd := p.handle(msg)
+	if after, _ := p.cursorFile(); after.Path != before.Path {
+		p.selectionLost = false
+	}
+	return p, cmd
+}
+
+// handle is update without its care for selectionLost.
+func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
@@ -422,6 +473,7 @@ func (p *pane) toggleMode() {
 // toggleSelection selects the entry under the cursor, or deselects it, and moves the cursor
 // down. ".." is never selected, but the cursor still moves past it.
 func (p *pane) toggleSelection() {
+	p.selectionLost = false
 	f, ok := p.cursorFile()
 	if !ok {
 		return

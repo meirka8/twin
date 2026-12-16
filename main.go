@@ -57,6 +57,9 @@ func main() {
 	m := initialModel()
 	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	stop()
+	if fm, ok := final.(model); ok {
+		fm.stopWatching() // A window close ends Run without Quit, which closes the watcher
+	}
 	// A copy or move still running is cancelled, and removes its temporary file.
 	if !m.jobs.stop(quitWait) {
 		fmt.Fprintln(os.Stderr, "twin: a copy or move did not stop in time; a .twin-copy-* temporary file may be left at its destination")

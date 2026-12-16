@@ -150,6 +150,18 @@ type model struct {
 
 	env terminalEnv // What the environment says about the terminal; empty in tests
 
+	// The watcher of the panes' directories (see watch.go): nil while not watching.
+	// newWatcher starts one; nil means never (tests, unless they give one). watchGen numbers
+	// the starts, watchSeq the calls to set and watchTimers the panes' timers; watchErrs are
+	// the failures reported already. watchTick is tea.Tick, which tests replace.
+	watcher     dirWatcher
+	newWatcher  func() (dirWatcher, error)
+	watchGen    int
+	watchSeq    int
+	watchTimers int
+	watchErrs   map[string]bool
+	watchTick   func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
+
 	cfg         config    // The config file as last read without a mistake
 	configPath  string    // config.toml, watched for changes; "" when there is none (tests)
 	configStamp fileStamp // The config file as last read
@@ -181,6 +193,7 @@ func initialModel() model {
 	m.statePath = stateFile
 	m.stateUnread = unread
 	m.home, _ = os.UserHomeDir() // Without one, headers write paths in full
+	m.newWatcher = newFSWatcher
 	m.favorites = st.Favorites
 	if m.favorites == nil {
 		m.favorites = getStandardPaths()
@@ -212,6 +225,7 @@ func newModel(left, right string) model {
 		now:       time.Now,
 		gitCache:  newGitCache(),
 		jobs:      newJobSet(),
+		watchTick: tea.Tick,
 	}
 	m.leftPane.active = true
 	m.setActions(defaultActions())
@@ -281,7 +295,7 @@ func (msg startErrorMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err)
 
 // Init loads both panes, asks the terminal for its background (for the theme's light or
 // dark mode), reports what went wrong reading the config and the state, and starts
-// watching the config file.
+// watching the config file and the panes' directories.
 func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd(), tea.RequestBackgroundColor}
 	if err := m.startErr; err != nil {
@@ -289,6 +303,9 @@ func (m model) Init() tea.Cmd {
 	}
 	if m.configPath != "" {
 		cmds = append(cmds, watchConfigCmd(m.configPath, m.configStamp))
+	}
+	if m.newWatcher != nil && m.cfg.View.watchOn() {
+		cmds = append(cmds, startWatchCmd(m.watchGen, m.newWatcher))
 	}
 	return tea.Batch(cmds...)
 }

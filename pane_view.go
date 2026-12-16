@@ -33,6 +33,9 @@ type viewConfig struct {
 	Icons   string   `toml:"icons"` // One of iconModes; "" is auto. See icons.go
 	// Git shows the git status of local directories: false never runs git. nil is true.
 	Git *bool `toml:"git"`
+	// Watch rereads a local directory a pane shows when it changes: false leaves it to the
+	// reread key. nil is true. See watch.go.
+	Watch *bool `toml:"watch"`
 }
 
 // check validates the section. Every mistake is reported.
