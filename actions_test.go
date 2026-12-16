@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +21,12 @@ func TestActionsAreComplete(t *testing.T) {
 		if a.name == "" || a.title == "" || a.help == "" || len(a.keys) == 0 || a.run == nil {
 			t.Errorf("%q lacks a name, title, help line, key or run function", a.name)
 		}
+		if (a.enabled == nil) != (a.needs == "") {
+			t.Errorf("%q has a condition without saying what it needs, or the other way round", a.name)
+		}
+		if !slices.Contains(helpGroups, a.group) {
+			t.Errorf("%q is in group %q, which the help screen does not list", a.name, a.group)
+		}
 		if names[a.name] {
 			t.Errorf("two actions are called %q", a.name)
 		}
@@ -31,7 +38,7 @@ func TestActionsAreComplete(t *testing.T) {
 			keys[k] = a.name
 		}
 	}
-	for _, name := range []string{"error_log", "favorites"} { // Named by keyOf and keyRuns calls
+	for _, name := range []string{"error_log", "favorites", "help", "palette"} { // Named by keyOf and keyRuns calls
 		if !names[name] {
 			t.Errorf("no action is called %q", name)
 		}
@@ -75,9 +82,20 @@ func TestKeysReachTheirActions(t *testing.T) {
 		t.Error("Tab did not switch panes")
 	}
 
-	// F9 copies the path; its command is not run, so the test leaves the clipboard alone.
-	if _, cmd := cursorTo(t, newTestModel(t, dir, dir), "a").Update(press(tea.KeyF9)); cmd == nil {
-		t.Error("F9 did not copy the path")
+	// Alt+P copies the path; its command is not run, so the test leaves the clipboard alone.
+	if _, cmd := cursorTo(t, newTestModel(t, dir, dir), "a").Update(alt('p')); cmd == nil {
+		t.Error("Alt+P did not copy the path")
+	}
+	// F1 opens the help, F9 and Ctrl+P the palette.
+	for k, want := range map[tea.KeyPressMsg]modal{
+		press(tea.KeyF1):              helpModal{},
+		press(tea.KeyF9):              paletteModal{},
+		{Code: 'p', Mod: tea.ModCtrl}: paletteModal{},
+	} {
+		m := send(t, newTestModel(t, dir, dir), k)
+		if got, want := fmt.Sprintf("%T", top(m)), fmt.Sprintf("%T", want); got != want {
+			t.Errorf("%s opened %s, want %s", k, got, want)
+		}
 	}
 	for _, k := range []tea.KeyPressMsg{press(tea.KeyF10), {Code: 'c', Mod: tea.ModCtrl}} {
 		if m := send(t, newTestModel(t, dir, dir), k); !m.quitting {
@@ -111,7 +129,7 @@ func TestDisabledActionsDoNothing(t *testing.T) {
 	if len(empty.leftPane.files) != 0 {
 		t.Fatalf("listing of an empty source: %q", names(empty.leftPane.files))
 	}
-	check(empty, alt('v'), alt('c'), alt('m'), alt('d'), alt('p'), press(tea.KeyF9), press(tea.KeyInsert), alt('o'))
+	check(empty, alt('v'), alt('c'), alt('m'), alt('d'), alt('p'), press(tea.KeyInsert), alt('o'))
 	// On ".." of another source there is nothing to act on, so nothing to refuse either.
 	mem := &memSource{files: map[string]string{"/docs/a.txt": "x"}}
 	check(load(t, m, false, mem, "/docs"), alt('c'), alt('m'), alt('d'))
@@ -119,7 +137,7 @@ func TestDisabledActionsDoNothing(t *testing.T) {
 
 func TestTheKeyThatOpenedAModalClosesIt(t *testing.T) {
 	m := newTestModel(t, t.TempDir(), t.TempDir())
-	for _, k := range []tea.KeyPressMsg{alt('f'), alt('l')} {
+	for _, k := range []tea.KeyPressMsg{alt('f'), alt('l'), press(tea.KeyF1), press(tea.KeyF9), {Code: 'p', Mod: tea.ModCtrl}} {
 		m = send(t, m, k)
 		if top(m) == nil {
 			t.Fatalf("%s opened nothing", k)
@@ -152,29 +170,59 @@ func TestToastNamesTheLogKey(t *testing.T) {
 	}
 }
 
-func TestHintBarComesFromTheActions(t *testing.T) {
-	m := newTestModel(t, t.TempDir(), t.TempDir())
-	m = send(t, m, tea.WindowSizeMsg{Width: 300, Height: 28}) // Wide enough for every hint
-	const want = "Alt q Quit v View c Copy m Move n MkDir d Delete p Copy Path f Favorites a Add Fav i Sync Panes o Open in Other l Log"
-	if got := strings.Join(strings.Fields(ansi.Strip(m.hintsView())), " "); got != want {
-		t.Errorf("hint bar:\n%s\nwant:\n%s", got, want)
+func TestKeyBarComesFromTheActions(t *testing.T) {
+	bar := func(m model) string { return strings.Join(strings.Fields(ansi.Strip(m.keyBarView())), " ") }
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a")
+	m := newTestModel(t, dir, dir)
+	for _, width := range []int{120, 80, 40} {
+		m = send(t, m, tea.WindowSizeMsg{Width: width, Height: 28})
+		const want = "1Help 3View 5Copy 6Move 7MkDir 8Delete 9Palette 10Quit"
+		if got := bar(m); width >= 80 && got != want {
+			t.Errorf("key bar on %d columns:\n%s\nwant:\n%s", width, got, want)
+		}
+		if w := lipgloss.Width(m.keyBarView()); w != width {
+			t.Errorf("key bar is %d wide on %d columns", w, width)
+		}
+	}
+	// On 40 columns every key keeps its number and the start of its label, as in mc.
+	if got, want := ansi.Strip(m.keyBarView()), "1Help3View5Copy6Move7MkDi8Dele9Pale10Qui"; got != want {
+		t.Errorf("key bar on 40 columns: %q, want %q", got, want)
+	}
+	// Narrower still, the keys of the first actions stay: Quit, Help, the palette.
+	m = send(t, m, tea.WindowSizeMsg{Width: 20, Height: 28})
+	if got, want := ansi.Strip(m.keyBarView()), "1Help3View9Pale10Qui"; got != want {
+		t.Errorf("key bar on 20 columns: %q, want %q", got, want)
+	}
+	m = send(t, m, tea.WindowSizeMsg{Width: 3, Height: 28})
+	if got := m.keyBarView(); got != "" {
+		t.Errorf("key bar on 3 columns: %q, want none", got)
 	}
 
-	// A narrower terminal shows the hints that fit, whole and in their order.
-	m = send(t, m, tea.WindowSizeMsg{Width: 40, Height: 28})
-	if got := strings.Join(strings.Fields(ansi.Strip(m.hintsView())), " "); got != "Alt q Quit v View" { // Copy would take it to 42
-		t.Errorf("hint bar on 40 columns: %q", got)
+	// A disabled action is dimmed: on "..", View, Copy, Move and Delete.
+	m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: 28})
+	dimmed := func(m model, number string) bool {
+		return strings.Contains(m.keyBarView(), m.styles.disabled.Render(number))
 	}
-	if w := lipgloss.Width(m.hintsView()); w > 40 {
-		t.Errorf("hint bar is %d wide on 40 columns", w)
+	for _, k := range []string{"3", "5", "6", "8"} {
+		if !dimmed(m, k) {
+			t.Errorf("F%s is not dimmed on ..", k)
+		}
+	}
+	if dimmed(m, "7") {
+		t.Error("F7 is dimmed on ..")
+	}
+	if m = cursorTo(t, m, "a"); dimmed(m, "5") {
+		t.Error("F5 is dimmed on a file")
 	}
 
+	// Only the F-keys bound show, with the titles of their actions.
 	m.setActions([]action{
-		{name: "x", title: "Xylophone", keys: []string{"alt+x"}},
-		{name: "y", title: "Yodel", keys: []string{"ctrl+y", "alt+y"}}, // Shown by its first key
-		{name: "z", title: "Zither"},                                   // No key at all
+		{name: "x", title: "Xylophone", keys: []string{"alt+x", "f2"}},
+		{name: "y", title: "Yodel", keys: []string{"ctrl+y"}}, // No F-key
+		{name: "z", title: "Zither", keys: []string{"f12"}},
 	})
-	if got := strings.Join(strings.Fields(ansi.Strip(m.hintsView())), " "); got != "Alt x Xylophone" {
-		t.Errorf("hint bar for Xylophone on Alt+X, Yodel on Ctrl+Y and Zither on no key: %q", got)
+	if got, want := bar(m), "2Xylophone 12Zither"; got != want {
+		t.Errorf("key bar for Xylophone on F2, Yodel on Ctrl+Y and Zither on F12: %q, want %q", got, want)
 	}
 }

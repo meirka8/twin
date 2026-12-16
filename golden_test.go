@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -188,11 +189,25 @@ func TestGolden(t *testing.T) {
 		{name: "tiny_20x5", width: 20, height: 5},
 		{name: "tiny_1x1", width: 1, height: 1},
 		{name: "odd_width_85", width: 85, height: 24},
+		{name: "keybar_120", width: 120, height: 30, keys: []tea.Msg{press(tea.KeyEnd)}},
+		{name: "keybar_40", width: 40, height: 12},
+		{name: "palette", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyF9)}},
+		{name: "palette_query", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyF9), key('c'), key('o'), key('p')}},
+		{name: "palette_disabled", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyF9), key('d'), key('e'), key('l'), press(tea.KeyEnter)}},
+		{name: "palette_narrow", width: 40, height: 12, keys: []tea.Msg{press(tea.KeyF9)}},
+		{name: "help", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyF1)}},
+		{name: "help_scrolled", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyF1), press(tea.KeyEnd)}},
+		{name: "help_narrow", width: 40, height: 16, keys: []tea.Msg{press(tea.KeyF1)}},
 		{name: "cursor_on_file", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyEnd)}},
 		{name: "right_pane_active", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyTab), press(tea.KeyDown)}},
 		{name: "quick_search", width: 80, height: 24, keys: []tea.Msg{key('g'), key('o')}},
 		{name: "favorites", width: 80, height: 24, keys: []tea.Msg{alt('f')}, setup: func(t *testing.T, m model) model {
 			fakeMounts(t, `/run/media/user/USB\040STICK`) // As /proc/mounts escapes a space
+			m.favorites = []string{"/home/user", projects, "/home/user/Downloads"}
+			return m
+		}},
+		{name: "favorites_narrow", width: 40, height: 24, keys: []tea.Msg{alt('f')}, setup: func(t *testing.T, m model) model {
+			fakeMounts(t, `/run/media/user/USB\040STICK`)
 			m.favorites = []string{"/home/user", projects, "/home/user/Downloads"}
 			return m
 		}},
@@ -297,7 +312,7 @@ func TestGoldenLocal(t *testing.T) {
 }
 
 // The screen never takes more than the terminal: not wider, not higher, whatever is open.
-// A short terminal drops the hint bar first, then the status bar.
+// A short terminal drops the key bar first, then the status bar.
 func TestRenderFitsTheTerminal(t *testing.T) {
 	states := map[string][]tea.Msg{
 		"panes":     nil,
@@ -305,6 +320,8 @@ func TestRenderFitsTheTerminal(t *testing.T) {
 		"log":       {alt('l')},
 		"preview":   {press(tea.KeyEnd), alt('v')},
 		"search":    {key('n'), key('o')},
+		"palette":   {press(tea.KeyF9), key('c')},
+		"help":      {press(tea.KeyF1), press(tea.KeyEnd)},
 	}
 	for _, size := range [][2]int{{80, 24}, {85, 24}, {40, 12}, {20, 5}, {20, 4}, {20, 3}, {1, 1}} {
 		for name, keys := range states {
@@ -332,5 +349,15 @@ func TestRenderFitsTheTerminal(t *testing.T) {
 	}
 	if n := bars(20, 4); n != 0 {
 		t.Errorf("20x4 shows %d bars, want none", n)
+	}
+}
+
+// The key bar in colour: the keys of the actions that cannot run on ".." are dimmed.
+func TestGoldenKeyBarANSI(t *testing.T) {
+	for _, width := range []int{40, 80, 120} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			m := goldenModel(t, width, 24, fixtureHome(), "/home/user/projects", "/home/user/backup")
+			golden.RequireEqual(t, m.keyBarView()+"\n")
+		})
 	}
 }

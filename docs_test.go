@@ -23,18 +23,6 @@ const (
 	shortcutsEnd   = "<!-- end of shortcuts -->\n"
 )
 
-// keyLabel spells a Bubble Tea key string the way the documentation does:
-// "alt+c" becomes "Alt+C", "f10" becomes "F10".
-func keyLabel(key string) string {
-	parts := strings.Split(key, "+")
-	for i, p := range parts {
-		if p != "" {
-			parts[i] = strings.ToUpper(p[:1]) + p[1:]
-		}
-	}
-	return strings.Join(parts, "+")
-}
-
 // isFKey reports whether key is a function key: "f1" to "f63".
 func isFKey(key string) bool {
 	return len(key) > 1 && key[0] == 'f' && strings.Trim(key[1:], "0123456789") == ""

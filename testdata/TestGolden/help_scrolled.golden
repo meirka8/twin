@@ -1,0 +1,24 @@
+╭──────────────────────────────────────╮┌──────────────────────────────────────┐
+│ Help                                 ││/home/user/backup                     │
+│                 other pane           ││ ..                                   │
+│ Alt+O           Open the directory   ││ 2025                                 │
+│                 under the cursor in  ││ notes.txt                            │
+│                 the other pane       ││                                      │
+│                                      ││                                      │
+│ Favorites and drives                 ││                                      │
+│ Alt+F           Favorites and drives ││                                      │
+│ Alt+A           Add a directory to   ││                                      │
+│                 the favorites        ││                                      │
+│                                      ││                                      │
+│ Twin                                 ││                                      │
+│ Alt+Q F10 Ctrl+C                     ││                                      │
+│                 Quit, without asking ││                                      │
+│ F1              Show every key       ││                                      │
+│ Ctrl+P F9       Command palette:     ││                                      │
+│                 find any action by   ││                                      │
+│                 name and run it      ││                                      │
+│ Alt+L           Error log            ││                                      │
+│ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close  ││                                      │
+╰──────────────────────────────────────╯└──────────────────────────────────────┘
+ .. | d--------- | 2026-03-14 15:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

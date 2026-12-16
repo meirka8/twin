@@ -12,6 +12,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.9
 	github.com/charmbracelet/x/exp/golden v0.1.0
 	github.com/charmbracelet/x/exp/teatest/v2 v2.0.0-20261216112040-67644eea694a
+	github.com/sahilm/fuzzy v0.1.3
 	golang.org/x/sys v0.47.0
 )
 

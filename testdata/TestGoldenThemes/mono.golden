@@ -17,8 +17,8 @@
 ║                                      ║│                                      │
 ║                                      ║│                                      │
 ║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
 ╚══════════════════════════════════════╝└──────────────────────────────────────┘
  locked | drwxr-xr-x | 2026-03-14 15:09:26                                      
-                                                                                
- Alt    [1mq[m  Quit     [1mv[m  View     [1mc[m  Copy     [1mm[m  Move     [1mn[m  MkDir                
-                                                                                
+[1m1[m[7mHelp     [m[2m3[m[2mView     [m[1m5[m[7mCopy     [m[1m6[m[7mMove     [m[1m7[m[7mMkDir    [m[1m8[m[7mDelete   [m[1m9[m[7mPalette  [m[1m10[m[7mQuit    [m
