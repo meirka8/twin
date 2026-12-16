@@ -55,9 +55,11 @@ jobs:
         env:
           TWIN_XDEV_DIR: /mnt/twin-xdev
         run: go test -race -count=1 -v ./... | tee "$RUNNER_TEMP/test.log"
-      - name: Check the cross-device move test ran
+      - name: Check the cross-device tests ran
         run: |
-          if ! grep -q -- '--- PASS: TestMoveAcrossRealDevices' "$RUNNER_TEMP/test.log"; then
-            echo "::error::TestMoveAcrossRealDevices was skipped: TWIN_XDEV_DIR is not on another filesystem"
-            exit 1
-          fi
+          for test in TestMoveAcrossRealDevices TestTrashAcrossRealDevices; do
+            if ! grep -q -- "--- PASS: $test " "$RUNNER_TEMP/test.log"; then
+              echo "::error::$test was skipped: TWIN_XDEV_DIR is not on another filesystem, or has no usable trash"
+              exit 1
+            fi
+          done

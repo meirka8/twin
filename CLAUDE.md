@@ -259,6 +259,14 @@ responsibility rather than by feature:
   LS_COLORS style, except for a selected entry; on the cursor `lsOnCursor` keeps its colour at
   `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
   ANSI golden per theme.
+- `trash.go` — the freedesktop trash (data layer; F8 is wired to it after the job engine):
+  `trashFiles(ctx, src, files, prog)` moves items into the home trash or a filesystem's
+  private `.Trash-$uid` (a shared `.Trash/$uid` only when `.Trash` is root-owned and sticky),
+  always by rename, never a copy (`errNoTrashHere` means: offer to delete for good).
+  Everything below the top is opened with `O_NOFOLLOW` and checked on its fd; the
+  `.trashinfo` is written, fsynced and its directory fsynced before the rename. `untrash`
+  restores relative to the original folder's fd with RENAME_NOREPLACE, never outside the
+  filesystem's top; `listTrash` and `trashDirs` serve the trash browser.
 - `git.go` — git status for the panes (shown through `pane_git.go`, `pane_header.go` and the git column of `pane_view.go`):
   `newGitCache()` (owned by the model) runs `git status --porcelain=v2 -z` once per repo root
   inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /
