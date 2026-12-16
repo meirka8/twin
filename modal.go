@@ -26,6 +26,22 @@ type modal interface {
 	statusView(m *model) string
 }
 
+// A resizer is a modal that keeps something computed for the size of the pane it is shown
+// in. relayout gives it the new size through resized, which returns its new state.
+type resizer interface {
+	resized(m *model) modal
+}
+
+// resizeModals lets every modal on the stack that keeps something sized (see resizer)
+// compute it again for the current layout.
+func (m *model) resizeModals() {
+	for i, md := range m.modals {
+		if r, ok := md.(resizer); ok {
+			m.setModal(i, r.resized(m))
+		}
+	}
+}
+
 // openModal puts md on top of the stack.
 func (m *model) openModal(md modal) {
 	m.modals = append(slices.Clip(m.modals), md) // Never writes into a stack another model shares

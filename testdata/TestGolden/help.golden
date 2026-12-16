@@ -1,8 +1,12 @@
 ╭──────────────────────────────────────╮┌──────────────────────────────────────┐
 │ Help                                 ││/home/user/backup                     │
 │ In a pane                            ││ ..                                   │
-│ Up              Cursor up            ││ 2025                                 │
-│ Down            Cursor down          ││ notes.txt                            │
+│ Up              Cursor up            ││ 2025                          -   2d │
+│ Down            Cursor down          ││ notes.txt                    10   2d │
+│ Left            Column left (Brief   ││                                      │
+│                 mode)                ││                                      │
+│ Right           Column right (Brief  ││                                      │
+│                 mode)                ││                                      │
 │ PgUp            Page up              ││                                      │
 │ PgDn            Page down            ││                                      │
 │ Home            First entry          ││                                      │
@@ -14,11 +18,7 @@
 │ Esc             Clear the quick      ││                                      │
 │                 search               ││                                      │
 │ Backspace       Delete the last      ││                                      │
-│                 character of the     ││                                      │
-│                 quick search         ││                                      │
-│ Type            Quick search: typing ││                                      │
-│                 jumps to the first   ││                                      │
 │ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close  ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────────────────┘
- .. | d--------- | 2026-03-14 15:09:26
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

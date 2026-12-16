@@ -1,0 +1,20 @@
+┌──────────────────────────────────────┐┌──────────────────────────────────────┐
+│/home/user/mix                        ││/home/user/other                      │
+│ ..                                   ││ ..                                   │
+│ src                           -   5m ││ x                             0   2d │
+│ a-very-long-f…iddle-cut.go  512  now ││                                      │
+│ dangling@                     7   1w ││                                      │
+│ latest@                       9   2d ││                                      │
+│ run.sh                     2.0K   1d ││                                      │
+│ Привет мир.md              1.5M   3w ││                                      │
+│ שלום עולם.txt               12K   3h ││                                      │
+│ 日本語のファ…長いです.txt   88M  3mo ││                                      │
+│ 🎉 party plan.md            10G   2y ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+ dangling | lrwxrwxrwx | 2026-03-07 17:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

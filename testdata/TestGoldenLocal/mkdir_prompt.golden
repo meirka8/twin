@@ -1,8 +1,8 @@
 ┌────────────────────────────────────────┐┌────────────────────────────────────────┐
 │…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/work││…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/work│
 │ ..                                     ││ ..                                     │
-│ sub                                    ││ sub                                    │
-│ file.txt                               ││ file.txt                               │
+│ sub                  -   2d drwxr-xr-x ││ sub                  -   2d drwxr-xr-x │
+│ file.txt             1   2d -rw-r--r-- ││ file.txt             1   2d -rw-r--r-- │
 │                                        ││                                        │
 │                                        ││                                        │
 │                                        ││                                        │

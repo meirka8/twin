@@ -368,23 +368,28 @@ func entryFiles(dirPath string, entries []os.DirEntry) ([]file, error) {
 
 		mode := statxMode(st.Mode)
 		isSymlink := mode&fs.ModeSymlink != 0
-		isDir := mode.IsDir()
+		isDir, broken := mode.IsDir(), false
 		if isSymlink {
 			// A link to a directory is entered like one; a broken link stays a file.
-			if target, err := os.Stat(path); err == nil {
+			target, err := os.Stat(path)
+			if err == nil {
 				isDir = target.IsDir()
 			}
+			// Gone, a loop, or a path through a file. A target Twin may not look at is not
+			// known to be broken.
+			broken = errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR)
 		}
 
 		files = append(files, file{
-			Name:      entry.Name(),
-			Path:      path,
-			Size:      int64(st.Size),
-			Mode:      mode,
-			ModTime:   time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec)),
-			IsDir:     isDir,
-			IsSymlink: isSymlink,
-			ID:        statxID(st),
+			Name:       entry.Name(),
+			Path:       path,
+			Size:       int64(st.Size),
+			Mode:       mode,
+			ModTime:    time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec)),
+			IsDir:      isDir,
+			IsSymlink:  isSymlink,
+			BrokenLink: broken,
+			ID:         statxID(st),
 		})
 	}
 

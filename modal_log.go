@@ -55,7 +55,7 @@ func (m *model) maxLogScroll() int {
 func (m *model) logLines() []string {
 	var lines []string
 	for _, e := range m.errLog {
-		lines = append(lines, calculateWrappedLines(e.time.Format("15:04:05 ")+e.text, m.activePane().width-2)...)
+		lines = append(lines, calculateWrappedLines(e.time.Format("15:04:05 ")+safeText(e.text), m.activePane().width-2)...)
 	}
 	return lines
 }

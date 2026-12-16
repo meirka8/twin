@@ -1,0 +1,402 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// listingMode is how a pane lays out its entries; Alt+T switches it, as in mc.
+type listingMode int
+
+const (
+	listingFull  listingMode = iota // One entry a row, with its columns
+	listingBrief                    // Names only, in columns side by side
+)
+
+// listingModes are the names of the modes in the config, in the order of listingMode.
+var listingModes = []string{"full", "brief"}
+
+// viewConfig is the [view] section of the config file.
+type viewConfig struct {
+	Mode string `toml:"mode"` // One of listingModes, for both panes at start; "" is full
+	// Columns are the columns of Full mode after the name, left to right, from
+	// columnNames; nil is all of them, and an empty list none.
+	Columns []string `toml:"columns"`
+}
+
+// check validates the section. Every mistake is reported.
+func (v viewConfig) check() error {
+	var errs []error
+	if v.Mode != "" && !slices.Contains(listingModes, v.Mode) {
+		errs = append(errs, fmt.Errorf("view.mode: %q is not a mode; the modes are %s", v.Mode, strings.Join(listingModes, ", ")))
+	}
+	seen := make(map[string]bool)
+	for _, c := range v.Columns {
+		switch {
+		case !slices.Contains(columnNames, c):
+			errs = append(errs, fmt.Errorf("view.columns: no column is called %q; the columns are %s (the name always comes first)", c, strings.Join(columnNames, ", ")))
+		case seen[c]:
+			errs = append(errs, fmt.Errorf("view.columns: %s is listed twice", c))
+		}
+		seen[c] = true
+	}
+	return errors.Join(errs...)
+}
+
+// listingMode is the mode the section gives the panes.
+func (v viewConfig) listingMode() listingMode {
+	if v.Mode == listingModes[listingBrief] {
+		return listingBrief
+	}
+	return listingFull
+}
+
+// A column is one of the cells of a row in Full mode, after the name.
+type column struct {
+	name  string // In the config's [view] columns
+	width int    // In cells; a longer text is cut
+	// cell returns the column's text for f, with now for an age, and its style off the
+	// cursor row. nil leaves the column out for now.
+	cell func(f file, now time.Time, st *styles) (string, lipgloss.Style)
+}
+
+// columns are the columns Full mode can show after the name, in their default order. When
+// a pane is too narrow for all of them and minNameWidth, they drop from the right: the
+// permissions first, then the age, the size and the git status.
+var columns = []column{
+	// Comes with the pane's git status (plan item 2.6): until then, no pane has one to show,
+	// and the column takes no room.
+	{name: "git", width: 1},
+	{name: "size", width: sizeWidth, cell: sizeCell},
+	{name: "age", width: ageWidth, cell: ageCell},
+	{name: "perms", width: len("drwxr-xr-x"), cell: permsCell},
+}
+
+// columnNames are the names of the columns, in their default order.
+var columnNames = func() []string {
+	var names []string
+	for _, c := range columns {
+		names = append(names, c.name)
+	}
+	return names
+}()
+
+const (
+	minNameWidth        = 16 // Full mode drops columns rather than give the name less
+	minBriefColumnWidth = 16 // Brief mode shows as many columns of names as fit this
+	maxBriefColumns     = 3
+	sizeWidth           = 4 // "1023", "9.5K", "512M": see formatSize
+	ageWidth            = 4 // "now", "59m", "11mo": see formatAge
+)
+
+// listing is what a pane's view takes from the model, besides the styles: the time the
+// ages are counted from, and the columns of Full mode.
+type listing struct {
+	now     time.Time
+	columns []string // Names of columns, left to right
+}
+
+// listing returns the model's current listing options for the panes' views. The time
+// comes from m.now, which tests fix, so the ages are the same at every run.
+func (m *model) listing() listing {
+	now := time.Now
+	if m.now != nil {
+		now = m.now
+	}
+	names := m.cfg.View.Columns
+	if names == nil {
+		names = columnNames
+	}
+	return listing{now: now(), columns: names}
+}
+
+// view renders the pane with st: its path, then the entries that fit, in its border.
+func (p pane) view(st *styles, l listing) string {
+	var s strings.Builder
+	s.WriteString(truncateStart(safeText(p.path), p.width) + "\n")
+	if p.mode == listingBrief {
+		p.briefRows(&s, st)
+	} else {
+		p.fullRows(&s, st, l)
+	}
+
+	style := st.paneInactive
+	if p.active {
+		style = st.paneActive
+	}
+	width, height := p.boxSize()
+	return style.Width(width).Height(height).Render(s.String())
+}
+
+// fitColumns returns the columns named that fit a row width cells wide, and the width the
+// name gets: columns drop from the right until the name has minNameWidth, or there are no
+// more. A row is a space, the name, a space and a column for each, and a space.
+func fitColumns(names []string, width int) (shown []column, nameWidth int) {
+	for _, n := range names {
+		if i := slices.IndexFunc(columns, func(c column) bool { return c.name == n }); i >= 0 && columns[i].cell != nil {
+			shown = append(shown, columns[i])
+		}
+	}
+	for {
+		nameWidth = width - 2
+		for _, c := range shown {
+			nameWidth -= c.width + 1
+		}
+		if nameWidth >= minNameWidth || len(shown) == 0 {
+			return shown, max(nameWidth, 0)
+		}
+		shown = shown[:len(shown)-1]
+	}
+}
+
+// fullRows writes the rows of Full mode: one entry a row, its name and then its columns.
+func (p pane) fullRows(s *strings.Builder, st *styles, l listing) {
+	cols, nameWidth := fitColumns(l.columns, p.width)
+	for i := p.viewportY; i < len(p.files) && i < p.viewportY+p.listRows(); i++ {
+		s.WriteString(fitRow(p.fullRow(i, cols, nameWidth, st, l.now), p.width) + "\n")
+	}
+}
+
+// fitRow cuts a row to the pane's width. Rows are built to be exactly that wide, from a
+// width of 2 on, so this is only a guard: a row wider than the pane would wrap in its
+// border and push every row below it down.
+func fitRow(row string, width int) string {
+	return ansi.Truncate(row, width, "")
+}
+
+// fullRow is the row of entry i in Full mode, with the columns cols after a name of
+// nameWidth cells (see fitColumns).
+func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, now time.Time) string {
+	f := p.files[i]
+	_, selected := p.selected[f.Path]
+	cursor := i == p.cursor
+	name := " " + fitName(f, nameWidth)
+	pad := strings.Repeat(" ", max(1+nameWidth-ansi.StringWidth(name), 0))
+
+	var cells []string // Each with the space before it
+	var cellStyles []lipgloss.Style
+	for _, c := range cols {
+		text, style := "", lipgloss.Style{}
+		if !f.IsParent {
+			text, style = c.cell(f, now, st)
+		}
+		cells = append(cells, " "+padLeft(ansi.Truncate(text, c.width, ""), c.width))
+		cellStyles = append(cellStyles, style)
+	}
+
+	var row string
+	if cursor { // A bar across the pane, the columns in the bar's own text colour
+		row = st.entry(f, selected, true, p.active).Render(name+pad) + st.onCursor[activeIndex(p.active)][kindFile].Render(strings.Join(cells, "")+" ")
+	} else {
+		row = st.entry(f, selected, false, p.active).Render(name) + pad
+		for j, cell := range cells {
+			row += " " + cellStyles[j].Render(cell[1:])
+		}
+		row += " "
+	}
+	return row
+}
+
+// briefColumns is how many columns of names the pane shows: as many as fit
+// minBriefColumnWidth, up to maxBriefColumns, in Brief mode, and one in Full mode.
+func (p pane) briefColumns() int {
+	if p.mode != listingBrief {
+		return 1
+	}
+	return max(min((p.width+1)/(minBriefColumnWidth+1), maxBriefColumns), 1)
+}
+
+// briefRows writes the rows of Brief mode: names in columns, running down each column and
+// then on to the next, split by a line.
+func (p pane) briefRows(s *strings.Builder, st *styles) {
+	for r := 0; r < p.listRows() && p.viewportY+r < len(p.files); r++ {
+		s.WriteString(fitRow(p.briefRow(r, st), p.width) + "\n")
+	}
+}
+
+// briefRow is row r of Brief mode, counted from the top of the pane.
+func (p pane) briefRow(r int, st *styles) string {
+	cols, rows := p.briefColumns(), p.listRows()
+	cellWidth := (p.width - (cols - 1)) / cols // Each column is the name between two spaces
+	var row strings.Builder
+	for c := range cols {
+		width := cellWidth
+		if c > 0 {
+			row.WriteString(st.separator.Render("│"))
+		}
+		if c == cols-1 {
+			width = p.width - (cols-1)*(cellWidth+1) // The last column takes the odd cells
+		}
+		i := p.viewportY + c*rows + r
+		if i >= len(p.files) {
+			row.WriteString(strings.Repeat(" ", max(width, 0)))
+			continue
+		}
+		f := p.files[i]
+		_, selected := p.selected[f.Path]
+		name := " " + fitName(f, width-2)
+		if i == p.cursor { // The bar spans the column
+			row.WriteString(st.entry(f, selected, true, p.active).Render(padRight(name, width)))
+		} else {
+			row.WriteString(st.entry(f, selected, false, p.active).Render(name) + strings.Repeat(" ", max(width-ansi.StringWidth(name), 0)))
+		}
+	}
+	return row.String()
+}
+
+// activeIndex is the index of the cursor styles of an active pane, or an inactive one.
+func activeIndex(active bool) int {
+	if active {
+		return 1
+	}
+	return 0
+}
+
+// fitName is f's name as a pane shows it (see safeText), cut in the middle to width cells:
+// a symlink's ends in "@", as in ls -F, which is never cut off.
+func fitName(f file, width int) string {
+	name := safeText(f.Name)
+	if !f.IsSymlink {
+		return truncateMiddle(name, width)
+	}
+	if width <= 1 {
+		return truncateMiddle(name+"@", width)
+	}
+	return truncateMiddle(name, width-1) + "@"
+}
+
+// padRight pads s with spaces to width cells.
+func padRight(s string, width int) string {
+	return s + strings.Repeat(" ", max(width-ansi.StringWidth(s), 0))
+}
+
+// padLeft pads s with spaces in front to width cells.
+func padLeft(s string, width int) string {
+	return strings.Repeat(" ", max(width-ansi.StringWidth(s), 0)) + s
+}
+
+// The cells of the columns.
+
+func sizeCell(f file, _ time.Time, st *styles) (string, lipgloss.Style) {
+	switch {
+	case f.IsDir:
+		return "-", st.dim // Until directory sizes are computed
+	case f.ModTime.IsZero():
+		return "", st.dim // Could not be read: the size is not known either
+	}
+	text, scale := formatSize(f.Size)
+	return text, st.sizes[scale]
+}
+
+func ageCell(f file, now time.Time, st *styles) (string, lipgloss.Style) {
+	if f.ModTime.IsZero() {
+		return "", st.dim
+	}
+	text, scale := formatAge(f.ModTime, now)
+	return text, st.ages[scale]
+}
+
+func permsCell(f file, _ time.Time, st *styles) (string, lipgloss.Style) {
+	if f.ModTime.IsZero() {
+		return "", st.dim // Could not be read: only the type is known
+	}
+	return permissions(f.Mode), st.perms
+}
+
+// sizeScales are the steps of the size heat scale: bytes, kilobytes, megabytes, and
+// gigabytes or more.
+const sizeScales = 4
+
+// formatSize writes a size in at most four cells, in powers of 1024 as ls -h does: "512",
+// "1.5K", "12K", "88M". It returns the step of the size heat scale too.
+func formatSize(n int64) (string, int) {
+	if n < 1000 {
+		return strconv.FormatInt(max(n, 0), 10), 0
+	}
+	v := float64(n)
+	for i, unit := range "KMGTPE" {
+		v /= 1024
+		switch {
+		case v < 9.95:
+			return fmt.Sprintf("%.1f%c", v, unit), min(i+1, sizeScales-1)
+		case v < 999.5:
+			return fmt.Sprintf("%.0f%c", v, unit), min(i+1, sizeScales-1)
+		}
+	}
+	return "big", sizeScales - 1 // Beyond int64
+}
+
+// ageScales are the steps of the age gradient: changed within the hour, the day, the
+// month (30 days), and before.
+const ageScales = 4
+
+// formatAge writes how long ago t was, seen at now, in at most four cells: "now" (under a
+// minute, or in the future), "5m", "3h", "2d", "3w", "3mo", "1y". It returns the step of
+// the age gradient too.
+func formatAge(t, now time.Time) (string, int) {
+	const day = 24 * time.Hour
+	d := now.Sub(t)
+	days := int(d / day)
+	switch {
+	case d < time.Minute:
+		return "now", 0
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute)), 0
+	case d < day:
+		return fmt.Sprintf("%dh", int(d/time.Hour)), 1
+	case d < 7*day:
+		return fmt.Sprintf("%dd", days), 2
+	case d < 30*day:
+		return fmt.Sprintf("%dw", days/7), 2
+	case d < 365*day:
+		return fmt.Sprintf("%dmo", days/30), 3
+	}
+	return fmt.Sprintf("%dy", days/365), 3
+}
+
+// permissions writes mode as ls -l does: its type ("d", "l", "-"...) and its permission
+// bits, with setuid, setgid and sticky in place of the execute bits they share.
+func permissions(mode fs.FileMode) string {
+	b := []byte("----------")
+	switch {
+	case mode&fs.ModeDir != 0:
+		b[0] = 'd'
+	case mode&fs.ModeSymlink != 0:
+		b[0] = 'l'
+	case mode&fs.ModeNamedPipe != 0:
+		b[0] = 'p'
+	case mode&fs.ModeSocket != 0:
+		b[0] = 's'
+	case mode&fs.ModeCharDevice != 0:
+		b[0] = 'c'
+	case mode&fs.ModeDevice != 0:
+		b[0] = 'b'
+	}
+	for i, c := range "rwxrwxrwx" {
+		if mode&(1<<(8-i)) != 0 {
+			b[i+1] = byte(c)
+		}
+	}
+	special := func(at int, set bool, on, off byte) {
+		if !set {
+			return
+		}
+		if b[at] == 'x' {
+			b[at] = on
+		} else {
+			b[at] = off
+		}
+	}
+	special(3, mode&fs.ModeSetuid != 0, 's', 'S')
+	special(6, mode&fs.ModeSetgid != 0, 's', 'S')
+	special(9, mode&fs.ModeSticky != 0, 't', 'T')
+	return string(b)
+}

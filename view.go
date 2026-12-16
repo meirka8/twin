@@ -79,6 +79,7 @@ func (m *model) relayout() {
 	m.leftPane.height, m.rightPane.height = l.paneHeight, l.paneHeight
 	m.leftPane.followCursor() // A shrink must not leave the cursor out of view
 	m.rightPane.followCursor()
+	m.resizeModals()
 }
 
 // render lays out the panes and the bars that fit (see barHeights), cut to the terminal:
@@ -102,7 +103,8 @@ func (m model) render() string {
 // the active pane's place, cut to the pane's box so that it never pushes the other pane
 // aside.
 func (m model) panesView() string {
-	left, right := m.leftPane.view(&m.styles), m.rightPane.view(&m.styles)
+	l := m.listing()
+	left, right := m.leftPane.view(&m.styles, l), m.rightPane.view(&m.styles, l)
 	width, height := m.activePane().boxSize()
 	for _, md := range slices.Backward(m.modals) {
 		if s := md.paneView(&m, width, height); s != "" {
@@ -129,24 +131,32 @@ func (m model) statusBarView() string {
 
 	if m.toast != "" {
 		width := max(m.width-m.styles.errorToast.GetHorizontalFrameSize(), 0)
-		return m.styles.errorToast.Render(ansi.Truncate("! "+m.toast, width, "…"))
+		return m.styles.errorToast.Render(ansi.Truncate("! "+safeText(m.toast), width, "…"))
 	}
 	if m.notice != "" {
 		width := max(m.width-m.styles.infoToast.GetHorizontalFrameSize(), 0)
-		return m.styles.infoToast.Render(ansi.Truncate(m.notice, width, "…"))
+		return m.styles.infoToast.Render(ansi.Truncate(safeText(m.notice), width, "…"))
 	}
 
 	activePane := m.activePane()
 	var search string
 	if q := activePane.search.Value(); q != "" {
-		search = m.styles.searchChip.Render("Search: " + q)
+		search = m.styles.searchChip.Render("Search: " + safeText(q))
 	}
 
 	f, ok := activePane.cursorFile()
 	if !ok {
 		return search
 	}
-	status := fmt.Sprintf("%s | %s", f.Name, f.Mode.String())
+	var status string
+	switch {
+	case f.IsParent && f.ModTime.IsZero(): // Its source could not describe the parent
+		status = ".. | parent directory"
+	case f.IsParent:
+		status = ".. | parent directory | " + permissions(f.Mode)
+	default:
+		status = safeText(f.Name) + " | " + permissions(f.Mode)
+	}
 	if !f.ModTime.IsZero() { // Unknown for an entry that could not be read, or a ".." without a time
 		status += " | " + f.ModTime.Format("2006-01-02 15:04:05")
 	}

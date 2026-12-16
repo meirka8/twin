@@ -1,7 +1,7 @@
 ┌──────────────────────────────────────┐┌──────────────────────────────────────┐
 │…ructure/that/does/not/fit/in/the/pane││… a long name to push it past the pane│
 │ ..                                   ││ ..                                   │
-│ file.txt                             ││ file.txt                             │
+│ file.txt                      0   2d ││ file.txt                      0   2d │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
@@ -20,5 +20,5 @@
 │                                      ││                                      │
 │                                      ││                                      │
 └──────────────────────────────────────┘└──────────────────────────────────────┘
- .. | d--------- | 2026-03-14 15:09:26
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

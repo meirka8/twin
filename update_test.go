@@ -16,7 +16,8 @@ import (
 func init() {
 	toastDuration = 0 // send runs every command synchronously, including the toast timer
 	launch = func(path string) error { return fmt.Errorf("tests never start programs: %s", path) }
-	mountsFile = os.DevNull // No drives, unless a test writes its own list (fakeMounts)
+	mountsFile = os.DevNull                            // No drives, unless a test writes its own list (fakeMounts)
+	writeClipboard = func(string) error { return nil } // Never the user's clipboard
 }
 
 // fakeMounts makes the drives the mount points given, in the format of /proc/mounts.
@@ -39,7 +40,10 @@ func fakeMounts(t *testing.T, mountPoints ...string) {
 // right, both already loaded.
 func newTestModel(t *testing.T, left, right string) model {
 	t.Helper()
-	m := send(t, newModel(left, right), tea.WindowSizeMsg{Width: 84, Height: 28}) // Panes of 40×24
+	m := newModel(left, right)
+	// Some snapshots are of local files with fixed times (fixLocal), so their ages are fixed too.
+	m.now = goldenNow
+	m = send(t, m, tea.WindowSizeMsg{Width: 84, Height: 28}) // Panes of 40×24
 	return send(t, m, m.Init()())
 }
 
@@ -607,7 +611,7 @@ func TestShrinkKeepsTheCursorInView(t *testing.T) {
 		if p.cursor < p.viewportY || p.cursor >= p.viewportY+p.listRows() {
 			t.Errorf("pane %d: cursor %d out of rows %d..%d", p.id, p.cursor, p.viewportY, p.viewportY+p.listRows()-1)
 		}
-		if !strings.Contains(p.view(&m.styles), "f29") {
+		if !strings.Contains(p.view(&m.styles, m.listing()), "f29") {
 			t.Errorf("pane %d: the file under the cursor is not drawn", p.id)
 		}
 	}
@@ -626,7 +630,7 @@ func TestLongPathKeepsToOneLine(t *testing.T) {
 	if h := lipgloss.Height(m.render()); h != 20 {
 		t.Errorf("%d lines on a 20-line terminal", h)
 	}
-	first := strings.Split(m.leftPane.view(&m.styles), "\n")[1] // Under the top border
+	first := strings.Split(m.leftPane.view(&m.styles, m.listing()), "\n")[1] // Under the top border
 	if !strings.Contains(first, "…") || !strings.Contains(first, "/leaf") {
 		t.Errorf("path line %q does not end in the path's last directory", first)
 	}

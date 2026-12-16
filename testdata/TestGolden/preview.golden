@@ -1,8 +1,8 @@
 ╔══════════════════════════════════════╗┌──────────────────────────────────────┐
 ║                                      ║│/home/user/backup                     │
 ║  Twin notes                          ║│ ..                                   │
-║                                      ║│ 2025                                 │
-║  Copy goes from the active pane to   ║│ notes.txt                            │
+║                                      ║│ 2025                          -   2d │
+║  Copy goes from the active pane to   ║│ notes.txt                    10   2d │
 ║  the other one.                      ║│                                      │
 ║  A long line that the preview has    ║│                                      │
 ║  to wrap, because it is wider than   ║│                                      │

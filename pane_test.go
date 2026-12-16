@@ -280,24 +280,29 @@ func TestPreviewRefusesSpecialFiles(t *testing.T) {
 }
 
 // TestPaneKeysAreTheOnesTheConfigCannotTake checks that paneKeys lists every key that
-// pane.update handles by name, so that the config never takes one from the pane.
+// pane.update handles by name, in either listing mode, so that the config never takes one
+// from the pane.
 func TestPaneKeysAreTheOnesTheConfigCannotTake(t *testing.T) {
-	p := newPane(0, localFS{}, "/d")
-	p.height = 5
-	for _, name := range []string{"..", "a", "b", "c", "d", "e", "f", "g"} {
-		p.files = append(p.files, file{Name: name, Path: "/d/" + name, IsDir: true, IsParent: name == ".."})
-	}
-	p.cursor, p.viewportY = 3, 1
-	p.search.SetValue("a")
-
 	codes := slices.Concat([]rune{tea.KeyEnter, tea.KeyTab, tea.KeyBackspace, tea.KeyEscape, tea.KeySpace},
 		codes(tea.KeyUp, tea.KeyIsoLevel5Shift))
 	handled := map[string]bool{}
-	for _, code := range codes {
-		k := tea.KeyPressMsg{Code: code}
-		next, cmd := p.update(k)
-		if cmd != nil || next.cursor != p.cursor || next.viewportY != p.viewportY || next.search.Value() != p.search.Value() {
-			handled[k.String()] = true
+	for _, mode := range []listingMode{listingFull, listingBrief} {
+		p := newPane(0, localFS{}, "/d")
+		p.height, p.mode = 5, mode
+		for _, name := range []string{"..", "a", "b", "c", "d", "e", "f", "g"} {
+			p.files = append(p.files, file{Name: name, Path: "/d/" + name, IsDir: true, IsParent: name == ".."})
+		}
+		p.cursor, p.viewportY = 3, 1
+		if mode == listingBrief { // Two columns of three rows, scrolled by whole columns
+			p.width, p.viewportY = 40, 0
+		}
+		p.search.SetValue("a")
+		for _, code := range codes {
+			k := tea.KeyPressMsg{Code: code}
+			next, cmd := p.update(k)
+			if cmd != nil || next.cursor != p.cursor || next.viewportY != p.viewportY || next.search.Value() != p.search.Value() {
+				handled[k.String()] = true
+			}
 		}
 	}
 	for name := range handled {

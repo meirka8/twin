@@ -11,7 +11,6 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // pane is one of the two file listing panels: a directory of a Source, with a cursor, a
@@ -31,6 +30,7 @@ type pane struct {
 	loadSeq   int             // Number of the last listing asked for; see loadDirectoryCmd
 	shownSeq  int             // Number of the listing shown, -1 before the first
 	dirID     fileID          // Identity of the directory shown, if its source tells
+	mode      listingMode     // Full or Brief; see pane_view.go
 }
 
 // newPane returns an empty pane on dir of src; loadDirectoryCmd fills it.
@@ -170,9 +170,9 @@ func listDir(src Source, dir string) (files []file, listed bool, err error) {
 	if parent, ok := src.Parent(dir); ok {
 		dotdot := file{Name: "..", Path: parent, IsDir: true, IsParent: true, Mode: os.ModeDir}
 		if s, ok := src.(statSource); ok {
-			// The time is only shown: without it the status bar shows none.
+			// The time and mode are only shown: without them the status bar shows neither.
 			if info, err := s.Stat(parent); err == nil {
-				dotdot.ModTime = info.ModTime()
+				dotdot.ModTime, dotdot.Mode = info.ModTime(), info.Mode()
 			}
 		}
 		files = append([]file{dotdot}, files...)
@@ -271,7 +271,7 @@ func (p pane) targets() []file {
 
 // paneKeys are the keys update moves around the pane with. The config cannot give them to
 // an action, which would take them from the pane, until they are actions themselves.
-var paneKeys = []string{"up", "down", "pgup", "pgdown", "home", "end", "enter", "esc", "backspace"}
+var paneKeys = []string{"up", "down", "left", "right", "pgup", "pgdown", "home", "end", "enter", "esc", "backspace"}
 
 // update handles the keys and pastes no action takes: navigation and quick search.
 func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
@@ -292,12 +292,21 @@ func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
 			if p.cursor < len(p.files)-1 {
 				p.cursor++
 			}
+		case "left", "right": // A column over, in Brief mode; nothing in Full mode
+			if p.mode == listingBrief {
+				p.search.Reset() // Clear search on navigation
+				step := max(p.listRows(), 1)
+				if msg.String() == "left" {
+					step = -step
+				}
+				p.cursor = clampIndex(p.cursor+step, len(p.files))
+			}
 		case "pgup":
 			p.search.Reset() // Clear search on navigation
-			p.cursor = max(p.cursor-p.listRows(), 0)
+			p.cursor = max(p.cursor-p.pageSize(), 0)
 		case "pgdown":
 			p.search.Reset() // Clear search on navigation
-			p.cursor = clampIndex(p.cursor+p.listRows(), len(p.files))
+			p.cursor = clampIndex(p.cursor+p.pageSize(), len(p.files))
 		case "enter":
 			p.search.Reset() // Clear search on navigation
 			if f, ok := p.cursorFile(); ok {
@@ -332,14 +341,39 @@ func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
 	return p, nil
 }
 
-// followCursor scrolls the listing so that the cursor is in view.
+// pageSize is how many entries the pane shows at once: its rows, times its columns in
+// Brief mode.
+func (p pane) pageSize() int {
+	return p.listRows() * p.briefColumns()
+}
+
+// followCursor scrolls the listing so that the cursor is in view: by rows in Full mode,
+// and by whole columns in Brief mode, where the first entry shown always heads a column.
 func (p *pane) followCursor() {
+	rows := max(p.listRows(), 1)
+	if cols := p.briefColumns(); p.mode == listingBrief {
+		top := p.viewportY / rows // In columns
+		top = min(top, p.cursor/rows)
+		top = max(top, p.cursor/rows-cols+1)
+		p.viewportY = top * rows
+		return
+	}
 	if p.cursor < p.viewportY {
 		p.viewportY = p.cursor
 	}
-	if rows := max(p.listRows(), 1); p.cursor >= p.viewportY+rows {
+	if p.cursor >= p.viewportY+rows {
 		p.viewportY = p.cursor - rows + 1
 	}
+}
+
+// toggleMode switches the pane between Full and Brief mode.
+func (p *pane) toggleMode() {
+	if p.mode == listingFull {
+		p.mode = listingBrief
+	} else {
+		p.mode = listingFull
+	}
+	p.followCursor()
 }
 
 // toggleSelection selects the entry under the cursor, or deselects it, and moves the cursor
@@ -378,34 +412,4 @@ func (p pane) quickSearch(msg tea.Msg) pane {
 		p.cursor = i
 	}
 	return p
-}
-
-// view renders the pane with st: its path, then the entries that fit, in its border.
-func (p pane) view(st *styles) string {
-	var s strings.Builder
-	s.WriteString(truncateStart(p.path, p.width) + "\n")
-
-	for i := p.viewportY; i < len(p.files) && i < p.viewportY+p.listRows(); i++ {
-		f := p.files[i]
-		name := f.Name
-		if f.IsSymlink {
-			name += "@" // As in ls -F
-		}
-		line := " " + name
-		_, isSelected := p.selected[f.Path]
-		if i == p.cursor {
-			// The cursor row is a bar across the pane.
-			line += strings.Repeat(" ", max(p.width-ansi.StringWidth(line), 0))
-		}
-		s.WriteString(st.entry(f, isSelected, i == p.cursor, p.active).Render(line))
-		s.WriteString("\n")
-	}
-
-	style := st.paneInactive
-	if p.active {
-		style = st.paneActive
-	}
-
-	width, height := p.boxSize()
-	return style.Width(width).Height(height).Render(s.String())
 }

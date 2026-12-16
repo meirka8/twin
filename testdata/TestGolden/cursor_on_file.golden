@@ -1,15 +1,15 @@
 ┌──────────────────────────────────────┐┌──────────────────────────────────────┐
 │/home/user/projects                   ││/home/user/backup                     │
 │ ..                                   ││ ..                                   │
-│ docs                                 ││ 2025                                 │
-│ locked                               ││ notes.txt                            │
-│ src                                  ││                                      │
-│ go.mod                               ││                                      │
-│ notes.txt                            ││                                      │
-│ Привет мир.md                        ││                                      │
-│ שלום עולם.txt                        ││                                      │
-│ 日本語のファイル.txt                 ││                                      │
-│ 🎉 party plan.md                     ││                                      │
+│ docs                          -   2d ││ 2025                          -   2d │
+│ locked                        -   2d ││ notes.txt                    10   2d │
+│ src                           -   2d ││                                      │
+│ go.mod                       15   2d ││                                      │
+│ notes.txt                   153   2d ││                                      │
+│ Привет мир.md                 7   2d ││                                      │
+│ שלום עולם.txt                 6   2d ││                                      │
+│ 日本語のファイル.txt          8   2d ││                                      │
+│ 🎉 party plan.md              5   2d ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
