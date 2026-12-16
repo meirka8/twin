@@ -150,7 +150,7 @@ action as in the last column.
 <!-- shortcuts: generated from actions.go by `go test -run TestDocumentationShortcutTable -update` -->
 | Key | F-key | Action | Name |
 | --- | --- | --- | --- |
-| `Alt+Q` `Ctrl+C` | `F10` | Quit, without asking | `quit` |
+| `Alt+Q` `Ctrl+C` | `F10` | Quit; asks first while jobs run | `quit` |
 | | `F1` | Show every key | `help` |
 | `Ctrl+P` | `F9` | Command palette: find any action by name and run it | `palette` |
 | `Tab` | | Switch the active pane | `switch_pane` |
@@ -323,13 +323,17 @@ count as changed. A directory moved onto an existing directory is merged into it
 each entry moved this way. If one fails, the merge stops there: the entries moved before it stay
 moved and the rest stay in the source.
 
-Quitting (`q`, or the terminal closing with SIGHUP or SIGTERM) cancels a running copy or move,
-removes its temporary files and waits up to 5 seconds for that cleanup.
+Quitting cancels a running copy or move, removes its temporary files and waits up to 5 seconds
+for that cleanup. See [Jobs](#jobs) for what Quit asks first.
+
+**Mount points.** A copy or move does not walk into a mount point inside a source tree, as
+`cp -x` does not: the entry is skipped with `NAME is a mount point; skipped`, and the rest goes
+ahead. A cross-filesystem move of a tree that holds a mount point is rolled back and its source
+is kept.
 
 When a batch finishes, both panes reload. A pane whose directory was moved away goes up to the
 nearest directory that is left, and says so. A failed entry does not stop the rest of the batch, and
-each failure goes to the error log. There is no progress display yet: a large copy runs in the
-background and the panes update when it is done.
+each failure goes to the error log. A copy or move is a [job](#jobs) and runs in the background.
 
 Known limits of the copy engine:
 
@@ -346,10 +350,31 @@ Alt+D (F8) asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. For a folder i
 folder NAME and everything in it?`, and for several items it says how many are folders. A
 symbolic link to a folder counts as a link: only the link is deleted. `y` deletes; `n` or Esc
 cancels. **Deleting is permanent**: there is no trash and no undo yet. Directories are deleted
-with everything in them. A symbolic link is removed itself, never what it points to. Each file
-that cannot be deleted is its own line in the error log, and the others are still deleted. After
+with everything in them. A delete is a [job](#jobs), cancelled between entries. A symbolic link
+is removed itself, never what it points to, and a mount point is never entered: `NAME is a mount
+point; not deleted`, and what is mounted there stays. Each file that cannot be deleted is its own
+line in the error log, naming the path inside the folder, and the others are still deleted. A
+cancelled or failed delete says `deleted in part` only when something was removed. After
 a delete the cursor goes to the nearest entry that is still there, the one below first. A pane
 inside a deleted directory goes up to the nearest one that is left.
+
+### Jobs
+
+Copy, move and delete run as background jobs, so Twin stays usable while they work.
+
+- **Progress.** The status bar shows the first job that is not over, for example
+  `copy 3/10 → dir 58% 42 MB/s`: the kind, files done of the total, the destination's name, the
+  share done and the throughput, and `+N` for the other jobs. A job strip and a jobs panel with
+  pause and cancel are not there yet.
+- **Order.** Jobs start in the order they were added, at most `[jobs] concurrency` at a time
+  (see [Configuration](#configuration)). A job that touches a path an earlier unfinished job
+  touches waits for it: the same path, a path inside it, or one that contains it. Paths are
+  compared by their real location, so a symlink, a bind mount or a hard link to the same thing
+  counts, and names below a shared directory are compared without regard to case, which a
+  case-insensitive filesystem needs. A job that touches nothing in common starts at once.
+- **Quitting.** Quit (Alt+Q, F10, Ctrl+C) with jobs active asks `N jobs running, M queued: quit
+  and cancel them?`. Yes cancels them all and waits up to 5 seconds for their cleanup. SIGHUP and
+  SIGTERM cancel without asking and wait the same time.
 
 ### New folder
 
@@ -411,7 +436,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme and the view. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view and the jobs. Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -425,6 +450,9 @@ mode = "brief"                   # Both panes start in Brief mode
 columns = ["size", "age"]        # Full mode shows only these, in this order
 icons = "none"                   # Names without icons
 watch = false                    # Panes refresh only on Ctrl+R
+
+[jobs]
+concurrency = 4                  # Run up to 4 copies, moves and deletes at once
 ```
 
 - Each line names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
@@ -461,6 +489,9 @@ watch = false                    # Panes refresh only on Ctrl+R
   `KITTY_WINDOW_ID`, `WEZTERM_PANE` and `GHOSTTY_RESOURCES_DIR`, so a tmux or screen session
   started inside one of them counts too. `nerd` always shows icons. `none` never does: names
   stand alone, the ASCII mode. Any other value is an error.
+- `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
+  outside that is an error. It applies as soon as the file is saved, to the jobs queued
+  and to the next ones.
 - `left` and `right` stay with the pane (they move a column in Brief mode), so binding them is
   an error: a config that does so leaves the default keys until it is fixed.
 - A mistake is reported in the error log, and the whole file is then ignored, so the keys stay
@@ -616,8 +647,12 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
 - Delete is permanent; there is no trash and no undo.
-- Copy and move show no progress and cannot be cancelled, except by quitting.
-- The config file sets the keys, the theme and the view so far.
+- Jobs show one line of progress in the status bar; they cannot be paused or cancelled except by
+  quitting until the jobs panel arrives.
+- A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
+  before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
+  from the rest of it, and may refuse a btrfs subvolume as another filesystem.
+- The config file sets the keys, the theme, the view and the jobs so far.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
   `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the
@@ -667,6 +702,8 @@ the list showing.
 | `msg.go` | The message types |
 | `fs.go` | Local filesystem helpers: reading a directory, the copy/move plan, drives |
 | `copy.go` | The copy engine: copying and moving a planned batch, placing files, free space, cleanup |
+| `jobs.go`, `jobpaths.go` | The job manager: queue, progress, cancel; which paths two jobs share |
+| `delete.go`, `mount.go` | The delete engine; telling mount points apart |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
 | `state.go` | Saving and reading the state: favorites and the right pane's directory |
@@ -675,7 +712,8 @@ the list showing.
 
 Copy and move are planned, resolved and only then executed. `planBatch` sorts a batch into clean
 entries, conflicts and refused entries without touching anything; a conflict modal asks about
-each conflict; `transferFiles` runs the batch and re-checks the same safety rules.
+each conflict; `transferFiles` runs the batch and re-checks the same safety rules. The batch
+then runs as a job in the job manager, as a delete does.
 
 The shortcut table above, the key bar, the help screen and the palette are generated from the actions in `actions.go`.
 `docs_test.go` fails when the table is out of date, and

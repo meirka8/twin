@@ -144,7 +144,7 @@ responsibility rather than by feature:
   through the `launch` variable, which tests stub, `umount`, clipboard through `writeClipboard`,
   also stubbed in tests) inside a returned
   closure and report results via a message type. Each result
-  type sits next to the command that returns it (`fileDeletedMsg` above `deleteFilesCmd`).
+  type sits next to the command that returns it (`fileDeletedMsg` in `commands.go`, the result of a delete job).
   Follow this pattern for new I/O: never mutate model state directly from a command closure —
   return a message and give it an `apply` method.
 - `msg.go` — only the `result` interface: `apply(m *model) tea.Cmd`, a value receiver, called
@@ -164,13 +164,35 @@ responsibility rather than by feature:
   destination (free: nothing may have appeared; approved overwrite: still the planned `fileID`)
   and `renameNoReplace` is `renameat2(RENAME_NOREPLACE)`, with a placeholder fallback where the
   filesystem lacks it. `progress` (`start`, `current`, `addBytes`, `addFiles`, `wait`) is how a
-  batch reports and how the job engine (3.3) will pause it; `noProgress` and `progressCounter`
-  implement it. A move across filesystems copies and fsyncs each file, then removes the sources
+  batch reports and how the job engine pauses it (`wait` is the pause gate); `noProgress`
+  implements it, and a `*job` is the real one. A move across filesystems copies and fsyncs each file, then removes the sources
   at the end only if `sourceState.matches` (the source and its copy unchanged; size and mtime
   within 2 s on `looseFS` types: vfat, exfat, FUSE, from `fsType`). `freeBytes` backs the
-  free-space check, `ignoringEINTR` wraps syscalls that signals interrupt. `jobSet` in
-  `commands.go` holds the running batches' cancel functions; `main` calls `stop` on quit and
-  SIGHUP/SIGTERM and waits up to 5 s.
+  free-space check, `ignoringEINTR` wraps syscalls that signals interrupt. A move or
+  copy never walks into a mount point inside a source tree (`onMount`, `mount.go`).
+- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`)
+  and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
+  command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]
+  concurrency`, `setLimit`) and for every earlier unfinished job whose paths overlap, runs the
+  work through `run`, and reports `jobDoneMsg`, whose `apply` logs the errors and reloads the
+  panes. Pause is a gate in `progress.wait`; cancel is the job's `context`. One coalesced
+  subscription (`listen` / `relisten`, `jobsTickMsg`) refreshes the view at most 10 Hz, with a
+  1 s heartbeat for the throughput. Read the jobs through `list()`; `pause`, `resume`,
+  `cancel`, `clearFinished` and `counts` change or count them. There are no nil receivers:
+  `newModel` always makes a manager. `jobsStatus` is the status-bar line and `quitQuestion`
+  the text of the question Quit asks while `counts` is not zero. `stop(timeout)` cancels all
+  and waits; `main`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
+  `ctx` is cancelled by SIGHUP/SIGTERM (5 s).
+- `jobpaths.go` — `resolveJobPaths` turns a job's paths into `jobPath`s: the real path with the
+  directories' symlinks resolved, plus an identity chain (device and inode of the path or its
+  nearest existing directory, and of each directory above it), so a bind mount, a hard link or
+  another case on a case-insensitive filesystem overlaps. `overlap` is the rule the queue uses.
+- `delete.go` — `deleteFiles`, a delete relative to open directory fds (`openat`,
+  `unlinkat`): it never follows a symlink, never enters a mount point, checks for cancel
+  between entries and reports one error per item, naming the inner path.
+- `mount.go` — `mountOf` returns a `mountKey`: the mount ID from `STATX_MNT_ID` (Linux 5.8),
+  else `st_dev`, which cannot tell a bind mount of the same filesystem. Tests replace the
+  `mountOf` variable to make a directory look like a mount point.
 - `actions.go` — the actions registry. Every command is an `action`: a `name` (for config
   keymaps), a key-bar and palette `title`, a `help` line (help screen, palette,
   documentation), a `group` (a heading of the help screen, see `helpGroups`), default `keys`
@@ -290,8 +312,13 @@ responsibility rather than by feature:
   batch into clean files, conflicts and rejected files (`..`, source == destination, a
   directory into itself) without touching anything. `Update` then asks y/n/A(ll)/s(kip all)
   per conflict (`resolveConflicts`) and only when every conflict is decided runs
-  `transferFilesCmd` once for the clean files plus the ones chosen for overwriting. Esc
+  a transfer job once for the clean files plus the ones chosen for overwriting. Esc
   cancels the whole batch. `transferFiles` re-checks the same safety rules.
+- No tree walk (delete, copy, move) crosses a mount point: it skips or refuses the
+  entry with `NAME is a mount point; ...` and goes on.
+- Copy, move and delete are jobs: start them with `m.startJob`, never by running the engine in
+  a command of your own. A test of more than one job runs them with `drive` (`jobs_test.go`),
+  which runs the commands to the end, not `send`.
 - Text from the filesystem, errors or files is drawn only through `safeText` / `safePreview`
   (`utils.go`) at the drawing boundary, never changed in the model or in the paths operations
   use. `TestHostileNamesRenderInert` must cover any new draw site.

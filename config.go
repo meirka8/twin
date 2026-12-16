@@ -28,6 +28,30 @@ type config struct {
 	Theme themeConfig `toml:"theme"`
 	// View sets how the panes list their entries; see pane_view.go.
 	View viewConfig `toml:"view"`
+	// Jobs sets how copies, moves and deletes run; see jobs.go.
+	Jobs jobsConfig `toml:"jobs"`
+}
+
+// jobsConfig is the [jobs] section.
+type jobsConfig struct {
+	// Concurrency is how many jobs run at once, 1 to maxJobConcurrency; unset, the default.
+	Concurrency *int `toml:"concurrency"`
+}
+
+// concurrency is how many jobs may run at once.
+func (j jobsConfig) concurrency() int {
+	if j.Concurrency == nil {
+		return defaultJobConcurrency
+	}
+	return *j.Concurrency
+}
+
+// check reports a [jobs] setting out of range.
+func (j jobsConfig) check() error {
+	if n := j.Concurrency; n != nil && (*n < 1 || *n > maxJobConcurrency) {
+		return fmt.Errorf("jobs.concurrency: %d is out of range; write a number from 1 to %d", *n, maxJobConcurrency)
+	}
+	return nil
 }
 
 // configPath returns $XDG_CONFIG_HOME/twin/config.toml, or ~/.config/twin/config.toml.
@@ -87,7 +111,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil
@@ -101,6 +125,7 @@ func (m *model) setConfig(c config, actions []action) {
 		m.leftPane.mode, m.rightPane.mode = mode, mode
 	}
 	m.cfg = c
+	m.jobs.setLimit(c.Jobs.concurrency())
 	m.setActions(actions)
 	m.colorsDropped = false
 	m.restyle()

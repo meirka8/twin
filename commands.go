@@ -1,17 +1,14 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -163,43 +160,6 @@ func (p pane) survivorNearCursor(gone func(path string) bool) string {
 	return ""
 }
 
-// deleteFilesCmd deletes files, the entries of dir of src, for good. It goes on after a
-// failure, so a failed batch leaves the files it did not reach and the part of a directory
-// it could not remove; each failure is a line of the error.
-func deleteFilesCmd(src Source, dir string, files []file) tea.Cmd {
-	return func() tea.Msg {
-		msg := fileDeletedMsg{source: src, dir: dir, deleted: make(map[string]struct{})}
-		if err := localOnly("Delete", src); err != nil {
-			msg.err = err
-			return msg
-		}
-		msg.dirID = localID(dir, true)
-		var errs []error
-		for _, f := range files {
-			if f.IsParent {
-				continue // Never delete the parent through its ".." entry
-			}
-			if err := unchanged(f); err != nil { // Never a file the user did not see
-				errs = append(errs, err)
-				continue
-			}
-			var err error
-			if f.IsDir && !f.IsSymlink { // A link is removed, never what it points to
-				err = os.RemoveAll(f.Path)
-			} else {
-				err = os.Remove(f.Path)
-			}
-			if err != nil {
-				errs = append(errs, fmt.Errorf("delete %s: %w", f.Name, err))
-				continue
-			}
-			msg.deleted[f.Path] = struct{}{}
-		}
-		msg.err = errors.Join(errs...)
-		return msg
-	}
-}
-
 // transferAction names a copy or a move for messages.
 func transferAction(move bool) string {
 	if move {
@@ -257,89 +217,9 @@ func (msg fileOperationMsg) apply(m *model) tea.Cmd {
 	return tea.Batch(cmd, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))
 }
 
-// transferFilesCmd copies or moves items from src into destDir of dst as a job of jobs, so
-// that quitting cancels it (see jobSet).
-func transferFilesCmd(jobs *jobSet, src Source, items []transferItem, dst Source, destDir string, move bool) tea.Cmd {
-	return func() tea.Msg {
-		if err := localOnly(transferAction(move), src, dst); err != nil {
-			return fileOperationMsg{err: err}
-		}
-		ctx, end := jobs.begin()
-		defer end()
-		return fileOperationMsg{err: transferFiles(ctx, items, destDir, move, noProgress{})}
-	}
-}
-
-// quitWait is how long Twin waits on quitting for the copies and moves it cancels to clean
-// up after themselves.
+// quitWait is how long Twin waits on quitting for the jobs it cancels to clean up after
+// themselves (see jobManager.stop).
 const quitWait = 5 * time.Second
-
-// jobSet keeps the copies and moves that are running, so that quitting can cancel them and
-// wait for each to remove its temporary file (the job engine will replace it). Its methods
-// are safe from any goroutine; a nil jobSet runs jobs that nothing cancels.
-type jobSet struct {
-	mu      sync.Mutex
-	stopped bool
-	next    int
-	running map[int]runningJob
-}
-
-type runningJob struct {
-	cancel context.CancelFunc
-	done   chan struct{} // Closed when the job has ended
-}
-
-func newJobSet() *jobSet { return &jobSet{running: make(map[int]runningJob)} }
-
-// begin starts a job: ctx is cancelled when Twin quits, and end must be called once the
-// job is over. After stop, the job's ctx is cancelled from the start.
-func (s *jobSet) begin() (ctx context.Context, end func()) {
-	ctx, cancel := context.WithCancel(context.Background())
-	if s == nil {
-		return ctx, cancel
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopped {
-		cancel()
-		return ctx, cancel
-	}
-	id, done := s.next, make(chan struct{})
-	s.next++
-	s.running[id] = runningJob{cancel: cancel, done: done}
-	return ctx, func() {
-		cancel()
-		s.mu.Lock()
-		delete(s.running, id)
-		s.mu.Unlock()
-		close(done)
-	}
-}
-
-// stop cancels every job, and every job begun later, and waits for them to end for at most
-// timeout. It reports whether they all ended.
-func (s *jobSet) stop(timeout time.Duration) bool {
-	if s == nil {
-		return true
-	}
-	s.mu.Lock()
-	s.stopped = true
-	jobs := slices.Collect(maps.Values(s.running))
-	s.mu.Unlock()
-	for _, j := range jobs {
-		j.cancel()
-	}
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-	for _, j := range jobs {
-		select {
-		case <-j.done:
-		case <-deadline.C:
-			return false
-		}
-	}
-	return true
-}
 
 // previewLimit is how much of a file the preview reads and shows.
 const previewLimit = 100 * 1024

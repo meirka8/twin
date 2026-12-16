@@ -1,8 +1,7 @@
 ╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
 │ Help                                 ││ ..                                   │
-│                 columns)             ││ 2025                          -   2d │
-│ Ctrl+R          Read the active      ││ notes.txt                    10   2d │
-│                 pane's directory and ││                                      │
+│ Ctrl+R          Read the active      ││ 2025                          -   2d │
+│                 pane's directory and ││ notes.txt                    10   2d │
 │                 its git status again ││                                      │
 │                                      ││                                      │
 │ Favorites and drives                 ││                                      │
@@ -12,7 +11,8 @@
 │                                      ││                                      │
 │ Twin                                 ││                                      │
 │ Alt+Q F10 Ctrl+C                     ││                                      │
-│                 Quit, without asking ││                                      │
+│                 Quit; asks first     ││                                      │
+│                 while jobs run       ││                                      │
 │ F1              Show every key       ││                                      │
 │ Ctrl+P F9       Command palette:     ││                                      │
 │                 find any action by   ││                                      │

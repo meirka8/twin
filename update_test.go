@@ -1133,7 +1133,7 @@ func TestDeleteThroughTheOtherPathDropsTheSelection(t *testing.T) {
 	}
 	m = send(t, m, alt('d'))
 	m, cmd := hold(t, m, key('y'))
-	deleted := cmd()
+	deleted := jobResult(t, cmd)
 
 	// The deleted files leave both selections as soon as the result comes, before any reload.
 	next, _ := m.Update(deleted)
@@ -1374,7 +1374,7 @@ func TestPaneInsideAMovedDirectoryGoesUp(t *testing.T) {
 	m = load(t, m, true, localFS{}, filepath.Join(dir, "sub", "inner"))
 
 	sub := fileNamed(t, dir, "sub")
-	m = send(t, m, transferFilesCmd(nil, localFS{}, []transferItem{cleanItem(sub)}, localFS{}, dst, true)())
+	m = send(t, m, m.startJob(transferJob(localFS{}, []transferItem{cleanItem(sub)}, localFS{}, dst, true))())
 	if _, err := os.Stat(filepath.Join(dst, "sub", "inner")); err != nil {
 		t.Fatalf("not moved: %v", err)
 	}

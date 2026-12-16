@@ -41,7 +41,7 @@ func (a action) do(m *model) tea.Cmd {
 // palette, which leads to everything else.
 func defaultActions() []action {
 	return []action{
-		{name: "quit", title: "Quit", help: "Quit, without asking", group: groupTwin, keys: []string{"alt+q", "f10", "ctrl+c"}, run: (*model).quit},
+		{name: "quit", title: "Quit", help: "Quit; asks first while jobs run", group: groupTwin, keys: []string{"alt+q", "f10", "ctrl+c"}, run: (*model).quit},
 		{name: "help", title: "Help", help: "Show every key", group: groupTwin, keys: []string{"f1"}, run: opens(helpModal{})},
 		{name: "palette", title: "Palette", help: "Command palette: find any action by name and run it", group: groupTwin, keys: []string{"ctrl+p", "f9"}, run: (*model).openPalette},
 		{name: "switch_pane", title: "Switch Pane", help: "Switch the active pane", group: groupPanes, keys: []string{"tab"}, run: (*model).switchPane},
@@ -175,7 +175,18 @@ func opens(md modal) func(*model) tea.Cmd {
 
 // The run functions of the actions.
 
+// quit quits Twin, after asking while jobs are not done: yes cancels them, and main waits
+// a bounded time for them to clean up (see jobManager.stop).
 func (m *model) quit() tea.Cmd {
+	if running, queued := m.jobs.counts(); running+queued > 0 {
+		m.openModal(newConfirmModal(quitQuestion(running, queued), (*model).quitNow))
+		return nil
+	}
+	return m.quitNow()
+}
+
+// quitNow quits without asking.
+func (m *model) quitNow() tea.Cmd {
 	m.quitting = true
 	m.stopWatching() // Its goroutine and the command waiting on it end now
 	return tea.Quit
@@ -244,7 +255,7 @@ func (m *model) deleteTargets() tea.Cmd {
 	src, dir, files := p.source, p.path, p.targets()
 	m.openModal(newConfirmModal(deletePrompt(files), func(m *model) tea.Cmd {
 		m.activePane().selected = make(map[string]fileID) // Clear selection
-		return deleteFilesCmd(src, dir, files)
+		return m.startJob(deleteJob(src, dir, files))
 	}))
 	return nil
 }
