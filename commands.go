@@ -47,51 +47,137 @@ func openFileCmd(src Source, path string) tea.Cmd {
 
 type folderCreatedMsg struct {
 	err        error
+	paneID     int    // The pane that asked for the folder
+	source     Source // Where the folder was created
+	dirID      fileID // Identity of the directory it was created in
 	folderPath string
 }
 
-// apply reloads the active pane with the cursor on the new folder.
+// apply reloads every pane on the directory the folder was created in, whichever pane is
+// active by then; the pane that asked for it gets the cursor on the new folder, if it is
+// still there.
 func (msg folderCreatedMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		return m.reportError(msg.err)
 	}
-	return m.activePane().reloadCmd(msg.folderPath)
+	var cmds []tea.Cmd
+	for _, p := range m.panesShowing(msg.source, filepath.Dir(msg.folderPath), msg.dirID) {
+		focus := ""
+		if p.id == msg.paneID {
+			focus = msg.folderPath
+		}
+		cmds = append(cmds, p.reloadCmd(focus))
+	}
+	return tea.Batch(cmds...)
 }
 
-func createFolderCmd(src Source, path string) tea.Cmd {
+// createFolderCmd creates the folder name in directory dir of src for the pane with
+// paneID. The name must be one entry of dir (checkFolderName), checked here as well as
+// where it is typed.
+func createFolderCmd(paneID int, src Source, dir, name string) tea.Cmd {
 	return func() tea.Msg {
+		path := filepath.Join(dir, name)
+		msg := folderCreatedMsg{paneID: paneID, source: src, folderPath: path}
 		if err := localOnly("MkDir", src); err != nil {
-			return folderCreatedMsg{err: err}
+			msg.err = err
+			return msg
 		}
-		err := os.Mkdir(path, 0755)
-		return folderCreatedMsg{err: err, folderPath: path}
+		if err := checkFolderName(name); err != nil {
+			msg.err = err
+			return msg
+		}
+		if err := os.Mkdir(path, 0755); err != nil {
+			msg.err = fmt.Errorf("create folder: %w", err)
+		}
+		msg.dirID = localID(dir, true)
+		return msg
 	}
 }
 
 type fileDeletedMsg struct {
-	err error
+	err     error
+	source  Source
+	dir     string              // The directory the files were deleted from
+	dirID   fileID              // Its identity, to find it under another path
+	deleted map[string]struct{} // Paths of the files that are gone
 }
 
-// apply reloads the active pane, even after a failure: some of the files may be gone.
+// apply drops the deleted files from both selections and reloads both panes, even after a
+// failure: some of the files may be gone. A pane on the directory the files were deleted
+// from, under any path, whose cursor was on a deleted file gets it on the nearest entry
+// that is still there, the next one first. A pane inside a deleted directory goes up to
+// the nearest one that is left.
 func (msg fileDeletedMsg) apply(m *model) tea.Cmd {
-	cmd := m.reportError(msg.err)
-	p := m.activePane()
-	// Adjust cursor if it's out of bounds after deletion
-	if p.cursor >= len(p.files)-1 && p.cursor > 0 {
-		p.cursor--
+	cmds := []tea.Cmd{m.reportError(msg.err)}
+	showing := m.panesShowing(msg.source, msg.dir, msg.dirID)
+	for _, p := range m.panes() {
+		focus := ""
+		if slices.Contains(showing, p) {
+			gone := msg.goneFrom(p.path)
+			kept := make(map[string]fileID, len(p.selected))
+			for path, id := range p.selected {
+				if !gone(path) {
+					kept[path] = id
+				}
+			}
+			p.selected = kept
+			focus = p.survivorNearCursor(gone)
+		}
+		cmds = append(cmds, p.refreshCmd(focus))
 	}
-	return tea.Batch(cmd, p.reloadCmd(""))
+	return tea.Batch(cmds...)
 }
 
-func deleteFilesCmd(src Source, files []file) tea.Cmd {
-	return func() tea.Msg {
-		if err := localOnly("Delete", src); err != nil {
-			return fileDeletedMsg{err: err}
+// goneFrom tells whether a path in dir, the directory the files were deleted from under
+// this or another path, is one of the deleted files. It goes by name, never by the file's
+// identity: a hard link of a deleted file is another entry, and it is still there.
+func (msg fileDeletedMsg) goneFrom(dir string) func(path string) bool {
+	return func(path string) bool {
+		if filepath.Dir(path) != dir {
+			return false
 		}
-		var errors []string
+		_, ok := msg.deleted[filepath.Join(msg.dir, filepath.Base(path))]
+		return ok
+	}
+}
+
+// survivorNearCursor returns the path of the entry nearest the cursor that is not gone,
+// looking down before up, or "" if the cursor's own entry is not gone (a reload keeps the
+// cursor on it) or nothing is left.
+func (p pane) survivorNearCursor(gone func(path string) bool) string {
+	f, ok := p.cursorFile()
+	if !ok || !gone(f.Path) {
+		return ""
+	}
+	for d := 1; p.cursor+d < len(p.files) || p.cursor-d >= 0; d++ {
+		for _, i := range []int{p.cursor + d, p.cursor - d} {
+			if i >= 0 && i < len(p.files) && !gone(p.files[i].Path) {
+				return p.files[i].Path
+			}
+		}
+	}
+	return ""
+}
+
+// deleteFilesCmd deletes files, the entries of dir of src, for good. It goes on after a
+// failure, so a failed batch leaves the files it did not reach and the part of a directory
+// it could not remove; each failure is a line of the error.
+func deleteFilesCmd(src Source, dir string, files []file) tea.Cmd {
+	return func() tea.Msg {
+		msg := fileDeletedMsg{source: src, dir: dir, deleted: make(map[string]struct{})}
+		if err := localOnly("Delete", src); err != nil {
+			msg.err = err
+			return msg
+		}
+		msg.dirID = localID(dir, true)
+		var errs []error
 		for _, f := range files {
 			if f.IsParent {
 				continue // Never delete the parent through its ".." entry
+			}
+			if err := unchanged(f); err != nil { // Never a file the user did not see
+				errs = append(errs, err)
+				continue
 			}
 			var err error
 			if f.IsDir && !f.IsSymlink { // A link is removed, never what it points to
@@ -100,13 +186,13 @@ func deleteFilesCmd(src Source, files []file) tea.Cmd {
 				err = os.Remove(f.Path)
 			}
 			if err != nil {
-				errors = append(errors, fmt.Sprintf("%s: %v", f.Name, err))
+				errs = append(errs, fmt.Errorf("delete %s: %w", f.Name, err))
+				continue
 			}
+			msg.deleted[f.Path] = struct{}{}
 		}
-		if len(errors) > 0 {
-			return fileDeletedMsg{err: fmt.Errorf("failed to delete: %s", strings.Join(errors, ", "))}
-		}
-		return fileDeletedMsg{err: nil}
+		msg.err = errors.Join(errs...)
+		return msg
 	}
 }
 
@@ -161,9 +247,10 @@ type fileOperationMsg struct { // For copy/move
 }
 
 // apply reloads both panes, even after a failure: part of the batch may have gone through.
+// A pane inside a directory that was moved away goes up to the nearest one that is left.
 func (msg fileOperationMsg) apply(m *model) tea.Cmd {
 	cmd := m.reportError(msg.err)
-	return tea.Batch(cmd, m.leftPane.reloadCmd(""), m.rightPane.reloadCmd(""))
+	return tea.Batch(cmd, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))
 }
 
 func transferFilesCmd(src Source, files []file, dst Source, destDir string, move bool) tea.Cmd {
@@ -207,12 +294,36 @@ type driveUnmountedMsg struct {
 	drivePath string
 }
 
+// apply rereads the drives after an unmount.
 func (msg driveUnmountedMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		return m.reportError(msg.err)
 	}
-	m.drives = getMountedDrives() // The favorites list clamps its cursor to the new list
+	return refreshDrivesCmd()
+}
+
+// drivesMsg is the list of drives from refreshDrivesCmd.
+type drivesMsg struct {
+	drives []string
+	err    error
+}
+
+// apply installs the drives; the favorites list clamps its cursor to the new list. A list
+// that could not be read leaves the old one.
+func (msg drivesMsg) apply(m *model) tea.Cmd {
+	if msg.err != nil {
+		return m.reportError(msg.err)
+	}
+	m.drives = msg.drives
 	return nil
+}
+
+// refreshDrivesCmd reads the mounted drives again.
+func refreshDrivesCmd() tea.Cmd {
+	return func() tea.Msg {
+		drives, err := getMountedDrives()
+		return drivesMsg{drives: drives, err: err}
+	}
 }
 
 func unmountDriveCmd(path string) tea.Cmd {

@@ -69,9 +69,9 @@ func TestListDirPutsParentAndDirectoriesFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, err := listDir(localFS{}, dir)
-	if err != nil {
-		t.Fatal(err)
+	files, listed, err := listDir(localFS{}, dir)
+	if err != nil || !listed {
+		t.Fatal(listed, err)
 	}
 	if got := names(files); got != ".. z A a b" {
 		t.Fatalf("listing %q, want \".. z A a b\"", got)
@@ -79,15 +79,15 @@ func TestListDirPutsParentAndDirectoriesFirst(t *testing.T) {
 	if !files[0].IsParent || files[0].Path != filepath.Dir(dir) || files[1].IsParent {
 		t.Fatalf("only '..' must be the parent: %+v", files[:2])
 	}
-	if root, _ := listDir(localFS{}, "/"); len(root) > 0 && root[0].IsParent {
+	if root, _, _ := listDir(localFS{}, "/"); len(root) > 0 && root[0].IsParent {
 		t.Fatal("'/' has no parent")
 	}
 }
 
 func TestListDirErrorKeepsParent(t *testing.T) {
-	files, err := listDir(localFS{}, filepath.Join(t.TempDir(), "missing"))
-	if err == nil {
-		t.Fatal("expected an error")
+	files, listed, err := listDir(localFS{}, filepath.Join(t.TempDir(), "missing"))
+	if err == nil || listed {
+		t.Fatalf("expected a failed listing, got listed %v, error %v", listed, err)
 	}
 	if len(files) != 1 || !files[0].IsParent {
 		t.Fatalf("expected only '..', got %+v", files)
@@ -97,14 +97,14 @@ func TestListDirErrorKeepsParent(t *testing.T) {
 func TestTargetsNeverIncludeParent(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, "x", "a")
-	files, _ := listDir(localFS{}, dir)
+	files, _, _ := listDir(localFS{}, dir)
 
-	p := pane{source: localFS{}, path: dir, files: files, selected: map[string]struct{}{}}
+	p := pane{source: localFS{}, path: dir, files: files, selected: map[string]fileID{}}
 	if got := p.targets(); len(got) != 0 {
 		t.Fatalf("cursor on '..' must give no targets, got %+v", got)
 	}
 
-	p.selected[files[0].Path] = struct{}{} // ".." smuggled into the selection
+	p.selected[files[0].Path] = files[0].ID // ".." smuggled into the selection
 	p.cursor = 1
 	if got := p.targets(); len(got) != 1 || got[0].Name != "a" {
 		t.Fatalf("expected only 'a', got %+v", got)
@@ -119,7 +119,7 @@ func TestPaneOnAnotherSource(t *testing.T) {
 	}}
 	m := newTestModel(t, local, local)
 	m.favorites = []string{local}
-	m = send(t, m, m.leftPane.loadDirectoryCmd(mem, "/docs", "")())
+	m = load(t, m, false, mem, "/docs")
 	if m.leftPane.source != Source(mem) || names(m.leftPane.files) != ".. sub a.txt" {
 		t.Fatalf("pane on %v %s: %q", m.leftPane.source, m.leftPane.path, names(m.leftPane.files))
 	}
@@ -208,7 +208,7 @@ func TestCopyIntoAnotherSourceIsRefused(t *testing.T) {
 	writeFiles(t, local, "keep", "a")
 	mem := &memSource{files: map[string]string{"/docs/b.txt": "b"}}
 	m := cursorTo(t, newTestModel(t, local, local), "a")
-	m = send(t, m, m.rightPane.loadDirectoryCmd(mem, "/docs", "")())
+	m = load(t, m, true, mem, "/docs")
 
 	for _, k := range []tea.KeyPressMsg{alt('c'), alt('m')} {
 		logged := len(m.errLog)
@@ -230,10 +230,10 @@ func TestCopyIntoAnotherSourceIsRefused(t *testing.T) {
 			t.Fatal("transferred into a memory source")
 		}
 	}
-	if msg := deleteFilesCmd(mem, []file{a})().(fileDeletedMsg); msg.err == nil || readFile(t, a.Path) != "keep" {
+	if msg := deleteFilesCmd(mem, local, []file{a})().(fileDeletedMsg); msg.err == nil || readFile(t, a.Path) != "keep" {
 		t.Fatalf("deleted through a memory source: %v", msg.err)
 	}
-	if msg := createFolderCmd(mem, filepath.Join(local, "new"))().(folderCreatedMsg); msg.err == nil {
+	if msg := createFolderCmd(0, mem, local, "new")().(folderCreatedMsg); msg.err == nil {
 		t.Fatal("created a folder through a memory source")
 	}
 }
@@ -245,7 +245,7 @@ func TestSelectionDoesNotCrossSources(t *testing.T) {
 	mem := &memSource{files: map[string]string{filepath.Join(local, "a.txt"): "remote"}}
 	m := newTestModel(t, local, local)
 	m.favorites = []string{local}
-	m = send(t, m, m.leftPane.loadDirectoryCmd(mem, local, "")())
+	m = load(t, m, false, mem, local)
 
 	m = send(t, cursorTo(t, m, "a.txt"), press(tea.KeyInsert)) // Selected on the memory source
 	m = send(t, m, alt('f'))

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -38,6 +38,9 @@ func resolvePath(path string) string {
 func checkTransfer(src file, dst string) error {
 	if src.IsParent {
 		return fmt.Errorf("%s: cannot operate on the parent entry", src.Name)
+	}
+	if err := unchanged(src); err != nil {
+		return err
 	}
 	srcPath := resolvePath(src.Path)
 	dstPath := resolvePath(dst)
@@ -335,23 +338,37 @@ func copySymlink(src, dst string) error {
 }
 
 // readDirectory lists the entries of a local directory, in no particular order (see listDir).
+// An entry removed while the directory is read is left out. One that cannot be read
+// otherwise is listed with only its name and type, and the error says which and how many.
 func readDirectory(dirPath string) ([]file, error) {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
 		return nil, err
 	}
+	return entryFiles(dirPath, entries)
+}
 
+// entryFiles describes the entries of dirPath, as read by os.ReadDir, for readDirectory.
+func entryFiles(dirPath string, entries []os.DirEntry) ([]file, error) {
 	var files []file
+	var unreadable []error
 	for _, entry := range entries {
-		info, err := entry.Info()
+		path := filepath.Join(dirPath, entry.Name())
+		// One statx gives both what the pane shows and the identity operations check
+		// against, so the two always describe the same file.
+		st, err := statx(path, false)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // Gone since the directory was read
+		}
 		if err != nil {
-			log.Printf("Error getting file info for %s: %v", filepath.Join(dirPath, entry.Name()), err)
+			unreadable = append(unreadable, &fs.PathError{Op: "statx", Path: path, Err: err})
+			files = append(files, file{Name: entry.Name(), Path: path, Mode: entry.Type(), IsDir: entry.IsDir(), IsSymlink: entry.Type()&fs.ModeSymlink != 0})
 			continue
 		}
 
-		path := filepath.Join(dirPath, entry.Name())
-		isSymlink := info.Mode()&os.ModeSymlink != 0
-		isDir := entry.IsDir()
+		mode := statxMode(st.Mode)
+		isSymlink := mode&fs.ModeSymlink != 0
+		isDir := mode.IsDir()
 		if isSymlink {
 			// A link to a directory is entered like one; a broken link stays a file.
 			if target, err := os.Stat(path); err == nil {
@@ -362,51 +379,189 @@ func readDirectory(dirPath string) ([]file, error) {
 		files = append(files, file{
 			Name:      entry.Name(),
 			Path:      path,
-			Size:      info.Size(),
-			Mode:      info.Mode(),
-			ModTime:   info.ModTime(),
+			Size:      int64(st.Size),
+			Mode:      mode,
+			ModTime:   time.Unix(st.Mtime.Sec, int64(st.Mtime.Nsec)),
 			IsDir:     isDir,
 			IsSymlink: isSymlink,
+			ID:        statxID(st),
 		})
 	}
 
-	return files, nil
+	switch len(unreadable) {
+	case 0:
+		return files, nil
+	case 1:
+		return files, unreadable[0]
+	default:
+		return files, fmt.Errorf("%w, and %d more entries of %s", unreadable[0], len(unreadable)-1, dirPath)
+	}
 }
 
-// getMountedDrives returns a list of mounted drive paths on Linux systems.
-func getMountedDrives() []string {
-	content, err := os.ReadFile("/proc/mounts")
+// statx describes the local file at path, or a symlink's target if follow is set: its
+// type, mode, size, times and identity.
+func statx(path string, follow bool) (*unix.Statx_t, error) {
+	flags := unix.AT_SYMLINK_NOFOLLOW
+	if follow {
+		flags = 0
+	}
+	var st unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, flags, unix.STATX_BASIC_STATS|unix.STATX_BTIME, &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// statxID is the identity in st; see fileID.
+func statxID(st *unix.Statx_t) fileID {
+	if st.Mask&unix.STATX_INO == 0 {
+		return fileID{}
+	}
+	id := fileID{dev: unix.Mkdev(st.Dev_major, st.Dev_minor), ino: st.Ino}
+	if st.Mask&unix.STATX_BTIME != 0 {
+		id.btime = st.Btime.Sec*1e9 + int64(st.Btime.Nsec)
+	}
+	if st.Mask&unix.STATX_CTIME != 0 {
+		id.ctime = st.Ctime.Sec*1e9 + int64(st.Ctime.Nsec)
+	}
+	return id
+}
+
+// statxMode converts the mode of a statx to a FileMode, as os.Lstat does.
+func statxMode(m uint16) fs.FileMode {
+	mode := fs.FileMode(m & 0777)
+	switch m & unix.S_IFMT {
+	case unix.S_IFDIR:
+		mode |= fs.ModeDir
+	case unix.S_IFLNK:
+		mode |= fs.ModeSymlink
+	case unix.S_IFIFO:
+		mode |= fs.ModeNamedPipe
+	case unix.S_IFSOCK:
+		mode |= fs.ModeSocket
+	case unix.S_IFCHR:
+		mode |= fs.ModeDevice | fs.ModeCharDevice
+	case unix.S_IFBLK:
+		mode |= fs.ModeDevice
+	}
+	if m&unix.S_ISUID != 0 {
+		mode |= fs.ModeSetuid
+	}
+	if m&unix.S_ISGID != 0 {
+		mode |= fs.ModeSetgid
+	}
+	if m&unix.S_ISVTX != 0 {
+		mode |= fs.ModeSticky
+	}
+	return mode
+}
+
+// localID returns the identity of the local file at path, of a symlink's target if follow
+// is set, or the zero fileID if it cannot be read.
+func localID(path string, follow bool) fileID {
+	st, err := statx(path, follow)
 	if err != nil {
+		return fileID{}
+	}
+	return statxID(st)
+}
+
+// unchanged returns an error if f is no longer at its path as it was listed: another
+// program replaced or removed it since, or it cannot be looked at any more. An operation
+// checks it right before it acts on f, so that it never acts on a file the user did not
+// see; a file replaced in the instant between the check and the act is the one case left.
+//
+// Without a birth time on either side, the inode's change time must match too: some
+// filesystems give a deleted file's inode number to the next file at once. A file that was
+// only chmod'ed or written to is then refused as well, which is the safe mistake; the
+// message says how to go on. One such mistake: a batch that deletes a file and a hard link
+// of it refuses the second, since removing the first changed their shared inode's change
+// time. A file whose identity the listing could not tell (another source, an entry it
+// could not read) is not checked.
+func unchanged(f file) error {
+	if !f.ID.known() {
 		return nil
 	}
+	now := localID(f.Path, false)
+	same := f.ID.same(now)
+	if same && (f.ID.btime == 0 || now.btime == 0) {
+		same = f.ID.ctime == now.ctime
+	}
+	if !same {
+		return fmt.Errorf("%s changed since it was listed; reload (or re-enter the directory) and try again", f.Name)
+	}
+	return nil
+}
 
+// checkFolderName returns an error unless name can be a new folder in the directory where
+// it is typed: it must not be empty, ".", ".." or contain a "/", which would put the folder
+// somewhere else.
+func checkFolderName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
+		return fmt.Errorf("create folder: %q is not a folder name", name)
+	}
+	return nil
+}
+
+// mountsFile lists the mounted filesystems; tests point it at a file of their own.
+var mountsFile = "/proc/mounts"
+
+// getMountedDrives returns the mount points of the removable drives and the other mounts
+// under /media, /mnt and /run/media, sorted.
+func getMountedDrives() ([]string, error) {
+	content, err := os.ReadFile(mountsFile)
+	if err != nil {
+		return nil, fmt.Errorf("list the drives: %w", err)
+	}
+	return parseMounts(string(content)), nil
+}
+
+// driveRoots are the directories whose mounts are drives.
+var driveRoots = []string{"/media", "/mnt", "/run/media"}
+
+// parseMounts returns the drives among the mount points in content, in the format of
+// /proc/mounts, sorted and without duplicates.
+func parseMounts(content string) []string {
 	var drives []string
-	lines := strings.Split(string(content), "\n")
 	seen := make(map[string]struct{})
-
-	for _, line := range lines {
+	for line := range strings.Lines(content) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
 		}
-		mountPoint := fields[1]
-		// Unescape octal sequences (like \040 for space)
-		mountPoint = strings.ReplaceAll(mountPoint, "\\040", " ")
-		mountPoint = strings.ReplaceAll(mountPoint, "\\011", "\t")
-
-		// Filter for common external drive mount points
-		if strings.HasPrefix(mountPoint, "/media") ||
-			strings.HasPrefix(mountPoint, "/mnt") ||
-			strings.HasPrefix(mountPoint, "/run/media") {
-			if _, ok := seen[mountPoint]; !ok {
-				seen[mountPoint] = struct{}{}
-				drives = append(drives, mountPoint)
-			}
+		mountPoint := unescapeMount(fields[1])
+		isDrive := slices.ContainsFunc(driveRoots, func(root string) bool {
+			return mountPoint == root || strings.HasPrefix(mountPoint, root+"/")
+		})
+		if _, ok := seen[mountPoint]; isDrive && !ok {
+			seen[mountPoint] = struct{}{}
+			drives = append(drives, mountPoint)
 		}
 	}
 	sort.Strings(drives)
 	return drives
 }
+
+// unescapeMount undoes the escaping of a field of /proc/mounts, where the kernel writes
+// space, tab, newline and backslash (and any byte it chooses) as a backslash and three
+// octal digits. Anything else is kept as it is.
+func unescapeMount(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && isOctal(s[i+1]) && isOctal(s[i+2]) && isOctal(s[i+3]) && s[i+1] <= '3' {
+			b.WriteByte((s[i+1]-'0')<<6 | (s[i+2]-'0')<<3 | (s[i+3] - '0'))
+			i += 3
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isOctal(c byte) bool { return '0' <= c && c <= '7' }
 
 // getStandardPaths returns common user directories.
 func getStandardPaths() []string {

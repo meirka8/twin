@@ -43,7 +43,7 @@ Four of these can destroy data today, so they come before any feature work. All 
 | Low · ✅ fixed | `main.go` | Kitty keyboard flags `15` are pushed by hand, but Bubble Tea v1 can't parse CSI-u. The push happens on the main screen before alt-screen is entered, and the kitty spec keeps separate flag stacks per screen, so it is likely a no-op; `os.Exit(1)` also skips the deferred pop. | Remove now; let Bubble Tea v2 negotiate keyboard enhancements. |
 | Medium · ✅ fixed | `commands.go` `previewFileCmd` | `os.ReadFile` loads the whole file before the 100 KB check, so previewing a multi-GB file reads it all. The cut can land mid-rune. | Open, read the first N KB, trim to a rune boundary. |
 | Low · status bar and preview ✅ fixed; pane names open | `view.go` `statusBarView`, preview | `status[:availableWidth]` slices bytes and panics if the width goes negative on a tiny terminal; the preview's `contentLines[start:end]` panics the same way when `innerHeight` is negative. Long names are never truncated in panes. *(the path line is now cut at its start with `truncateStart`, so its end stays visible; names are still open)* | Width-aware truncation with an ellipsis (`ansi.Truncate`); clamp all computed dimensions at 0. |
-| Low | `update.go` `fileDeletedMsg` | Cursor is adjusted against the old file list before the reload arrives. | Restore position by neighbouring path via `focusPath`. |
+| Low · ✅ fixed | `update.go` `fileDeletedMsg` | Cursor is adjusted against the old file list before the reload arrives. | Restore position by neighbouring path via `focusPath`. |
 | Low · ✅ fixed | `commands.go`, `main.go` | Dead code: `deleteFileCmd` is unused; `tea.WithInput(os.Stdin)` is the default. | Remove. |
 
 ## Vision: the orthodox commander, modernized
@@ -136,7 +136,7 @@ Goal: an architecture that can absorb fifty features without `Update` becoming 3
 - [x] **Config** at `$XDG_CONFIG_HOME/twin/config.toml` (keymap preset, theme, columns, opener rules, custom commands); **state** at `$XDG_STATE_HOME/twin/` (favorites, history, last dirs). Hot reload. *(`config.go` and `state.go`. So far the config has only `[keys]`: it gives an action, by its name in DOCUMENTATION.md's shortcut table, the keys it lists, in any case and modifier order. Keymap presets, theme, columns, opener rules and custom commands get their sections with those features. A mistake is reported and leaves the keys as they were, and Twin checks the file every two seconds. The state, `state.json`, keeps the favorites, saved as they change, and the right pane's directory, saved on quit or when the terminal closes: the left pane starts in the working directory and the right one where it was. A save changes only what this session changed, so two Twins keep each other's changes. History comes with Phase 4's directory history)*
 - [x] `bubbles/textinput` for every text field (Unicode, paste, cursor movement). *(mkdir and quick search; quick search takes typed text, Backspace and pastes only, so arrows keep moving the cursor in the pane)*
 - [ ] Golden-file UI tests with `teatest`.
-- [ ] **Harden the panes** before anything watches the disk: the cursor stays on the same path across a reload, stale listings are dropped, results go to the pane that asked, and `readDirectory` reports errors instead of logging over the screen (see the defects list in the plan below).
+- [x] **Harden the panes** before anything watches the disk: the cursor stays on the same path across a reload, stale listings are dropped, results go to the pane that asked, and `readDirectory` reports errors instead of logging over the screen (see the defects list in the plan below). *(branch `harden-panes`. Beyond the plan: every listing is numbered per pane, and results carry pane, source and directory; a pane whose directory vanishes after an operation goes up to the nearest ancestor with a message; selection stores each file's identity (`fileID`: device, inode, birth time) and drops a file that was replaced, with a report; delete, copy and move re-check identity right before acting and refuse a changed file; MkDir refuses `/`, `.` and `..`; partial listings are shown with an error. Left open: the destination side of copy and move, planned in 3.1)*
 - [ ] **Release procedure**: every phase ends with a semver tag on `main` (`v0.1.0` for Phase 0, `v0.2.0` for this one; fixes in between get patch tags). Pushing a `v*` tag runs a release workflow: the CI checks, then goreleaser builds Linux amd64 and arm64 binaries with the version embedded (`twin --version`) and publishes a GitHub release with notes from the merged PRs. The steps are written down in CLAUDE.md. *(`v0.1.0` was tagged by hand on the Phase 0 merge, `2512c92`, before the workflow existed)*
 
 Exit: adding a dialog touches one new file and one registry line, and pushing a tag publishes a release.
@@ -241,7 +241,7 @@ Settled by the architect, 2026-12-16. Each branch is one PR. Engineer: tui = `tu
 | 2.2 | `columns` | Split `pane_view.go`; `truncateMiddle`; size heat scale, relative age gradient, permissions in Full; columns drop right to left; Alt+T Brief/Full; `[view]` `mode`, `columns`; goldens at three widths and for Hebrew, CJK and emoji | tui | no |
 | 2.3 | `icons` | `icons.go`; `[view] icons = auto \| nerd \| none` (auto is on for Kitty, WezTerm, Ghostty) | tui | no |
 | 2.4 | `ls-colors` | `lscolors.go`; `[theme] ls_colors`, opt-in | tui | no |
-| 2.5 | `git-status` | `git.go`: `git status --porcelain=v2 -z --branch` through a stubbable `runGit`, 2 s timeout, cached per repo root, refreshed on reload; local only | core | no |
+| 2.5 | `git-status` | (data layer done in PR #52; the pane display comes with 2.6) `git.go`: `git status --porcelain=v2 -z --branch` through a stubbable `runGit`, 2 s timeout, cached per repo root, refreshed on reload; local only | core | no |
 | 2.6 | `header-footer` | Breadcrumb collapse, git branch/ahead/behind/dirty, free space (optional `spaceReporter` on a source); footer selection count and size; cursor status line with owner and symlink target | tui | no |
 | 2.7 | `palette-help-keybar` | `modal_palette.go` (`sahilm/fuzzy`); `modal_help.go` from the registry and `paneKeys`; the F-key bar with modifier layers; Copy Path off F9 | tui | no |
 
@@ -249,7 +249,7 @@ Settled by the architect, 2026-12-16. Each branch is one PR. Engineer: tui = `tu
 
 | # | Branch | Goal | Engineer | SA |
 | --- | --- | --- | --- | --- |
-| 3.1 | `copy-engine` | Context and progress counter through `copyFile`/`copyDir`/`transferFiles`; chunked copy; cancel removes the temp file; fsync before the replacing rename; `RENAME_NOREPLACE` for clean files; free-space pre-check. Tests: cancel mid-file, plan-to-run race, full destination, real cross-device | core | yes |
+| 3.1 | `copy-engine` | Context and progress counter through `copyFile`/`copyDir`/`transferFiles`; chunked copy; cancel removes the temp file; fsync before the replacing rename; `RENAME_NOREPLACE` for clean files; free-space pre-check. Must fix, found by the auditor in 1.2: a clean destination that appears while the conflict dialog is open is overwritten, and so is an approved overwrite target replaced before execution; use `RENAME_NOREPLACE` plus a destination `fileID` check. Tests: cancel mid-file, plan-to-run race, full destination, real cross-device | core | yes |
 | 3.2 | `fsnotify` | `watch.go`; 200 ms debounce, at most one reload a second in a burst; Ctrl+R rereads; a watcher failure is reported once | core | no |
 | 3.3 | `job-engine` | `jobs.go`: queue, `[jobs] concurrency = 2`, progress at 10 Hz, pause, cancel; copy, move and delete run as jobs; quit with jobs running asks, cancels and waits a bounded time, also on SIGHUP | core | yes |
 | 3.4 | `job-ui` | Job strip in the layout; `modal_jobs.go` on Alt+J with pause and cancel; throughput and ETA | tui | no |
@@ -263,7 +263,7 @@ Settled by the architect, 2026-12-16. Each branch is one PR. Engineer: tui = `tu
 
 | # | Branch | Goal | Engineer | SA |
 | --- | --- | --- | --- | --- |
-| 4.1 | `selection` | `+`, `-`, `*` select group, unselect group, invert; Shift+Up/Down range | tui | no |
+| 4.1 | `selection` | `+`, `-`, `*` select group, unselect group, invert; Shift+Up/Down range. Known issue to fix here: quick-search text stays in the status bar after the matching file is moved away | tui | no |
 | 4.2 | `sort-filter` | Pure `sortFiles(files, spec)`, natural sort; Ctrl+F3 to F6 sort by name, extension, time, size (repeat reverses); Alt+. hidden files; Ctrl+F filter; `[panes]` `sort`, `reverse`, `dirs_first`, `natural`, `show_hidden` | tui | no |
 | 4.3 | `dir-size` | `dirsize.go`; Space reports a directory's size | core | no |
 | 4.4 | `rename` | Shift+F6 / Alt+R; prefilled, cursor before the extension; refuses `/`, `.`, `..` and existing names; `NOREPLACE`; undoable | core | yes |
@@ -291,19 +291,21 @@ Settled by the architect, 2026-12-16. Each branch is one PR. Engineer: tui = `tu
 
 **Known defects to fix along the way** (all found by reading the code; each gets a regression test):
 
-- Cursor index, not path, survives a reload, so it can land on another file. *(1.2, before 3.2)*
-- No load sequence number: a slow stale listing can win. *(1.2)*
-- `folderCreatedMsg` and `fileDeletedMsg` reload whichever pane is active when the result arrives. *(1.2)*
-- `readDirectory` logs with `log.Printf` over the alternate screen. *(1.2)*
-- Delete errors are joined with ", " into one log line; use `errors.Join`. *(1.2)*
-- `..` gets `time.Now()` as its mtime, which makes goldens nondeterministic. *(1.2)*
-- `getMountedDrives` unescapes only `\040` and `\011`, not every octal escape. *(1.2)*
+- Cursor index, not path, survives a reload, so it can land on another file. *(✅ 1.2)*
+- No load sequence number: a slow stale listing can win. *(✅ 1.2)*
+- `folderCreatedMsg` and `fileDeletedMsg` reload whichever pane is active when the result arrives. *(✅ 1.2)*
+- `readDirectory` logs with `log.Printf` over the alternate screen. *(✅ 1.2)*
+- Delete errors are joined with ", " into one log line; use `errors.Join`. *(✅ 1.2)*
+- `..` gets `time.Now()` as its mtime, which makes goldens nondeterministic. *(✅ 1.2)*
+- `getMountedDrives` unescapes only `\040` and `\011`, not every octal escape. *(✅ 1.2)*
 - `x/exp/golden` registers a global `-update` flag, and `docs_test.go` defines it too ("flag redefined"). *(1.3)*
 - Styles are package globals, which blocks themes and hot reload; the preview rewraps 100 KB on every key. *(✅ the heights are fixed by 1.1; 2.1 for the styles; the preview rewrap in 2.2)*
 - `launch` uses `Run()`, so `xdg-open` blocks. *(4.6)*
 - `transferFiles` does not recheck clean files: one that appears between plan and execute is overwritten silently. *(3.1)*
 - Quitting during a copy leaves `.twin-copy-*` files and partial cross-device move trees. *(3.1, 3.3)*
 - `planBatch` accepts duplicate base names in one batch. *(4.12)*
+- A clean destination that appears while the conflict dialog is open is overwritten, and so is an approved overwrite target that another program replaced before execution. Must fix in 3.1: `RENAME_NOREPLACE` for clean files, and a check of the destination's `fileID` against the one the plan saw for approved overwrites. *(3.1)*
+- Quick-search text stays in the status bar after the matching file was moved away. *(4.1)*
 
 ## Libraries and tooling
 
@@ -347,3 +349,5 @@ Phases 0 to 4 run in order; preview, shell and virtual filesystems can be built 
 8. ✅ **Done** (branch `config-state`). `$XDG_CONFIG_HOME/twin/config.toml` rebinds or unbinds any action in a `[keys]` section and is reread within two seconds of a change. A mistake (invalid TOML, an unknown setting, action, key or modifier, a key the pane or the quick search needs, a key given twice, Quit without a key) is reported and changes nothing. `$XDG_STATE_HOME/twin/state.json` keeps the favorites, saved as they change, and the right pane's directory, saved on quit or when the terminal closes; the right pane reopens there, or in the working directory if it is gone. Each save changes only what this session changed, and a state file Twin cannot read is never overwritten. The shortcut table gains each action's name for the config.
 9. ✅ **Done** (branch `refactor-results`). Every result message implements `result` (`apply(m *model) tea.Cmd`) and lives next to the command that returns it; the preview's command and message moved into `modal_preview.go`, and `msg.go` holds only the interface. `msg_test.go` fails for a `XxxMsg` struct without `apply`. `Update` only routes: results, `tea.WindowSizeMsg` (to `m.resize`), keys (top modal, `runKey`, pane) and other input. A `layout` from `newLayout` sizes the panes and the bars below them, clamped at 0; the right pane takes the odd cell, `m.relayout` also keeps the cursors in view after a shrink, and the status bar and toast use `m.width`. `pane.listRows()` replaces the three `height-2` sums, so PgUp/PgDn move by the rows shown, and a long path is truncated at its start. `m.cfg` keeps the whole config, `loadConfig` returns it with the actions, and `configMsg.changed` tells a reread from an unchanged file. Behaviour is otherwise unchanged. Left open: the preview still rewraps its text on every key (2.2 in the plan), and long file names are not truncated.
 10. ✅ **Done** (branch `release-workflow`, PR #50). Pushing a `v*` tag runs `.github/workflows/release.yml`, which calls `ci.yml` and then goreleaser (`.goreleaser.yaml`): Linux amd64 and arm64 archives with checksums, a GitHub release with notes from the merged PRs, and the version embedded as `main.version` (with a `debug.ReadBuildInfo` fallback) for `twin --version`. CLAUDE.md has a "Releasing" section. The release procedure checkbox in Phase 1 stays unticked until the first real tag has run the workflow.
+11. ✅ **Done** (branch `git-status`, PR #52, data layer only). `git.go` reads `git status --porcelain=v2 -z --branch` safely for the panes. The policy for an untrusted repository was hardened over two `safety-auditor` rounds. Nothing is shown yet: the header, footer and file markers come with 2.6.
+12. ✅ **Done** (branch `harden-panes`, plan item 1.2). Listings are numbered per pane and stale ones dropped; results carry their pane, source and directory, and `panesShowing` finds the panes to update; the cursor stays on its file across reloads and, after a delete, goes to the nearest surviving entry; a pane whose directory vanished goes up to the nearest ancestor with a message (`refreshCmd`); `Source.List` may return entries with an error, so unreadable entries are shown and reported instead of logged; `..` takes the parent's mtime through the optional `statSource`; `parseMounts` unescapes every octal sequence and `getMountedDrives` returns an error; the drives are read again when the favorites open; each delete failure is a log line of its own. Files are identified by `fileID` (device, inode, birth time, and change time where there is no birth time): a selection survives edits and chmod but drops a replaced file with a report, and delete, copy and move refuse a file that changed since it was listed. MkDir refuses `/`, `.` and `..`. Reviewed by `safety-auditor`, which found two destination-side gaps that stay open and are recorded in 3.1.

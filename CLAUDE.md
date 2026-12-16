@@ -47,16 +47,22 @@ responsibility rather than by feature:
   from the working directory, the state and the config; `newModel()` is the same without them,
   for tests. `Init()` kicks off the initial directory loads for both panes, reports what went
   wrong reading the config and state (`startErrorMsg`) and starts watching the config file. `activePane()` / `inactivePane()` return pointers
-  to the panes.
+  to the panes; `panes()` both, `panesShowing(src, dir, dirID)` those on a directory under any path.
 - `pane.go` — the `pane` component: one directory of a `Source` (`source`, `path`), its
   listing, cursor, viewport, selection and quick-search `textinput`. `loadDirectoryCmd` /
-  `reloadCmd` list a directory through `listDir`, which sorts it (directories first) and puts
-  `..` from `Source.Parent` in front; `applyListing` installs the result. `targets()` /
+  `reloadCmd` / `refreshCmd` list a directory through `listDir`, which sorts it (directories
+  first) and puts `..` from `Source.Parent` in front; `refreshCmd` is for after an operation and
+  climbs to the nearest existing ancestor. Each request takes the next `loadSeq`; the result
+  carries its pane id, `seq`, source and directory, and `applyListing` installs it only if it is
+  the last request or a newer listing of the directory shown (`shownSeq`). `targets()` /
   `selectedFiles()` pick what an operation acts on; `toggleSelection()` is Insert;
   `update()` handles navigation and quick search; `view()` renders the pane.
 - `source.go` — the `Source` interface (`List`, `Parent`, `Open`) and `localFS`, the only
   implementation so far. A pane reads only through its source, so archives, SFTP or search
-  results can plug in later. Everything that changes files or hands them to another program
+  results can plug in later. `List` may return entries together with an error (some could
+  not be read): the pane shows them and reports it; no entries means the directory was not read.
+  Optional interfaces: `statSource` (the time of `..`) and `dirIdentifier` (`DirID`, to
+  recognise a directory under another path). Everything that changes files or hands them to another program
   (copy, move, delete, mkdir, xdg-open, favorites) runs only on `localFS`, so a path of another
   source never reaches `os`: the shortcut refuses with `localOnly` for the user's sake, and the
   command, which takes the source(s), checks again. Copy Path is the exception: it copies text.
@@ -91,9 +97,13 @@ responsibility rather than by feature:
   without a value-receiver `apply`, so a new result cannot be forgotten.
 - `fs.go` — local filesystem helpers with no Bubble Tea dependency: `readDirectory` (the raw
   entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch`) and
-  `transferFiles`, recursive `copyFile`/`copyDir`, `getMountedDrives`
-  (parses `/proc/mounts`, filters to `/media`, `/mnt`, `/run/media`), `getStandardPaths` (home
-  + XDG-style user dirs for the favorites list).
+  `transferFiles`, recursive `copyFile`/`copyDir`, `getMountedDrives` (returns an error; reads
+  `mountsFile`, `/proc/mounts` unless a test points it elsewhere, and `parseMounts` filters to
+  `/media`, `/mnt`, `/run/media`), `getStandardPaths` (home + XDG-style user dirs for the
+  favorites list). `fileID` (device, inode, birth time, change time) identifies a listed file:
+  selection compares with `same`/`stillIs`, which ignore the change time; `unchanged(f)` is
+  the check right before an operation and adds the change time when a birth time is missing.
+  `checkFolderName` validates a name typed for MkDir.
 - `actions.go` — the actions registry. Every command is an `action`: a `name` (for config
   keymaps), a hint-bar `title`, a `help` line for the documentation, default `keys` (the
   first is the one the hint bar shows; F-key aliases are just more keys), an `enabled`
@@ -165,6 +175,12 @@ responsibility rather than by feature:
 - Errors go through `m.reportError(err)`, which appends to the error log (Alt+L) and shows
   a status-bar toast; return the command it gives back so the toast expires. Never drop an
   error or store it without reporting it.
+- Operations re-check each target's identity right before acting (`unchanged`, in the command's
+  closure, not at the key press), refusing a file that was replaced since it was listed. A new
+  operation on files does the same.
+- Results say which pane, source and directory they belong to, never "the active pane":
+  `panesShowing` finds the panes to update, and a pane that lost its directory reloads with
+  `refreshCmd`.
 - `loadDirectoryCmd(source, path, focusPath)` both reloads (the pane's own location; use
   `reloadCmd(focusPath)`) and navigates (another path, or another source: Sync Panes copies
   the active pane's source, favorites go back to `localFS{}`). The pane only moves once the

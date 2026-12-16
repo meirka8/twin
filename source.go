@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -20,12 +21,26 @@ import (
 // Panes compare sources with ==, so an implementation must be comparable: a pointer, or a
 // struct of comparable fields. Check it with assertComparable.
 type Source interface {
-	// List returns the entries of the directory dir, in any order and without "..".
+	// List returns the entries of the directory dir, in any order and without "..". If some
+	// entries could not be read, it returns the others with an error; if the directory
+	// could not be read at all, it returns no entries.
 	List(dir string) ([]file, error)
 	// Parent returns the directory that ".." in dir leads to; ok is false at the top.
 	Parent(dir string) (parent string, ok bool)
 	// Open opens the regular file at path for reading.
 	Open(path string) (io.ReadCloser, error)
+}
+
+// A statSource can also describe a single path. It is optional: listDir uses it for the
+// time of the ".." entry, which has none without it.
+type statSource interface {
+	Stat(path string) (fs.FileInfo, error)
+}
+
+// A dirIdentifier can tell a directory's identity, so that a pane recognises it under
+// another path (through a symlink). It is optional; without it, only the path counts.
+type dirIdentifier interface {
+	DirID(path string) fileID
 }
 
 // assertComparable does not compile for a type that is not comparable.
@@ -34,9 +49,17 @@ func assertComparable[T comparable]() {}
 // localFS is the local filesystem.
 type localFS struct{}
 
-var _ = assertComparable[localFS]
+var (
+	_               = assertComparable[localFS]
+	_ statSource    = localFS{}
+	_ dirIdentifier = localFS{}
+)
 
 func (localFS) List(dir string) ([]file, error) { return readDirectory(dir) }
+
+func (localFS) Stat(path string) (fs.FileInfo, error) { return os.Stat(path) }
+
+func (localFS) DirID(path string) fileID { return localID(path, true) }
 
 func (localFS) Parent(dir string) (string, bool) {
 	parent := filepath.Dir(dir)

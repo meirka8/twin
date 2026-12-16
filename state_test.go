@@ -137,7 +137,7 @@ func TestSaveOnExit(t *testing.T) {
 	}
 
 	// A directory of another source is not remembered: the last local one stays.
-	m = send(t, m, m.rightPane.loadDirectoryCmd(&memSource{files: map[string]string{"/docs/a": ""}}, "/docs", "")())
+	m = load(t, m, true, &memSource{files: map[string]string{"/docs/a": ""}}, "/docs")
 	if err := saveOnExit(m); err != nil {
 		t.Fatal(err)
 	}
