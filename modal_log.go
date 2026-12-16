@@ -43,7 +43,7 @@ func (l logModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 
 // logRows is how many log lines fit in the log overlay.
 func (m *model) logRows() int {
-	return max(m.leftPane.height-2, 1) // Title and hint lines; both panes share a height
+	return max(m.activePane().listRows(), 1) // The pane's rows, less the title and the hint line
 }
 
 // maxLogScroll is the furthest the log can scroll up from its newest line.
@@ -55,7 +55,7 @@ func (m *model) maxLogScroll() int {
 func (m *model) logLines() []string {
 	var lines []string
 	for _, e := range m.errLog {
-		lines = append(lines, calculateWrappedLines(e.time.Format("15:04:05 ")+e.text, m.leftPane.width-2)...)
+		lines = append(lines, calculateWrappedLines(e.time.Format("15:04:05 ")+e.text, m.activePane().width-2)...)
 	}
 	return lines
 }

@@ -533,6 +533,83 @@ func TestLayoutFillsTheTerminal(t *testing.T) {
 	}
 }
 
+// On an odd width the right pane takes the column the halves leave over, and a terminal
+// too small for anything still renders without a panic.
+func TestLayoutOnOddAndTinyTerminals(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "line\n", "a")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	m = send(t, m, tea.WindowSizeMsg{Width: 85, Height: 28})
+	if lw, _ := m.leftPane.boxSize(); lw != 42 {
+		t.Errorf("left pane is %d wide on 85 columns, want 42", lw)
+	}
+	if rw, _ := m.rightPane.boxSize(); rw != 43 {
+		t.Errorf("right pane is %d wide on 85 columns, want 43", rw)
+	}
+	if m.leftPane.height != 22 || m.rightPane.height != 22 { // 28 less the bars (4) and the borders (2)
+		t.Errorf("panes are %d and %d high on 28 lines, want 22", m.leftPane.height, m.rightPane.height)
+	}
+	if w, h := lipgloss.Width(m.panesView()), lipgloss.Height(m.render()); w != 85 || h != 28 {
+		t.Errorf("screen is %d×%d, want 85×28", w, h)
+	}
+
+	m.favorites = []string{dir}
+	for _, size := range []tea.WindowSizeMsg{{Width: 20, Height: 5}, {Width: 1, Height: 1}, {}} {
+		for _, keys := range [][]tea.Msg{nil, {alt('f')}, {alt('l')}, {alt('v')}, {alt('n')}} {
+			m := send(t, m, size)
+			for _, msg := range append(keys, press(tea.KeyDown), press(tea.KeyPgDown)) {
+				m = send(t, m, msg)
+			}
+			if m.leftPane.width < 0 || m.leftPane.height < 0 || m.rightPane.width < 0 || m.rightPane.height < 0 {
+				t.Errorf("%dx%d: negative pane size %d×%d, %d×%d", size.Width, size.Height,
+					m.leftPane.width, m.leftPane.height, m.rightPane.width, m.rightPane.height)
+			}
+			m.View()
+		}
+	}
+}
+
+// After the terminal shrinks, the cursor is still on a visible row.
+func TestShrinkKeepsTheCursorInView(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 40 {
+		writeFiles(t, dir, "", fmt.Sprintf("f%02d", i))
+	}
+	m := newTestModel(t, dir, dir)
+	m.leftPane.cursor = 30
+	m.leftPane.followCursor()
+	m.rightPane.cursor = 30
+	m.rightPane.followCursor()
+	m = send(t, m, tea.WindowSizeMsg{Width: 84, Height: 15})
+	for _, p := range []pane{m.leftPane, m.rightPane} {
+		if p.cursor < p.viewportY || p.cursor >= p.viewportY+p.listRows() {
+			t.Errorf("pane %d: cursor %d out of rows %d..%d", p.id, p.cursor, p.viewportY, p.viewportY+p.listRows()-1)
+		}
+		if !strings.Contains(p.view(), "f29") {
+			t.Errorf("pane %d: the file under the cursor is not drawn", p.id)
+		}
+	}
+}
+
+// A path wider than the pane is cut at its start, so it takes one line and the screen keeps
+// its height.
+func TestLongPathKeepsToOneLine(t *testing.T) {
+	dir := t.TempDir()
+	deep := filepath.Join(dir, strings.Repeat("long-directory-name/", 6), "leaf")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestModel(t, deep, deep)
+	m = send(t, m, tea.WindowSizeMsg{Width: 60, Height: 20})
+	if h := lipgloss.Height(m.render()); h != 20 {
+		t.Errorf("%d lines on a 20-line terminal", h)
+	}
+	first := strings.Split(m.leftPane.view(), "\n")[1] // Under the top border
+	if !strings.Contains(first, "…") || !strings.Contains(first, "/leaf") {
+		t.Errorf("path line %q does not end in the path's last directory", first)
+	}
+}
+
 func TestConflictsWaitForTheDialogOpenWhilePlanning(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	writeFiles(t, src, "new", "b")

@@ -128,6 +128,12 @@ func writeStateFile(path string, st state) error {
 	return err
 }
 
+type stateSavedMsg struct {
+	err error
+}
+
+func (msg stateSavedMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
+
 // setFavorites makes favs the favorites and returns the command that saves them. If the
 // state file could not be read at start, the favorites are the defaults rather than the
 // file's, so they are not saved: that would write over the file's once it is fixed.

@@ -72,17 +72,26 @@ func readConfig(path string) (config, error) {
 	return c, errors.Join(errs...)
 }
 
-// loadActions returns the actions with the keys the config file at path gives them.
-func loadActions(path string) ([]action, error) {
+// loadConfig reads the config file at path and returns it with the actions it gives keys
+// to. A mistake anywhere in the file returns an error and nothing else, so that a config is
+// only ever taken whole.
+func loadConfig(path string) (config, []action, error) {
 	c, err := readConfig(path)
 	if err != nil {
-		return nil, inFile(path, err)
+		return config{}, nil, inFile(path, err)
 	}
 	actions, err := c.actions()
 	if err != nil {
-		return nil, inFile(path, err)
+		return config{}, nil, inFile(path, err)
 	}
-	return actions, nil
+	return c, actions, nil
+}
+
+// setConfig makes c the config, with the actions it gives keys to (from loadConfig).
+func (m *model) setConfig(c config, actions []action) {
+	m.cfg = c
+	m.setActions(actions)
+	m.relayout() // The hint bar may have changed
 }
 
 // inFile puts path in front of err, or of each error err joins, so that every line of the
@@ -264,6 +273,29 @@ func stampOf(path string) fileStamp {
 	return fileStamp{exists: true, size: info.Size(), mtime: info.ModTime().UnixNano()}
 }
 
+// configMsg reports a check of the config file. changed says whether the file changed
+// since the last check; if it did and has a mistake, err says which and the config stays as
+// it was.
+type configMsg struct {
+	stamp   fileStamp
+	changed bool
+	cfg     config
+	actions []action // The actions with the keys cfg gives them
+	err     error
+}
+
+// apply takes the new config, or reports its mistake, and schedules the next check.
+func (msg configMsg) apply(m *model) tea.Cmd {
+	var cmd tea.Cmd
+	if msg.err != nil {
+		cmd = m.reportError(msg.err)
+	} else if msg.changed {
+		m.setConfig(msg.cfg, msg.actions)
+	}
+	m.configStamp = msg.stamp // A mistake is reported once, not at every check
+	return tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp))
+}
+
 // watchConfigCmd checks the config file at path after configPollInterval and reads it
 // again if it changed since stamp. Update applies the result and starts the next check.
 func watchConfigCmd(path string, stamp fileStamp) tea.Cmd {
@@ -272,7 +304,7 @@ func watchConfigCmd(path string, stamp fileStamp) tea.Cmd {
 		if now == stamp {
 			return configMsg{stamp: stamp}
 		}
-		actions, err := loadActions(path)
-		return configMsg{stamp: now, actions: actions, err: err}
+		c, actions, err := loadConfig(path)
+		return configMsg{stamp: now, changed: true, cfg: c, actions: actions, err: err}
 	})
 }
