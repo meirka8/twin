@@ -851,8 +851,29 @@ func hostileRepo(t *testing.T) (root, marker string) {
 	mustWrite(t, filepath.Join(root, "a.txt"), "a\n")
 	gitCmd(t, root, "add", ".")
 	gitCmd(t, root, "commit", "-q", "-m", "init")
-	mustWrite(t, filepath.Join(root, "a.txt"), "changed\n")
+	mustChange(t, filepath.Join(root, "a.txt"), "b\n")
 	return root, marker
+}
+
+// mustChange gives a tracked file new content of the same size and an mtime an hour before
+// its last one, so that every git status must hash it through its filter. A change of size
+// is reported without reading the file, and an unchanged file is hashed only when it is
+// "racily clean" (written in the same second as the index), so whether the filter ran
+// would depend on where a second boundary fell.
+func mustChange(t *testing.T, p, data string) {
+	t.Helper()
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != int64(len(data)) {
+		t.Fatalf("mustChange %s: %d bytes for a %d-byte file; git would not hash it", p, len(data), info.Size())
+	}
+	mustWrite(t, p, data)
+	past := info.ModTime().Add(-time.Hour) // not the recorded second, even if changed twice
+	if err := os.Chtimes(p, past, past); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // touch is a shell command that creates marker and then copies its input, as a filter does.
@@ -929,7 +950,7 @@ func TestGitStatusRunsNoRepositoryProgram(t *testing.T) {
 		root, marker := hostileRepo(t)
 		mustWrite(t, filepath.Join(root, ".gitattributes"), "* filter=\n")
 		gitCmd(t, root, "commit", "-q", "-am", "the empty driver") // undefined so far: no filter
-		mustWrite(t, filepath.Join(root, "a.txt"), "changed again\n")
+		mustChange(t, filepath.Join(root, "a.txt"), "c\n")
 		f, err := os.OpenFile(filepath.Join(root, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -961,7 +982,7 @@ func TestGitStatusRunsNoRepositoryProgram(t *testing.T) {
 		gitCmd(t, root, "commit", "-q", "-m", "sub")
 		inner := filepath.Join(root, "sub")
 		gitCmd(t, inner, "config", "filter.evil.clean", touch(marker))
-		mustWrite(t, filepath.Join(inner, "a.txt"), "changed\n")
+		mustChange(t, filepath.Join(inner, "a.txt"), "b\n")
 		_, _ = gitTry(root, "status", "--porcelain")
 		if _, err := os.Stat(marker); err != nil {
 			t.Fatalf("plain git status did not look into the submodule, so this test checks nothing: %v", err)
