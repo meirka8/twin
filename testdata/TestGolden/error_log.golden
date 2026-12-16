@@ -1,8 +1,8 @@
-┌──────────────────────────────────────┐┌──────────────────────────────────────┐
-│ Error log (1)                        ││/home/user/backup                     │
-│ 15:09:26 open                        ││ ..                                   │
-│ /home/user/projects/locked:          ││ 2025                          -   2d │
-│ permission denied                    ││ notes.txt                    10   2d │
+┌──────────────────────────────────────┐┌─ /home/user/backup ──────────────────┐
+│ Error log (1)                        ││ ..                                   │
+│ 15:09:26 open                        ││ 2025                          -   2d │
+│ /home/user/projects/locked:          ││ notes.txt                    10   2d │
+│ permission denied                    ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
@@ -18,7 +18,7 @@
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
-│ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close  ││                                      │
-└──────────────────────────────────────┘└──────────────────────────────────────┘
- locked | drwxr-xr-x | 2026-03-14 15:09:26
+│                                      ││                                      │
+│                                      │└──────────────────────────── 2 items ─┘
+ locked | drwxr-xr-x | user | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

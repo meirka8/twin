@@ -1,8 +1,8 @@
-╭──────────────────────────────────────╮┌──────────────────────────────────────┐
-│  > del                               ││/home/user/backup                     │
-│                                      ││ ..                                   │
-│ Delete                      Alt+D F8 ││ 2025                          -   2d │
-│ Select                        Insert ││ notes.txt                    10   2d │
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│  > del                               ││ ..                                   │
+│                                      ││ 2025                          -   2d │
+│ Delete                      Alt+D F8 ││ notes.txt                    10   2d │
+│ Select                        Insert ││                                      │
 │ Brief/Full                     Alt+T ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
@@ -19,6 +19,6 @@
 │                                      ││                                      │
 │ Delete needs selected files, or a    ││                                      │
 │ file or folder under the cursor.     ││                                      │
-╰──────────────────────────────────────╯└──────────────────────────────────────┘
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

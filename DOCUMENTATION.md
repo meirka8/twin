@@ -30,9 +30,9 @@ it was in when Twin last quit, or in the current directory if that one is gone (
 
 ## The screen
 
-- **Panes.** Each pane shows its directory path on the first line (a path too long for the pane
-  loses its start, marked with `…`, so its end stays visible) and its entries below:
-  directories first, then files, each group sorted by name in byte order (capitals before
+- **Panes.** Each pane shows its directory path in its top border (see
+  [Pane header and footer](#pane-header-and-footer)) and its entries below, on every line of the
+  box: directories first, then files, each group sorted by name in byte order (capitals before
   lowercase). Hidden files are always shown. Every directory except `/` starts with a `..` entry
   that leads to the parent; its row reads "parent directory" and the status bar shows its
   permissions. Symbolic links end in `@`; a link to a directory is listed with the directories
@@ -42,8 +42,8 @@ it was in when Twin last quit, or in the current directory if that one is gone (
   permissions. The size is in K, M or G with 1024 units, fitted to 4 cells, and `-` for a
   directory. The age is relative (`now`, `5m`, `3h`, `2d`, `3w`, `3mo`, `1y`) and its colour
   follows the freshness. The permissions are written as in `ls -l`. The columns drop from the
-  right as the pane narrows: permissions first, then age, then size (a column for git status is
-  reserved and not drawn yet).
+  right as the pane narrows: permissions first, then age, then size. A column of git marks comes
+  before the size (see [Git column](#git-column)) and drops last.
 - **Icons.** A name may have an icon in front of it, by what the entry is: a directory, a link,
   an executable, or a file by its name or extension. An icon takes 2 cells (the glyph and a
   space). When the pane narrows, the columns drop to leave room for the name and never for the
@@ -61,9 +61,14 @@ it was in when Twin last quit, or in the current directory if that one is gone (
   names for every operation.
 - **Active pane.** The active pane has a blue border, the other a grey one. Copy and move always
   go from the active pane into the other pane's directory.
-- **Status bar.** Shows the name, permissions and modification time of the entry under the
-  cursor, the quick-search query, the questions Twin asks (overwrite? delete? unmount?) and, in
+- **Status bar.** Shows the entry under the cursor as
+  `name | permissions | owner | size | yyyy-mm-dd hh:mm:ss | → link target`, the quick-search
+  query, the questions Twin asks (overwrite? delete? unmount?) and, in
   red, the latest error.
+- **Status line.** The size is left out for a folder and for a link, and the link target only
+  shows for a link. A long name is cut in the middle. The owner is the user's name, or the uid
+  when the user has no name. The `..` entry reads `.. | parent directory | …`, with its
+  permissions, owner and time after it.
 - **Status bar notices.** A notice, such as `Copied <path>` after Copy Path, replaces the status
   line for a moment, in the information colour. It is not written to the error log, and an error
   toast hides it.
@@ -72,6 +77,61 @@ it was in when Twin last quit, or in the current directory if that one is gone (
   with nothing under the cursor) is dimmed. The keys share the width; on a terminal too narrow
   for all of them, the bar keeps the first actions (Quit, Help, Palette) and drops the rest. A
   key you unbind in the [config file](#configuration) leaves the bar.
+
+## Pane header and footer
+
+The pane's top and bottom border carry a header and a footer, so the entries get the whole box.
+
+```
+┌─ ~/src/twin  main ↑1 ↓2 ●3 ────────── 41G free ─┐
+│ ...                                             │
+└─ 2 selected · 25K ─────────────────── 9 items ─┘
+```
+
+**Header.** From the left: the directory's path, with the home directory written as `~` on a
+local pane; the git branch (or the short commit when HEAD is detached) with `↑ahead ↓behind`
+of its upstream and `●changed`, the number of paths in the repository that are changed, untracked or conflicted; and, at the
+right, `NNG free`, the space an unprivileged user can still write on the directory's filesystem
+(the unit follows the size: K, M, G or T). The active pane's path is bold in the accent colour,
+the inactive one's in the subtle colour.
+
+As the pane narrows, the header gives way in this order:
+
+1. The folders of the path shrink to their first letter (`~/s/twin`); a hidden folder keeps its
+   dot (`.c` for `.config`).
+2. The free space goes.
+3. The path loses its start, marked with `…`, down to 12 cells, so the branch stays.
+4. The ahead/behind counts and the changed count go.
+5. The branch goes.
+6. The path is cut further; below about 6 cells it fills the border.
+
+**Footer.** `N selected · size` when entries are selected (the size counts files only, not the
+contents of folders), and `N items` at the right (the `..` entry is not counted). On a narrow pane
+the item count goes first, then the size.
+
+**Git.** Git runs only on local directories, and only when `[view] git` is not `false`. It runs
+nothing the repository configures: a repository's own filters, fsmonitor and transports are
+turned off for the run, so entering a cloned archive cannot start its programs. The status is
+read once per repository and kept, and read again when a pane reloads or enters the
+repository. If git is missing, or fails in a repository, the header just has no branch; a
+failure is written to the [error log](#errors) once per repository, not at every reload. Twin
+never writes to the repository (`git status` runs with `--no-optional-locks`).
+
+### Git column
+
+In Full mode, inside a repository, a column before the size shows one mark per entry:
+
+| Mark | Meaning |
+| --- | --- |
+| `?` | Untracked |
+| `●` | Staged |
+| `M` | Modified in the work tree |
+| `U` | Conflicted |
+| blank | Clean, or ignored |
+
+A folder shows the strongest mark of anything below it, with conflicted the strongest, then
+modified, staged and untracked. The column only appears inside a repository, and it is the last
+to drop when the pane narrows. `[view] columns` can leave it out.
 
 ## Keys
 
@@ -324,6 +384,8 @@ icons = "none"                   # Names without icons
 - `[view] columns` lists the Full mode columns after the name, which is always first and cannot
   be listed: `"git"`, `"size"`, `"age"` and `"perms"`. Left out, all show; an empty list shows
   none. An unknown or repeated column is an error. Narrow panes still drop columns from the right.
+- `[view] git` is `true` (the default) or `false`. `false` never starts git, and hides the git
+  column and the branch in the header. It applies as soon as the file is saved.
 - `[view] icons` is `"auto"` (the default), `"nerd"` or `"none"`. Icons are Nerd Font glyphs, so
   the terminal's font must have them. `auto` shows icons on kitty, WezTerm and Ghostty, which
   come with the Nerd Font symbols; Twin detects them from `TERM`, `TERM_PROGRAM`,
@@ -364,9 +426,8 @@ cursor = 238
   15 are its basic ones), bare or in quotes. A name with a dot is written quoted
   (`"git.modified" = "#fe8019"`) or as a dotted key (`git.modified = "#fe8019"`).
 
-The colours, by name. Those marked reserved are part of the theme already, but nothing is drawn
-with them until the columns that use them arrive (git state, size, age), and `symlink.broken`
-until Twin detects a broken link.
+The colours, by name. A name marked reserved is part of the theme, but nothing is drawn with it
+yet.
 
 | Name | What it colours |
 | --- | --- |
@@ -382,7 +443,7 @@ until Twin detects a broken link.
 | `dir` | Directories |
 | `exec` | Executable files |
 | `symlink` | Symbolic links |
-| `symlink.broken` | Broken symbolic links (reserved) |
+| `symlink.broken` | Broken symbolic links |
 | `selected` | The name of a selected entry |
 | `cursor` | The cursor row in the active pane |
 | `cursor.fg` | Text on the cursor row, for an entry whose own colour does not read there |
@@ -391,11 +452,18 @@ until Twin detects a broken link.
 | `warning` | Questions: confirm and overwrite |
 | `info` | Information: notices such as a copied path |
 | `success` | Success |
-| `git.modified`, `git.staged`, `git.untracked`, `git.conflicted`, `git.ignored` | Git state (reserved) |
-| `size.b`, `size.kb`, `size.mb`, `size.gb` | The size scale, from bytes to gigabytes (reserved) |
-| `age.hour`, `age.day`, `age.month`, `age.older` | The age gradient: changed within the hour, the day, the month, before (reserved) |
+| `git.modified` | The `M` mark, and the changed count in a pane header |
+| `git.staged`, `git.untracked` | The `●` and `?` marks |
+| `git.conflicted` | The `U` mark, in bold |
+| `git.ignored` | Ignored files (reserved) |
+| `size.b`, `size.kb`, `size.mb`, `size.gb` | The size scale, from bytes to gigabytes |
+| `age.hour`, `age.day`, `age.month`, `age.older` | The age gradient: changed within the hour, the day, the month, before |
 | `hint.key` | The function key numbers in the key bar, and the keys on the help screen |
 | `hint.label` | The labels in the key bar |
+
+In a pane's border, the active pane's path is `accent` in bold and the inactive one's `subtle`;
+the branch is `info`, the ahead/behind counts, the free space and the item count `subtle`, the
+changed count `git.modified`, and the selection count `selected` in bold.
 
 What the terminal can show:
 
@@ -482,6 +550,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - Copy and move show no progress and cannot be cancelled.
 - The config file sets the keys, the theme and the view so far.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
+- The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
+  `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the
+  numeric uid.
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
 
@@ -510,6 +581,9 @@ the list showing.
 | `actions.go` | The actions: every command with its title, help line, default keys and when it applies |
 | `pane.go` | A pane: its listing, cursor, selection, navigation and quick search |
 | `pane_view.go` | Drawing a pane: Full and Brief rows, columns, name truncation |
+| `pane_header.go`, `pane_git.go` | The header and footer in the pane's border; the git status of a pane and its column |
+| `git.go` | Reading `git status` safely, cached per repository |
+| `owner.go` | The owner's name for the status line |
 | `source.go` | Where a pane's entries come from, and the local filesystem |
 | `update.go` | `Update`: results of commands, then keys to the modal on top, the actions or the pane |
 | `modal.go` | The modal stack |

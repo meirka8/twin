@@ -1,5 +1,4 @@
-┌──────────────────────────────────────┐┌──────────────────────────────────────┐
-│/home/user/mix                        ││/home/user/other                      │
+┌─ /home/user/mix ─────────────────────┐┌─ /home/user/other ───────────────────┐
 │ ..                                   ││ ..                                   │
 │ src                           -   5m ││ x                             0   2d │
 │ a-very-long-f…iddle-cut.go  512  now ││                                      │
@@ -15,6 +14,7 @@
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
-└──────────────────────────────────────┘└──────────────────────────────────────┘
- dangling | lrwxrwxrwx | 2026-03-07 17:09:26
+│                                      ││                                      │
+└─ 1 selected · 512 B ─────── 9 items ─┘└───────────────────────────── 1 item ─┘
+ dangling | lrwxrwxrwx | user | 2026-03-07 17:09:26 | → ../gone
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

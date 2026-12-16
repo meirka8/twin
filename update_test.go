@@ -18,7 +18,13 @@ func init() {
 	launch = func(path string) error { return fmt.Errorf("tests never start programs: %s", path) }
 	mountsFile = os.DevNull                            // No drives, unless a test writes its own list (fakeMounts)
 	writeClipboard = func(string) error { return nil } // Never the user's clipboard
+	// The same owner and free space on every machine, for the status bar and the headers.
+	lookupUser = func(string) (string, error) { return "user", nil }
+	diskFree = func(string) (int64, error) { return testFreeSpace, nil }
 }
+
+// testFreeSpace is the free space of every local directory in the tests.
+const testFreeSpace = 41 << 30
 
 // fakeMounts makes the drives the mount points given, in the format of /proc/mounts.
 func fakeMounts(t *testing.T, mountPoints ...string) {
@@ -630,9 +636,9 @@ func TestLongPathKeepsToOneLine(t *testing.T) {
 	if h := lipgloss.Height(m.render()); h != 20 {
 		t.Errorf("%d lines on a 20-line terminal", h)
 	}
-	first := strings.Split(m.leftPane.view(&m.styles, m.listing()), "\n")[1] // Under the top border
-	if !strings.Contains(first, "…") || !strings.Contains(first, "/leaf") {
-		t.Errorf("path line %q does not end in the path's last directory", first)
+	header := ansi.Strip(strings.Split(m.leftPane.view(&m.styles, m.listing()), "\n")[0]) // The top border
+	if !strings.Contains(header, "/l/l/l/l/l/l/leaf ") {
+		t.Errorf("header %q does not shorten the path to its last directory", header)
 	}
 }
 
@@ -1727,6 +1733,9 @@ func TestCopyPathSaysWhatItCopied(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, "x", "a", "b")
 	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	// Wide enough for the whole path, however long the temporary directory's is; the cut of a
+	// longer one is TestCopyPathNoticeKeepsTheName's.
+	m = send(t, m, tea.WindowSizeMsg{Width: ansi.StringWidth(dir) + 40, Height: 28})
 	// The command is not run, so the test leaves the clipboard alone; notify's is the toast's.
 	next, _ := m.Update(alt('p'))
 	m = next.(model)

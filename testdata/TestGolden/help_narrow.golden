@@ -1,8 +1,8 @@
-╭──────────────────╮┌──────────────────┐
-│ Help             ││/home/user/backup │
-│ In a pane        ││ ..               │
-│ Up      Cursor   ││ 2025             │
-│         up       ││ notes.txt        │
+╭──────────────────╮┌─ /h/user/backup ─┐
+│ Help             ││ ..               │
+│ In a pane        ││ 2025             │
+│ Up      Cursor   ││ notes.txt        │
+│         up       ││                  │
 │ Down    Cursor   ││                  │
 │         down     ││                  │
 │ Left    Column   ││                  │
@@ -11,6 +11,6 @@
 │         mode)    ││                  │
 │ Right   Column   ││                  │
 │ [↑/↓/PgUp/PgDn]… ││                  │
-╰──────────────────╯└──────────────────┘
+╰──────────────────╯└──────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | …
 1Help3View5Copy6Move7MkDi8Dele9Pale10Qui

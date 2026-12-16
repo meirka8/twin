@@ -1,5 +1,4 @@
-┌────────────────────────────────────────┐┌────────────────────────────────────────┐
-│…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/work││…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/work│
+┌─ ~/x/work ────────────────── 41G free ─┐┌─ ~/x/work ────────────────── 41G free ─┐
 │ ..                                     ││ ..                                     │
 │ sub                  -   2d drwxr-xr-x ││ sub                  -   2d drwxr-xr-x │
 │ file.txt             1   2d -rw-r--r-- ││ file.txt             1   2d -rw-r--r-- │
@@ -23,6 +22,7 @@
 │                                        ││                                        │
 │                                        ││                                        │
 │                                        ││                                        │
-└────────────────────────────────────────┘└────────────────────────────────────────┘
+│                                        ││                                        │
+└────────────────────────────── 2 items ─┘└────────────────────────────── 2 items ─┘
  Create folder: new folder ✓
 1Help      3View      5Copy      6Move     7MkDir    8Delete   9Palette  10Quit

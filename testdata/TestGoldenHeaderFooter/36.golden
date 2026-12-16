@@ -1,0 +1,12 @@
+┌─ /h/user/mix ──┐┌─ /h/u/other ───┐
+│ ..             ││ ..             │
+│ src            ││ x              │
+│ a-very-…cut.go ││                │
+│ dangling@      ││                │
+│ latest@        ││                │
+│ run.sh         ││                │
+│ Привет мир.md  ││                │
+│ שלום עולם.txt  ││                │
+└─ 2 selected ───┘└─────── 1 item ─┘
+ run.sh | -rwsr-xr-x | user | 2.0K…
+1Help3View5Copy6Mov7MkD8Del9Pal10Qui

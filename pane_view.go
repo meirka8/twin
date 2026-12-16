@@ -31,6 +31,8 @@ type viewConfig struct {
 	// columnNames; nil is all of them, and an empty list none.
 	Columns []string `toml:"columns"`
 	Icons   string   `toml:"icons"` // One of iconModes; "" is auto. See icons.go
+	// Git shows the git status of local directories: false never runs git. nil is true.
+	Git *bool `toml:"git"`
 }
 
 // check validates the section. Every mistake is reported.
@@ -67,18 +69,24 @@ func (v viewConfig) listingMode() listingMode {
 type column struct {
 	name  string // In the config's [view] columns
 	width int    // In cells; a longer text is cut
-	// cell returns the column's text for f, with now for an age, and its style off the
-	// cursor row. nil leaves the column out for now.
-	cell func(f file, now time.Time, st *styles) (string, lipgloss.Style)
+	// cell returns the column's text for f, in the row's context, and its style off the
+	// cursor row.
+	cell func(f file, row rowContext, st *styles) (string, lipgloss.Style)
+}
+
+// rowContext is what a column's cell knows besides its file: the time the ages count
+// from, and the file's git mark.
+type rowContext struct {
+	now time.Time
+	git gitMark
 }
 
 // columns are the columns Full mode can show after the name, in their default order. When
 // a pane is too narrow for all of them and minNameWidth, they drop from the right: the
-// permissions first, then the age, the size and the git status.
+// permissions first, then the age, the size and the git status. The git column takes room
+// only in a pane that has a git status (see pane_git.go).
 var columns = []column{
-	// Comes with the pane's git status (plan item 2.6): until then, no pane has one to show,
-	// and the column takes no room.
-	{name: "git", width: 1},
+	{name: "git", width: 1, cell: gitCell},
 	{name: "size", width: sizeWidth, cell: sizeCell},
 	{name: "age", width: ageWidth, cell: ageCell},
 	{name: "perms", width: len("drwxr-xr-x"), cell: permsCell},
@@ -103,11 +111,13 @@ const (
 )
 
 // listing is what a pane's view takes from the model, besides the styles: the time the
-// ages are counted from, the columns of Full mode, and whether names have icons.
+// ages are counted from, the columns of Full mode, whether names have icons, and the home
+// a header writes as "~".
 type listing struct {
 	now     time.Time
 	columns []string // Names of columns, left to right
 	icons   bool     // An icon in front of each name; see icons.go
+	home    string
 }
 
 // listing returns the model's current listing options for the panes' views. The time
@@ -121,13 +131,13 @@ func (m *model) listing() listing {
 	if names == nil {
 		names = columnNames
 	}
-	return listing{now: now(), columns: names, icons: m.showIcons()}
+	return listing{now: now(), columns: names, icons: m.showIcons(), home: m.home}
 }
 
-// view renders the pane with st: its path, then the entries that fit, in its border.
+// view renders the pane with st: the entries that fit, in its border, with the header in
+// the top border and the footer in the bottom one (see pane_header.go).
 func (p pane) view(st *styles, l listing) string {
 	var s strings.Builder
-	s.WriteString(truncateStart(safeText(p.path), p.width) + "\n")
 	if p.mode == listingBrief {
 		p.briefRows(&s, st, l)
 	} else {
@@ -138,16 +148,27 @@ func (p pane) view(st *styles, l listing) string {
 	if p.active {
 		style = st.paneActive
 	}
-	width, height := p.boxSize()
-	return style.Width(width).Height(height).Render(s.String())
+	width, _ := p.boxSize()
+	b, line, inner := style.GetBorderStyle(), borderStyle(style), max(width-2, 0)
+	top := borderLine(width, b.TopLeft, b.Top, b.TopRight, line, p.header(st, l.home, inner))
+	bottom := borderLine(width, b.BottomLeft, b.Bottom, b.BottomRight, line, p.footer(st, inner))
+	if p.height == 0 {
+		return top + "\n" + bottom
+	}
+	body := style.BorderTop(false).BorderBottom(false).Width(width).Height(p.height).Render(strings.TrimSuffix(s.String(), "\n"))
+	return top + "\n" + body + "\n" + bottom
 }
 
 // fitColumns returns the columns named that fit a row width cells wide, and the width the
 // name gets: columns drop from the right until the name has minNameWidth, or there are no
-// more. A row is a space, the name, a space and a column for each, and a space.
-func fitColumns(names []string, width int) (shown []column, nameWidth int) {
+// more. A row is a space, the name, a space and a column for each, and a space. The git
+// column is left out without git, a pane outside a repository.
+func fitColumns(names []string, width int, git bool) (shown []column, nameWidth int) {
 	for _, n := range names {
-		if i := slices.IndexFunc(columns, func(c column) bool { return c.name == n }); i >= 0 && columns[i].cell != nil {
+		if n == "git" && !git {
+			continue
+		}
+		if i := slices.IndexFunc(columns, func(c column) bool { return c.name == n }); i >= 0 {
 			shown = append(shown, columns[i])
 		}
 	}
@@ -164,12 +185,13 @@ func fitColumns(names []string, width int) (shown []column, nameWidth int) {
 }
 
 // fitColumns is fitColumns for the listing's columns, with the room of the icons on top of
-// the name's: the columns drop for the name, not for its icon.
-func (l listing) fitColumns(width int) (shown []column, nameWidth int) {
+// the name's: the columns drop for the name, not for its icon. git is whether the pane has
+// a git status, for the git column.
+func (l listing) fitColumns(width int, git bool) (shown []column, nameWidth int) {
 	if !l.icons {
-		return fitColumns(l.columns, width)
+		return fitColumns(l.columns, width, git)
 	}
-	shown, _ = fitColumns(l.columns, width-iconWidth)
+	shown, _ = fitColumns(l.columns, width-iconWidth, git)
 	nameWidth = width - rowFrame
 	for _, c := range shown {
 		nameWidth -= c.width + 1
@@ -179,7 +201,7 @@ func (l listing) fitColumns(width int) (shown []column, nameWidth int) {
 
 // fullRows writes the rows of Full mode: one entry a row, its name and then its columns.
 func (p pane) fullRows(s *strings.Builder, st *styles, l listing) {
-	cols, nameWidth := l.fitColumns(p.width)
+	cols, nameWidth := l.fitColumns(p.width, p.git != nil)
 	for i := p.viewportY; i < len(p.files) && i < p.viewportY+p.listRows(); i++ {
 		s.WriteString(fitRow(p.fullRow(i, cols, nameWidth, st, l), p.width) + "\n")
 	}
@@ -206,7 +228,7 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing
 	for _, c := range cols {
 		text, style := "", lipgloss.Style{}
 		if !f.IsParent {
-			text, style = c.cell(f, l.now, st)
+			text, style = c.cell(f, rowContext{now: l.now, git: p.gitMarks[f.Name]}, st)
 		}
 		cells = append(cells, " "+padLeft(ansi.Truncate(text, c.width, ""), c.width))
 		cellStyles = append(cellStyles, style)
@@ -314,7 +336,16 @@ func padLeft(s string, width int) string {
 
 // The cells of the columns.
 
-func sizeCell(f file, _ time.Time, st *styles) (string, lipgloss.Style) {
+// gitMarkText are the marks of the git column, by gitMark: untracked, staged (changed in
+// the index only), modified in the working tree, conflicted. A directory shows the
+// strongest mark below it.
+var gitMarkText = [gitMarkCount]string{gitUntracked: "?", gitStaged: "●", gitModified: "M", gitConflicted: "U"}
+
+func gitCell(_ file, row rowContext, st *styles) (string, lipgloss.Style) {
+	return gitMarkText[row.git], st.gitMarks[row.git]
+}
+
+func sizeCell(f file, _ rowContext, st *styles) (string, lipgloss.Style) {
 	switch {
 	case f.IsDir:
 		return "-", st.dim // Until directory sizes are computed
@@ -325,15 +356,15 @@ func sizeCell(f file, _ time.Time, st *styles) (string, lipgloss.Style) {
 	return text, st.sizes[scale]
 }
 
-func ageCell(f file, now time.Time, st *styles) (string, lipgloss.Style) {
+func ageCell(f file, row rowContext, st *styles) (string, lipgloss.Style) {
 	if f.ModTime.IsZero() {
 		return "", st.dim
 	}
-	text, scale := formatAge(f.ModTime, now)
+	text, scale := formatAge(f.ModTime, row.now)
 	return text, st.ages[scale]
 }
 
-func permsCell(f file, _ time.Time, st *styles) (string, lipgloss.Style) {
+func permsCell(f file, _ rowContext, st *styles) (string, lipgloss.Style) {
 	if f.ModTime.IsZero() {
 		return "", st.dim // Could not be read: only the type is known
 	}

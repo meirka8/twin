@@ -1,0 +1,319 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// A pane's header and footer are drawn in its top and bottom border, as starship draws a
+// prompt:
+//
+//	┌─ ~/src/twin  main ↑1 ●3 ──────── 41G free ─┐
+//	└─ 2 selected · 25K ─────────────── 9 items ─┘
+//
+// The header has the path as a breadcrumb, the git branch with its distance from the
+// upstream and the count of changed paths, and the free space of the directory's
+// filesystem; the footer has the selection and its size, and how many entries the
+// directory has. As the pane narrows, the path's directories shrink to their first
+// letter, then the free space goes, then the path loses its start down to minHeaderPath
+// cells, then the git details go, then the branch, and last the path is cut further. All of it comes from the model (see pane_git.go and listCmd):
+// drawing does no I/O.
+
+// span is a piece of text of a border line, safe to draw, with its style.
+type span struct {
+	text  string
+	style lipgloss.Style
+}
+
+// spansWidth is the width of spans drawn one after the other with sep between them.
+func spansWidth(spans []span, sep int) int {
+	w := 0
+	for i, s := range spans {
+		if i > 0 {
+			w += sep
+		}
+		w += ansi.StringWidth(s.text)
+	}
+	return w
+}
+
+// renderSpans draws spans with sep between them.
+func renderSpans(spans []span, sep string) string {
+	var b strings.Builder
+	for i, s := range spans {
+		if i > 0 {
+			b.WriteString(sep)
+		}
+		b.WriteString(s.style.Render(s.text))
+	}
+	return b.String()
+}
+
+// borderText is what a border line shows: title after its start, note before its end.
+type borderText struct {
+	title, note []span
+	sep         string // Between the spans of the title and of the note
+	// bare draws the title right after the corner, with no line before it, for a pane too
+	// narrow for one; there is no note then.
+	bare bool
+}
+
+func (t borderText) titleWidth() int { return spansWidth(t.title, ansi.StringWidth(t.sep)) }
+func (t borderText) noteWidth() int  { return spansWidth(t.note, ansi.StringWidth(t.sep)) }
+
+// borderDecor is the cells a border line takes besides its text: the line before the
+// title and after the note, with a space on each side of either.
+const borderDecor = 3
+
+// fits reports whether t fits a border line with inner cells between its corners: a cell
+// of line at least after the title, before the note or the corner.
+func (t borderText) fits(inner int) bool {
+	if t.bare {
+		return t.titleWidth() <= inner
+	}
+	need := 0
+	if len(t.title) > 0 {
+		need += t.titleWidth() + borderDecor + 1
+	}
+	if len(t.note) > 0 {
+		need += t.noteWidth() + borderDecor
+		if len(t.title) == 0 {
+			need++
+		}
+	}
+	return need <= inner
+}
+
+// borderLine draws a border line width cells wide (at least 2), the corners left and
+// right, filled with fill in line, with t's text set in it; t must fit (see fits).
+func borderLine(width int, left, fill, right string, line lipgloss.Style, t borderText) string {
+	inner := max(width-2, 0)
+	var title, note string
+	used := 0
+	switch {
+	case t.bare && t.fits(inner):
+		title = renderSpans(t.title, t.sep)
+		used = t.titleWidth()
+	case t.bare:
+	case len(t.title) > 0 && t.fits(inner):
+		title = line.Render(fill) + " " + renderSpans(t.title, t.sep) + " "
+		used += t.titleWidth() + borderDecor
+	}
+	if len(t.note) > 0 && !t.bare && t.fits(inner) {
+		note = " " + renderSpans(t.note, t.sep) + " " + line.Render(fill)
+		used += t.noteWidth() + borderDecor
+	}
+	return line.Render(left) + title + line.Render(strings.Repeat(fill, max(inner-used, 0))) + note + line.Render(right)
+}
+
+// borderStyle is the style the border lines of a pane drawn with box are drawn in.
+func borderStyle(box lipgloss.Style) lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(box.GetBorderTopForeground())
+}
+
+// header is the text of the pane's top border, fitted to inner cells (see the top of the
+// file for what goes first).
+func (p pane) header(st *styles, home string, inner int) borderText {
+	pathStyle := st.headerPath[activeIndex(p.active)]
+	var free []span
+	if p.freeKnown {
+		free = []span{{formatFree(p.free), st.borderNote}}
+	}
+	full, short := p.gitSpans(st)
+	if !isLocal(p.source) {
+		home = "" // "~" is the local home: another source's paths are its own
+	}
+	// Each way to fit, in order: the path shrunk to letters with everything, then without
+	// the free space; then with its last directory losing its start, down to minHeaderPath
+	// cells, with the git details, then with the branch alone.
+	for _, v := range []struct {
+		git, note []span
+		cut       bool
+	}{{full, free, false}, {full, nil, false}, {full, nil, true}, {short, nil, true}} {
+		budget := inner - borderDecor - 1
+		if len(v.git) > 0 {
+			budget -= spansWidth(v.git, 1) + 2 // Two spaces between the path and the branch
+		}
+		if len(v.note) > 0 {
+			budget -= spansWidth(v.note, 1) + borderDecor
+		}
+		if budget < 1 {
+			continue
+		}
+		if path, ok := breadcrumb(p.path, home, budget); ok || v.cut && budget >= minHeaderPath {
+			title := []span{{path, pathStyle}}
+			if len(v.git) > 0 {
+				title[0].text += " " // With the separator's own space, two
+				title = append(title, v.git...)
+			}
+			return borderText{title: title, note: v.note, sep: " "}
+		}
+	}
+	// No room for the branch: the path alone, cut further, without the line before it when
+	// the pane is too narrow even for that.
+	if budget := inner - borderDecor - 1; budget >= minBorderTitle {
+		path, _ := breadcrumb(p.path, home, budget)
+		return borderText{title: []span{{path, pathStyle}}}
+	}
+	path, _ := breadcrumb(p.path, home, inner)
+	return borderText{title: []span{{path, pathStyle}}, bare: true}
+}
+
+// minHeaderPath is the fewest cells a header cuts the path to, to keep the branch next
+// to it.
+const minHeaderPath = 12
+
+// minBorderTitle is the fewest cells of a path a header gives a line before it: a
+// narrower pane gives it all its width, with no line.
+const minBorderTitle = 6
+
+// gitSpans are the git part of the header: the branch (or the commit, detached), how far
+// it is ahead of and behind its upstream, and how many paths changed; short is the branch
+// alone. Both are nil outside a repository.
+func (p pane) gitSpans(st *styles) (full, short []span) {
+	s := p.git
+	if s == nil {
+		return nil, nil
+	}
+	head := safeText(s.Head)
+	if s.Detached || head == "" {
+		head = s.OID
+		if len(head) > 7 {
+			head = head[:7]
+		}
+		head = safeText(head)
+		if head == "" {
+			return nil, nil
+		}
+	}
+	short = []span{{head, st.branch}}
+	full = short
+	var sync []string
+	if s.HasAB && s.Ahead > 0 {
+		sync = append(sync, fmt.Sprintf("↑%d", s.Ahead))
+	}
+	if s.HasAB && s.Behind > 0 {
+		sync = append(sync, fmt.Sprintf("↓%d", s.Behind))
+	}
+	if len(sync) > 0 {
+		full = append(full, span{strings.Join(sync, " "), st.branchSync})
+	}
+	if s.Dirty > 0 {
+		full = append(full, span{fmt.Sprintf("●%d", s.Dirty), st.dirtyCount})
+	}
+	return full, short
+}
+
+// footer is the text of the pane's bottom border, fitted to inner cells: the selection
+// with the size of its files, and how many entries the directory has. As the pane
+// narrows, the count goes first, then the size, then the selection.
+func (p pane) footer(st *styles, inner int) borderText {
+	var sel, size, items []span
+	n, bytes, files := 0, int64(0), 0
+	if len(p.selected) > 0 { // Otherwise there is nothing to walk the listing for
+		for _, f := range p.selectedFiles() {
+			n++
+			if !f.IsDir {
+				bytes += f.Size
+				files++
+			}
+		}
+	}
+	if n > 0 {
+		sel = []span{{fmt.Sprintf("%d selected", n), st.selectCount}}
+		if files > 0 {
+			size = []span{{"·", st.borderNote}, {formatBytes(bytes), st.borderNote}}
+		}
+	}
+	items = []span{{plural(p.itemCount, "item"), st.borderNote}}
+	withSize := append(sel, size...)
+	for _, t := range []borderText{
+		{title: withSize, note: items, sep: " "},
+		{title: withSize, sep: " "},
+		{title: sel, note: items, sep: " "},
+		{title: sel, sep: " "},
+		{note: items, sep: " "},
+	} {
+		if t.fits(inner) && (len(t.title) > 0 || len(t.note) > 0) {
+			return t
+		}
+	}
+	return borderText{}
+}
+
+// plural writes n things: "1 item", "9 items".
+func plural(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
+// formatBytes writes a size as formatSize does, with a "B" after a size in bytes: "153 B",
+// "25K".
+func formatBytes(n int64) string {
+	text, scale := formatSize(n)
+	if scale == 0 {
+		return text + " B"
+	}
+	return text
+}
+
+// formatFree writes free space for a header: "41G free".
+func formatFree(n int64) string { return formatBytes(n) + " free" }
+
+// isLocal reports whether src is the local filesystem.
+func isLocal(src Source) bool {
+	_, ok := src.(localFS)
+	return ok
+}
+
+// breadcrumb writes the directory dir in at most width cells, made safe to draw (see
+// safeText): home, if given, as "~"; then, while it is too wide, the directories from the
+// left cut to their first character (a hidden one keeps its dot: ".c"), as starship does
+// ("~/s/twin"). The last one is never cut that way; if the path is still too wide, its
+// start goes (truncateStart) and ok is false.
+func breadcrumb(dir, home string, width int) (_ string, ok bool) {
+	if home != "" && home != "/" {
+		if dir == home {
+			dir = "~"
+		} else if rest, found := strings.CutPrefix(dir, home+"/"); found {
+			dir = "~/" + rest
+		}
+	}
+	dir = safeText(dir)
+	total := ansi.StringWidth(dir)
+	if total <= width {
+		return dir, true
+	}
+	segs := strings.Split(dir, "/")
+	for i := 0; i < len(segs)-1 && total > width; i++ {
+		if i == 0 && segs[i] == "~" {
+			continue
+		}
+		short := firstLetter(segs[i])
+		total -= ansi.StringWidth(segs[i]) - ansi.StringWidth(short)
+		segs[i] = short
+	}
+	s := strings.Join(segs, "/")
+	if total <= width {
+		return s, true
+	}
+	return truncateStart(s, max(width, 0)), false
+}
+
+// firstLetter is the first character of a directory's name, what a user sees as one (a
+// grapheme cluster), with the dot of a hidden one before it.
+func firstLetter(name string) string {
+	cs := clusters(name)
+	switch {
+	case len(cs) == 0:
+		return ""
+	case cs[0].text == "." && len(cs) > 1:
+		return cs[0].text + cs[1].text
+	}
+	return cs[0].text
+}

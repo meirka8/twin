@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // A Source is where a pane's entries come from. A pane lists, enters and previews only
@@ -43,6 +46,14 @@ type dirIdentifier interface {
 	DirID(path string) fileID
 }
 
+// A spaceReporter can tell how much room is left on the filesystem a directory is on. It
+// is optional: a pane header shows the free space of a source that has it. It does I/O, so
+// it is only called in a command (the listing).
+type spaceReporter interface {
+	// FreeSpace returns the bytes an unprivileged user can still write in dir.
+	FreeSpace(dir string) (int64, error)
+}
+
 // assertComparable does not compile for a type that is not comparable.
 func assertComparable[T comparable]() {}
 
@@ -53,6 +64,7 @@ var (
 	_               = assertComparable[localFS]
 	_ statSource    = localFS{}
 	_ dirIdentifier = localFS{}
+	_ spaceReporter = localFS{}
 )
 
 func (localFS) List(dir string) ([]file, error) { return readDirectory(dir) }
@@ -60,6 +72,19 @@ func (localFS) List(dir string) ([]file, error) { return readDirectory(dir) }
 func (localFS) Stat(path string) (fs.FileInfo, error) { return os.Stat(path) }
 
 func (localFS) DirID(path string) fileID { return localID(path, true) }
+
+func (localFS) FreeSpace(dir string) (int64, error) { return diskFree(dir) }
+
+// diskFree is the room left for an unprivileged user on the filesystem of the local
+// directory dir, from statfs. Tests replace it, so that a pane header shows the same free
+// space on every machine.
+var diskFree = func(dir string) (int64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return 0, &fs.PathError{Op: "statfs", Path: dir, Err: err}
+	}
+	return int64(min(st.Bavail*uint64(st.Bsize), math.MaxInt64)), nil
+}
 
 func (localFS) Parent(dir string) (string, bool) {
 	parent := filepath.Dir(dir)

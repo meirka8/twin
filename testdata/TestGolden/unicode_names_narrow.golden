@@ -1,5 +1,4 @@
-┌──────────────────┐┌──────────────────┐
-│…ome/user/projects││/home/user/backup │
+┌─ /h/u/projects ──┐┌─ /h/user/backup ─┐
 │ ..               ││ ..               │
 │ docs             ││ 2025             │
 │ locked           ││ notes.txt        │
@@ -11,6 +10,7 @@
 │ 日本語の…ル.txt  ││                  │
 │ 🎉 party plan.md ││                  │
 │                  ││                  │
-└──────────────────┘└──────────────────┘
- 日本語のファイル.txt | -rw-r--r-- | 2…
+│                  ││                  │
+└──────── 9 items ─┘└──────── 2 items ─┘
+ 日本語….txt | -rw-r--r-- | user | 8 B…
 1Help3View5Copy6Move7MkDi8Dele9Pale10Qui

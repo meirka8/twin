@@ -1,0 +1,12 @@
+┌─ /h/u/mix  main ↑1 ↓2 ●3 ─ 41G free ─┐┌─ /home/user/other ──────── 41G free ─┐
+│ ..                                   ││ ..                                   │
+│ src                      M    -   5m ││ x                             0   2d │
+│ a-very-long-…ddle-cut.go    512  now ││                                      │
+│ dangling@                U    7   1w ││                                      │
+│ latest@                  ?    9   2d ││                                      │
+│ run.sh                   ● 2.0K   1d ││                                      │
+│ Привет мир.md              1.5M   3w ││                                      │
+│ שלום עולם.txt            M  12K   3h ││                                      │
+└─ 2 selected · 519 B ─────── 9 items ─┘└───────────────────────────── 1 item ─┘
+ run.sh | -rwsr-xr-x | user | 2.0K | 2026-03-15 16:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

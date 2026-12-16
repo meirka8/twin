@@ -48,7 +48,8 @@ func newLayout(width, height int, bars ...int) layout {
 	}
 }
 
-// minPaneHeight is the content height a pane needs for its path and the line under it.
+// minPaneHeight is the content height a pane needs: two entries, its path and the
+// rest being in its border.
 const minPaneHeight = 2
 
 // barHeights are the heights of the bars shown below the panes, top to bottom: the status
@@ -148,20 +149,53 @@ func (m model) statusBarView() string {
 	if !ok {
 		return search
 	}
-	var status string
-	switch {
-	case f.IsParent && f.ModTime.IsZero(): // Its source could not describe the parent
-		status = ".. | parent directory"
-	case f.IsParent:
-		status = ".. | parent directory | " + permissions(f.Mode)
-	default:
-		status = safeText(f.Name) + " | " + permissions(f.Mode)
-	}
-	if !f.ModTime.IsZero() { // Unknown for an entry that could not be read, or a ".." without a time
-		status += " | " + f.ModTime.Format("2006-01-02 15:04:05")
-	}
 	width := max(m.width-lipgloss.Width(search)-m.styles.statusBar.GetHorizontalFrameSize(), 0)
-	return search + m.styles.statusBar.Render(ansi.Truncate(status, width, "…"))
+	return search + m.styles.statusBar.Render(ansi.Truncate(entryStatus(f, width), width, "…"))
+}
+
+// statusSep is what separates the fields of the status line.
+const statusSep = " | "
+
+// minStatusName is the fewest cells the status line cuts a name to, to make room for the
+// fields after it; a narrower line is cut at its end instead.
+const minStatusName = 12
+
+// entryStatus describes f in a line of about width cells, as ls -l does: its name (cut in
+// the middle to leave room for the rest), permissions, owner, size (not for a directory or
+// a link), modification time and, for a link, its target. What the source did not say is
+// left out: the time and size of an entry that could not be read, the owner on a source
+// without one. ".." is the parent directory. Everything from the filesystem is made safe
+// to draw (see safeText).
+func entryStatus(f file, width int) string {
+	name := safeText(f.Name)
+	if f.IsParent {
+		name = ".." + statusSep + "parent directory"
+	}
+	var fields []string
+	if !f.IsParent || !f.ModTime.IsZero() { // Its source could not describe the parent
+		fields = append(fields, permissions(f.Mode))
+	}
+	if f.Owner != "" {
+		fields = append(fields, safeText(f.Owner))
+	}
+	if !f.ModTime.IsZero() { // Unknown for an entry that could not be read
+		if !f.IsDir && !f.IsSymlink {
+			fields = append(fields, formatBytes(f.Size))
+		}
+		fields = append(fields, f.ModTime.Format("2006-01-02 15:04:05"))
+	}
+	if f.IsSymlink && f.LinkTarget != "" {
+		fields = append(fields, "→ "+safeText(f.LinkTarget))
+	}
+	rest := ""
+	if len(fields) > 0 {
+		rest = statusSep + strings.Join(fields, statusSep)
+	}
+	if !f.IsParent {
+		room := max(width-ansi.StringWidth(rest), minStatusName)
+		name = truncateMiddle(name, room)
+	}
+	return name + rest
 }
 
 // fKeyCount is how many function keys the key bar can show: F1 to F12.

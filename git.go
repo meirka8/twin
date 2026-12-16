@@ -219,6 +219,7 @@ const (
 	gitStaged                    // changed in the index only
 	gitModified                  // changed in the working tree (maybe in the index too)
 	gitConflicted                // unmerged
+	gitMarkCount
 )
 
 // gitFileStatus is one path of the status.

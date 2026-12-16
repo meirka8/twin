@@ -31,6 +31,18 @@ type styles struct {
 	ages  [ageScales]lipgloss.Style
 	dim   lipgloss.Style // What a column has nothing to say about: a directory's size
 	perms lipgloss.Style // Permissions
+	// The git column: a mark by gitMark (gitClean has none).
+	gitMarks [gitMarkCount]lipgloss.Style
+
+	// A pane's border lines (see pane_header.go): the path, [0] in the inactive pane and
+	// [1] in the active one; the branch, its distance from the upstream and the count of
+	// changed paths; the notes (free space, item count) and the selection.
+	headerPath  [2]lipgloss.Style
+	branch      lipgloss.Style
+	branchSync  lipgloss.Style
+	dirtyCount  lipgloss.Style
+	borderNote  lipgloss.Style
+	selectCount lipgloss.Style
 
 	statusBar     lipgloss.Style
 	searchChip    lipgloss.Style // The quick-search query in the status bar
@@ -121,6 +133,18 @@ func newStyles(p palette, plain bool) styles {
 	}
 	s.dim = s.dim.Foreground(p.Muted)
 	s.perms = s.perms.Foreground(p.Muted)
+	for mark, c := range map[gitMark]color.Color{gitUntracked: p.GitUntracked, gitStaged: p.GitStaged, gitModified: p.GitModified, gitConflicted: p.GitConflicted} {
+		s.gitMarks[mark] = lipgloss.NewStyle().Foreground(c)
+	}
+	s.gitMarks[gitConflicted] = s.gitMarks[gitConflicted].Bold(true)
+
+	s.headerPath[0] = s.headerPath[0].Foreground(p.Subtle)
+	s.headerPath[1] = s.headerPath[1].Foreground(p.Accent).Bold(true)
+	s.branch = s.branch.Foreground(p.Info)
+	s.branchSync = s.branchSync.Foreground(p.Subtle)
+	s.dirtyCount = s.dirtyCount.Foreground(p.GitModified)
+	s.borderNote = s.borderNote.Foreground(p.Subtle)
+	s.selectCount = s.selectCount.Foreground(p.Selected).Bold(true)
 
 	s.statusBar = s.statusBar.Background(p.Surface).Foreground(p.Subtle)
 	s.searchChip = s.searchChip.Background(p.Accent).Foreground(p.Bg)
@@ -159,6 +183,9 @@ func plainStyles() styles {
 	s.names[kindBrokenSymlink] = s.names[kindBrokenSymlink].Strikethrough(true)
 	s.dim = s.dim.Faint(true)
 	s.selected = s.selected.Underline(true)
+	s.gitMarks[gitConflicted] = s.gitMarks[gitConflicted].Bold(true)
+	s.headerPath[1] = s.headerPath[1].Bold(true)
+	s.selectCount = s.selectCount.Bold(true)
 	for k, name := range s.names {
 		s.onCursor[0][k] = name.Reverse(true).Faint(true)
 		s.onCursor[1][k] = name.Reverse(true)

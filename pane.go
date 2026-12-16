@@ -31,6 +31,24 @@ type pane struct {
 	shownSeq  int             // Number of the listing shown, -1 before the first
 	dirID     fileID          // Identity of the directory shown, if its source tells
 	mode      listingMode     // Full or Brief; see pane_view.go
+
+	// What the header and the git column show (see pane_header.go), each from a command
+	// run after a listing. git is the status of the repository the directory is in, nil
+	// outside one, on another source or with git off; gitMarks are the marks of the
+	// entries listed, by name, the clean ones left out; gitSeq is the listing they are for.
+	git      *gitStatus
+	gitMarks map[string]gitMark
+	gitSeq   int
+	gitAsked bool // A git status was asked for since the pane was made
+	// gitRoot is the repository the last status installed was asked for, "" outside one:
+	// set even when there was no status to show (git missing, a failure), so that moving
+	// inside such a repository does not run git again (see gitCmd).
+	gitRoot string
+	free    int64 // Bytes free on the directory's filesystem; see freeKnown
+	// itemCount is how many entries the listing has, ".." left out, for the footer.
+	itemCount int
+	// freeKnown: the source reported free space for the directory shown.
+	freeKnown bool
 }
 
 // newPane returns an empty pane on dir of src; loadDirectoryCmd fills it.
@@ -46,10 +64,10 @@ func (p pane) boxSize() (width, height int) {
 	return p.width + paneBorder, p.height + paneBorder
 }
 
-// listRows is how many entries the pane shows: its path takes the first line of its
-// content, and the last one stays blank.
+// listRows is how many entries the pane shows: every line of its content, since its
+// path is in its top border.
 func (p pane) listRows() int {
-	return max(p.height-2, 0)
+	return max(p.height, 0)
 }
 
 // directoryLoadedMsg is a listing from loadDirectoryCmd, for the pane with paneID.
@@ -64,6 +82,8 @@ type directoryLoadedMsg struct {
 	listed    bool  // The directory itself was read, even if some of its entries were not (err)
 	err       error // Why the directory, or some of its entries, could not be read
 	focusPath string
+	free      int64 // Bytes free on path's filesystem, if freeKnown
+	freeKnown bool  // The source is a spaceReporter and said
 }
 
 // apply installs the listing in its pane if it is the last one the pane asked for, or a
@@ -72,6 +92,7 @@ type directoryLoadedMsg struct {
 // not lost to a navigation that then fails. Every error is reported, installed or not.
 func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 	errs := []error{msg.err}
+	var cmds []tea.Cmd
 	for _, p := range m.panes() {
 		if p.id != msg.paneID {
 			continue
@@ -82,9 +103,11 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 			continue
 		}
 		dir := p.path // Where the selection was, before the listing may move the pane
+		reload := msg.source == p.source && msg.path == p.path
 		installed, deselected := p.applyListing(msg)
 		if installed {
 			p.shownSeq = msg.seq
+			cmds = append(cmds, m.gitCmd(p, reload))
 		}
 		switch {
 		case deselected == 1:
@@ -93,7 +116,7 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 			errs = append(errs, fmt.Errorf("%d selected files in %s changed on disk or are gone, and were deselected", deselected, dir))
 		}
 	}
-	return m.reportError(errors.Join(errs...))
+	return tea.Batch(append(cmds, m.reportError(errors.Join(errs...)))...)
 }
 
 // loadDirectoryCmd lists dir of src for the pane: its own location to reload, another one
@@ -147,6 +170,13 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 		if s, ok := src.(dirIdentifier); ok && msg.listed {
 			msg.dirID = s.DirID(msg.path) // Only to recognise the directory under another path
 		}
+		if s, ok := src.(spaceReporter); ok && msg.listed {
+			free, err := s.FreeSpace(msg.path)
+			msg.free, msg.freeKnown = free, err == nil
+			if err != nil && !quietSpaceError(err) {
+				msg.err = errors.Join(msg.err, err)
+			}
+		}
 		return msg
 	}
 }
@@ -172,7 +202,7 @@ func listDir(src Source, dir string) (files []file, listed bool, err error) {
 		if s, ok := src.(statSource); ok {
 			// The time and mode are only shown: without them the status bar shows neither.
 			if info, err := s.Stat(parent); err == nil {
-				dotdot.ModTime, dotdot.Mode = info.ModTime(), info.Mode()
+				dotdot.ModTime, dotdot.Mode, dotdot.Owner = info.ModTime(), info.Mode(), ownerOf(info)
 			}
 		}
 		files = append([]file{dotdot}, files...)
@@ -203,6 +233,12 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 			return false, 0
 		}
 		p.selected = make(map[string]fileID)
+		// The header keeps the branch while the pane stays in its repository, until the
+		// status of the new directory comes; the marks were the old directory's.
+		if p.gitRoot != "" && (msg.source != p.source || !insideDir(msg.path, p.gitRoot)) {
+			p.git, p.gitRoot = nil, ""
+		}
+		p.gitMarks = nil
 		p.source, p.path = msg.source, msg.path
 		p.cursor = 0
 		p.viewportY = 0
@@ -215,6 +251,13 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 	}
 	p.files = msg.files
 	p.dirID = msg.dirID
+	p.free, p.freeKnown = msg.free, msg.freeKnown
+	p.itemCount = 0
+	for _, f := range p.files {
+		if !f.IsParent {
+			p.itemCount++
+		}
+	}
 	if len(p.selected) > 0 {
 		listed := make(map[string]file, len(p.files))
 		for _, f := range p.files {

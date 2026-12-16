@@ -21,8 +21,8 @@ import (
 // which is only ever done on purpose, after looking at the diff. The frames are plain text
 // (ansi.Strip), except TestGoldenStartupANSI, which keeps the colours so that a change of
 // style shows. Nothing in a frame may depend on the machine: the panes are on fixtureFS,
-// with fixed paths and times, or on a local directory whose path is too long for the pane
-// header, which then shows only its fixed tail (see longTempDir).
+// with fixed paths and times, or on a local temporary directory taken for the home, which
+// the pane headers then write as "~" (see longTempDir).
 
 // goldenTime is the modification time of everything in the fixtures, in UTC so that the
 // status bar shows the same date in every time zone.
@@ -70,9 +70,10 @@ func (s *fixtureFS) List(dir string) ([]file, error) {
 		if f.IsDir {
 			files[i].Mode, files[i].Size = fs.ModeDir|0o755, 4096
 		}
+		files[i].Owner = "user"
 		if m, ok := s.meta[f.Path]; ok {
 			files[i].Size, files[i].Mode, files[i].ModTime = m.Size, m.Mode, m.ModTime
-			files[i].IsSymlink, files[i].BrokenLink = m.IsSymlink, m.BrokenLink
+			files[i].IsSymlink, files[i].BrokenLink, files[i].LinkTarget = m.IsSymlink, m.BrokenLink, m.LinkTarget
 		}
 	}
 	return files, err
@@ -105,8 +106,8 @@ func fixtureColumns() *fixtureFS {
 		"🎉 party plan.md": {Size: 42 << 28, Mode: 0o644, ModTime: ago(800 * day)},
 		"a-very-long-file-name-that-needs-the-middle-cut.go": {Size: 512, Mode: 0o644, ModTime: ago(30 * time.Second)},
 		"run.sh":   {Size: 2 << 10, Mode: fs.ModeSetuid | 0o755, ModTime: ago(day + time.Hour)},
-		"latest":   {Size: 9, Mode: fs.ModeSymlink | 0o777, ModTime: ago(2 * day), IsSymlink: true},
-		"dangling": {Size: 7, Mode: fs.ModeSymlink | 0o777, ModTime: ago(9 * day), IsSymlink: true, BrokenLink: true},
+		"latest":   {Size: 9, Mode: fs.ModeSymlink | 0o777, ModTime: ago(2 * day), IsSymlink: true, LinkTarget: "src/main.go"},
+		"dangling": {Size: 7, Mode: fs.ModeSymlink | 0o777, ModTime: ago(9 * day), IsSymlink: true, BrokenLink: true, LinkTarget: "../gone"},
 	} {
 		if name == "src" {
 			m.IsDir = true
@@ -182,7 +183,8 @@ func frame(m model) string {
 }
 
 // longTempDir returns a new empty local directory whose path ends in a name longer than
-// any pane, so that a pane header shows the same tail of it on every machine.
+// any pane: a header shortens it to its first letter, and a snapshot that takes its parent
+// for the home shows the same path on every machine ("~/x/src").
 func longTempDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), strings.Repeat("x", 120))
@@ -382,6 +384,7 @@ func TestGoldenLocal(t *testing.T) {
 		writeFiles(t, filepath.Join(base, "dst"), "old", "b")
 		fixLocal(t, base)
 		m := newTestModel(t, filepath.Join(base, "src"), filepath.Join(base, "dst"))
+		m.home = filepath.Dir(base) // The headers start at "~", wherever the temporary directory is
 		m = send(t, m, press(tea.KeyDown))
 		m = send(t, m, press(tea.KeyInsert))
 		m = send(t, m, press(tea.KeyInsert))
@@ -398,6 +401,7 @@ func TestGoldenLocal(t *testing.T) {
 		writeFiles(t, filepath.Join(base, "work"), "x", "file.txt")
 		fixLocal(t, base)
 		m := newTestModel(t, filepath.Join(base, "work"), filepath.Join(base, "work"))
+		m.home = filepath.Dir(base)
 		m = send(t, m, alt('n'))
 		m = typeText(t, m, "new folder ✓")
 		if _, ok := top(m).(inputModal); !ok {
