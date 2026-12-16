@@ -165,6 +165,27 @@ responsibility rather than by feature:
   something has `msg.Text` set (any script; `String()` then returns the text, and `"space"`
   for a space). Text fields are `bubbles/textinput`; pastes arrive as `tea.PasteMsg`.
 
+## Agent team
+
+Subagents in `.claude/agents/`. The main session orchestrates them (subagents cannot start
+each other) and is the only one that commits.
+
+| Agent | Role | Writes |
+| --- | --- | --- |
+| `architect` | Turns a roadmap item into PR-sized steps: files, keys, tests, docs, risks | nothing |
+| `tui-engineer` | View, styles, themes, modals, palette, mouse, command line, previews, golden tests (phases 2, 4 UI, 5, 6) | Go |
+| `core-engineer` | fs ops, job engine, trash, undo, fsnotify, compare/sync, find, every `Source` (phases 3, 4 ops, 7) | Go |
+| `go-reviewer` | Review of every Go change before commit | nothing |
+| `safety-auditor` | Adversarial review of any change that writes, moves or deletes files, or adds a `Source` | scratch only |
+| `qa-driver` | Runs the real binary in tmux with isolated `HOME`/`XDG_*` and checks the behaviour | scratch only |
+| `docs-keeper` | DOCUMENTATION.md (regenerated table), CLAUDE.md, README, roadmap checkbox and note | Markdown |
+| `release-engineer` | CI, golangci config, goreleaser, release workflow, packaging, vhs, benchmarks (phases 1, 8) | config |
+
+The flow for a roadmap item: `architect` plans → the user settles its open questions → an
+engineer builds each step (independent steps in parallel, each in its own worktree) →
+`go-reviewer`, plus `safety-auditor` when files are written, moved or deleted → `qa-driver` →
+fixes → `docs-keeper` → commit. Small fixes skip the architect; nothing skips the review.
+
 ## CVC (Continuity/Version Context) MCP
 
 If the `cvc` MCP server is installed and available (tools named `mcp__cvc__*`), use it to track
