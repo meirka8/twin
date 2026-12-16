@@ -71,10 +71,10 @@ func (l logModal) paneView(m *model, width, height int) string {
 		rows = append(rows, "")
 	}
 
-	title := logTitleStyle.Render(fmt.Sprintf("Error log (%d)", len(m.errLog)))
+	title := m.styles.logTitle.Render(fmt.Sprintf("Error log (%d)", len(m.errLog)))
 	hint := "[↑/↓/PgUp/PgDn] Scroll  [Esc] Close"
 	content := lipgloss.JoinVertical(lipgloss.Left, title, strings.Join(rows, "\n"), hint)
-	return logStyle.Width(width).Height(height).Render(content)
+	return m.styles.log.Width(width).Height(height).Render(content)
 }
 
 func (l logModal) statusView(*model) string { return "" }

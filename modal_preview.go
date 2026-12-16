@@ -18,9 +18,10 @@ type previewModal struct {
 	scrollY int    // First line shown
 }
 
-// previewTextSize is the size of the text area of a preview drawn in a width×height box.
-func previewTextSize(width, height int) (int, int) {
-	return max(width-previewStyle.GetHorizontalFrameSize(), 0), max(height-previewStyle.GetVerticalFrameSize(), 0)
+// previewTextSize is the size of the text area of a preview drawn with st in a
+// width×height box.
+func previewTextSize(st *styles, width, height int) (int, int) {
+	return max(width-st.preview.GetHorizontalFrameSize(), 0), max(height-st.preview.GetVerticalFrameSize(), 0)
 }
 
 func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
@@ -28,7 +29,8 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	if !ok {
 		return p, nil
 	}
-	width, height := previewTextSize(m.activePane().boxSize())
+	boxWidth, boxHeight := m.activePane().boxSize()
+	width, height := previewTextSize(&m.styles, boxWidth, boxHeight)
 	maxScroll := max(len(calculateWrappedLines(p.content, width))-height, 0)
 	switch key.String() {
 	case "esc", "q":
@@ -50,12 +52,12 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	return p, nil
 }
 
-func (p previewModal) paneView(_ *model, width, height int) string {
-	textWidth, textHeight := previewTextSize(width, height)
+func (p previewModal) paneView(m *model, width, height int) string {
+	textWidth, textHeight := previewTextSize(&m.styles, width, height)
 	lines := calculateWrappedLines(p.content, textWidth)
 	start := max(min(p.scrollY, len(lines)-textHeight), 0) // The pane may have grown since
 	end := min(start+textHeight, len(lines))
-	return previewStyle.Width(width).Height(height).Render(strings.Join(lines[start:end], "\n"))
+	return m.styles.preview.Width(width).Height(height).Render(strings.Join(lines[start:end], "\n"))
 }
 
 func (p previewModal) statusView(*model) string { return "" }

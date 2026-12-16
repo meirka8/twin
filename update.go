@@ -40,6 +40,14 @@ func (m *model) reportError(err error) tea.Cmd {
 	return tea.Tick(toastDuration, func(time.Time) tea.Msg { return toastExpiredMsg{id: id} })
 }
 
+// logNotice adds text to the log without a toast: something to know, not a failure.
+func (m *model) logNotice(text string) {
+	m.errLog = append(m.errLog, logEntry{time: time.Now(), text: text})
+	if len(m.errLog) > maxLogEntries {
+		m.errLog = m.errLog[len(m.errLog)-maxLogEntries:]
+	}
+}
+
 // toastExpiredMsg ends the toast with id, unless a newer error restarted the timer.
 type toastExpiredMsg struct {
 	id int
@@ -53,7 +61,8 @@ func (msg toastExpiredMsg) apply(m *model) tea.Cmd {
 }
 
 // Update routes a message. A result of a command applies itself (see result), whatever
-// dialog is open; a new terminal size lays the screen out again; everything else (keys,
+// dialog is open; a new terminal size lays the screen out again, and what the terminal
+// says about its colours restyles it; everything else (keys,
 // pastes) goes to the modal on top of the stack if there is one, and otherwise to the
 // actions (see actions.go) and then to the active pane.
 //
@@ -67,6 +76,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
+		return m, nil
+	case tea.ColorProfileMsg, tea.BackgroundColorMsg:
+		m.setTerminalColors(msg)
 		return m, nil
 	case tea.KeyPressMsg:
 		return m.updateKey(layoutKey(msg))

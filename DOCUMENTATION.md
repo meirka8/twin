@@ -229,7 +229,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and so far it only sets the keys. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys and the theme. Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -260,7 +260,87 @@ switch_pane = ["tab", "ctrl+w"]
 - A mistake is reported in the error log, and the whole file is then ignored, so the keys stay
   as they were. A mistake is invalid TOML, an unknown setting or action, an unknown key or
   modifier, a key that stays with the pane, a key given to two actions, or Quit left without a
-  key.
+  key. The same goes for a mistake in the [theme](#theme).
+
+## Theme
+
+The `[theme]` section of `config.toml` sets the colours. Without it Twin uses the Catppuccin theme
+in the mode that fits the terminal.
+
+```toml
+[theme]
+name = "gruvbox"
+mode = "dark"
+
+[theme.colors]
+dir = "#8ec07c"
+cursor = 238
+"git.modified" = "#fe8019"
+```
+
+- `name` is `catppuccin` (the default), `tokyonight`, `gruvbox`, `nord`, `ansi` or `mono`.
+  `ansi` uses only the terminal's own 16 colours. `mono` uses no colour at all (see below).
+- `mode` is `auto` (the default), `dark` or `light`. `auto` follows the terminal's background:
+  Twin asks the terminal for it at start, and uses the dark mode until the terminal answers
+  (or if it never does). Every theme except `ansi` has a dark and a light mode; Nord has no
+  light theme of its own, so its light mode is Polar Night text on Snow Storm.
+- `[theme.colors]` overrides single colours of the chosen theme, in both modes. A colour is
+  `"#rrggbb"`, `"#rgb"`, or a number from 0 to 255 for one of the terminal's 256 colours (0 to
+  15 are its basic ones), bare or in quotes. A name with a dot is written quoted
+  (`"git.modified" = "#fe8019"`) or as a dotted key (`git.modified = "#fe8019"`).
+
+The colours, by name. Those marked reserved are part of the theme already, but nothing is drawn
+with them until the columns that use them arrive (git state, size, age), and `symlink.broken`
+until Twin detects a broken link.
+
+| Name | What it colours |
+| --- | --- |
+| `accent` | The focus: the search chip, the preview and favorites borders |
+| `fg` | Text on the theme's own surfaces |
+| `muted` | Secondary text: separators |
+| `subtle` | Text one step quieter than `fg`: the status bar, the modifier chip |
+| `bg` | The theme's background, used as the text on a coloured chip (the error toast, questions) |
+| `surface` | Bars: the status bar, hint keys, prompts |
+| `overlay` | A second surface: hint labels, popups |
+| `border` | The border of the inactive pane |
+| `border.active` | The border of the active pane |
+| `dir` | Directories |
+| `exec` | Executable files |
+| `symlink` | Symbolic links |
+| `symlink.broken` | Broken symbolic links (reserved) |
+| `selected` | The name of a selected entry |
+| `cursor` | The cursor row in the active pane |
+| `cursor.fg` | Text on the cursor row, for an entry whose own colour does not read there |
+| `cursor.inactive` | The cursor row in the inactive pane |
+| `error` | Errors: the toast and the error log |
+| `warning` | Questions: confirm and overwrite |
+| `info` | Information |
+| `success` | Success |
+| `git.modified`, `git.staged`, `git.untracked`, `git.conflicted`, `git.ignored` | Git state (reserved) |
+| `size.b`, `size.kb`, `size.mb`, `size.gb` | The size scale, from bytes to gigabytes (reserved) |
+| `age.hour`, `age.day`, `age.month`, `age.older` | The age gradient: changed within the hour, the day, the month, before (reserved) |
+| `hint.key` | The keys in the hint bar |
+| `hint.label` | Their labels |
+
+What the terminal can show:
+
+- With 256 colours, Twin converts the theme's colours to the nearest ones.
+- With 16 colours, Twin uses the `ansi` theme whatever `name` says, and `[theme.colors]` is not
+  used (the colours were chosen for another theme), unless `name = "ansi"`. The error log notes
+  this once each time the config is read.
+- With no colour (a terminal that has none, or `NO_COLOR` set), or with `name = "mono"`, Twin
+  draws without colour: the cursor is reverse video (faint in the inactive pane), directories are
+  bold, selected entries are underlined, and the active pane has a double border. `[theme.colors]`
+  is not used, and the log says so as above.
+
+On the cursor row, an entry keeps its own colour (directory, executable, link) only where it
+reads on the cursor's background, with a contrast of at least 3:1; otherwise its name takes the
+`cursor.fg` colour. A selected entry under the cursor is bold and underlined. On a 16-colour
+terminal the name always takes `cursor.fg`, since Twin cannot know the real shades.
+
+A change to the `[theme]` section applies within two seconds, like the keys. A mistake (an
+unknown theme, mode or colour name, or a value that is not a colour) is reported in the error
+log, and the whole file is then ignored, so the colours and the keys stay as they were.
 
 ## State
 

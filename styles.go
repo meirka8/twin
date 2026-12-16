@@ -1,59 +1,233 @@
 package main
 
 import (
+	"image/color"
+	"math"
+
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
-var (
-	// Styles
-	activeStyle          = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true).BorderForeground(lipgloss.Color("63"))
-	inactiveStyle        = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true).BorderForeground(lipgloss.Color("240"))
-	cursorStyle          = lipgloss.NewStyle().Background(lipgloss.Color("63")).Foreground(lipgloss.Color("255"))
-	selectionStyle       = lipgloss.NewStyle().Background(lipgloss.Color("220")).Foreground(lipgloss.Color("0"))
-	dirStyle             = lipgloss.NewStyle().Foreground(lipgloss.Color("33"))
-	statusBar            = lipgloss.NewStyle().Background(lipgloss.Color("235")).Foreground(lipgloss.Color("250")).Padding(0, 1)
-	statusBarActive      = lipgloss.NewStyle().Background(lipgloss.Color("63")).Foreground(lipgloss.Color("255")).Padding(0, 1)
-	inputPromptStyle     = lipgloss.NewStyle().Background(lipgloss.Color("235")).Foreground(lipgloss.Color("255")).Padding(0, 1)
-	confirmPromptStyle   = lipgloss.NewStyle().Background(lipgloss.Color("166")).Foreground(lipgloss.Color("255")).Padding(0, 1)
-	overwritePromptStyle = lipgloss.NewStyle().Background(lipgloss.Color("202")).Foreground(lipgloss.Color("0")).Padding(0, 1)
-	previewStyle         = lipgloss.NewStyle().Border(lipgloss.DoubleBorder(), true).BorderForeground(lipgloss.Color("205")).Padding(1, 2)
-	errorToastStyle      = lipgloss.NewStyle().Background(lipgloss.Color("160")).Foreground(lipgloss.Color("255")).Bold(true).Padding(0, 1)
-	logStyle             = lipgloss.NewStyle().Border(lipgloss.NormalBorder(), true).BorderForeground(lipgloss.Color("160")).Padding(0, 1)
-	logTitleStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("160")).Bold(true)
-	separatorStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+// styles are every style the views draw with, built from a theme's palette by newStyles.
+// The model holds them (m.styles), so a new theme or a new terminal background restyles
+// the screen. Their sizes (borders, padding, margins) are the same in every theme: the
+// layout depends on them.
+type styles struct {
+	paneActive, paneInactive lipgloss.Style // A pane's border
 
-	// statusInputStyles styles a text field on inputPromptStyle. Each part carries the
-	// prompt's colours: it ends with a reset that would otherwise clear the prompt's own.
-	statusInputStyles = func() textinput.Styles {
-		text := lipgloss.NewStyle().Foreground(inputPromptStyle.GetForeground()).Background(inputPromptStyle.GetBackground())
-		s := textinput.DefaultDarkStyles()
-		s.Focused.Text, s.Focused.Prompt = text, text
-		s.Blurred = s.Focused
-		s.Cursor.Color = inputPromptStyle.GetForeground()
-		s.Cursor.Blink = false // A blinking cursor needs its timer messages routed to the field
-		return s
-	}()
+	// An entry's name by its kind, off the cursor row; a selected one, whatever its kind.
+	names    [kindCount]lipgloss.Style
+	selected lipgloss.Style
+	// The cursor row, [0] in the inactive pane and [1] in the active one: by kind, and
+	// selected. See newStyles for the colours of the text.
+	onCursor         [2][kindCount]lipgloss.Style
+	selectedOnCursor [2]lipgloss.Style
+	cursor           lipgloss.Style // A cursor row in a list, such as the favorites
 
-	// altChipStyle labels the hint bar with the modifier its keys take.
-	altChipStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("250")).
-			Background(lipgloss.Color("235")).
-			Padding(0, 1).
-			MarginRight(1)
+	statusBar     lipgloss.Style
+	searchChip    lipgloss.Style // The quick-search query in the status bar
+	inputPrompt   lipgloss.Style // A text prompt in the status bar
+	input         textinput.Styles
+	confirmPrompt lipgloss.Style
+	conflict      lipgloss.Style // The overwrite question
+	errorToast    lipgloss.Style
 
-	hintKeyStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("63")).Bold(true).Background(lipgloss.Color("235")).Padding(0, 1)
-	hintDescStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("250")).Background(lipgloss.Color("233")).Padding(0, 1)
-	hintCardStyle = lipgloss.NewStyle().
-		// Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("238")).
-		Padding(1, 1).
-		MarginRight(1)
+	preview   lipgloss.Style
+	log       lipgloss.Style
+	logTitle  lipgloss.Style
+	popup     lipgloss.Style
+	separator lipgloss.Style
 
-	// Popup Styles
-	popupStyle = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("63")).
-			Padding(1, 2).
-			Background(lipgloss.Color("235")) // Dark background to cover underlying text
+	altChip  lipgloss.Style // Labels the hint bar with the modifier its keys take
+	hintKey  lipgloss.Style
+	hintDesc lipgloss.Style
+	hintCard lipgloss.Style
+}
+
+// entryKind is what an entry is, as far as its colour goes.
+type entryKind int
+
+const (
+	kindFile entryKind = iota
+	kindDir
+	kindExec
+	kindSymlink
+	kindCount
 )
+
+// minCursorContrast is the least WCAG contrast an entry's colour must have against the
+// cursor row's background to keep it there; below it, the name takes cursor.fg.
+const minCursorContrast = 3
+
+// newStyles builds the styles from palette p, or without colour when plain is set: then
+// reverse video marks the cursor and the chips, bold the directories, underline the
+// selection and a double border the active pane.
+//
+// On the cursor row an entry keeps its kind's colour only where that reads on the bar (a
+// contrast of minCursorContrast); otherwise, and always on a bar of the terminal's 16
+// colours, whose real shades Twin cannot know, it takes cursor.fg. A selected entry there
+// takes cursor.fg too, and shows its selection by bold and underline.
+func newStyles(p palette, plain bool) styles {
+	if plain {
+		return plainStyles()
+	}
+	s := layoutStyles()
+	s.paneActive = s.paneActive.BorderForeground(p.BorderActive)
+	s.paneInactive = s.paneInactive.BorderForeground(p.Border)
+
+	kinds := [kindCount]color.Color{kindDir: p.Dir, kindExec: p.Exec, kindSymlink: p.Symlink}
+	for k, c := range kinds {
+		if c != nil {
+			s.names[k] = s.names[k].Foreground(c)
+		}
+	}
+	s.selected = s.selected.Foreground(p.Selected).Bold(true)
+	for active, bg := range [2]color.Color{p.CursorInactive, p.Cursor} {
+		_, basic := bg.(ansi.BasicColor)
+		for k, c := range kinds {
+			fg := p.CursorFg
+			if c != nil && !basic && contrast(c, bg) >= minCursorContrast {
+				fg = c
+			}
+			s.onCursor[active][k] = lipgloss.NewStyle().Background(bg).Foreground(fg)
+		}
+		s.selectedOnCursor[active] = lipgloss.NewStyle().Background(bg).Foreground(p.CursorFg).Bold(true).Underline(true)
+	}
+	s.cursor = s.onCursor[1][kindFile]
+
+	s.statusBar = s.statusBar.Background(p.Surface).Foreground(p.Subtle)
+	s.searchChip = s.searchChip.Background(p.Accent).Foreground(p.Bg)
+	s.inputPrompt = s.inputPrompt.Background(p.Surface).Foreground(p.Fg)
+	s.confirmPrompt = s.confirmPrompt.Background(p.Warning).Foreground(p.Bg)
+	s.conflict = s.conflict.Background(p.Warning).Foreground(p.Bg).Bold(true)
+	s.errorToast = s.errorToast.Background(p.Error).Foreground(p.Bg).Bold(true)
+
+	s.preview = s.preview.BorderForeground(p.BorderActive)
+	s.log = s.log.BorderForeground(p.Error)
+	s.logTitle = s.logTitle.Foreground(p.Error).Bold(true)
+	s.popup = s.popup.BorderForeground(p.Accent).Background(p.Overlay).Foreground(p.Fg)
+	s.separator = s.separator.Foreground(p.Muted)
+
+	s.altChip = s.altChip.Foreground(p.Subtle).Background(p.Surface)
+	s.hintKey = s.hintKey.Foreground(p.HintKey).Background(p.Surface).Bold(true)
+	s.hintDesc = s.hintDesc.Foreground(p.HintLabel).Background(p.Overlay)
+	s.input = inputStyles(s.inputPrompt)
+	return s
+}
+
+// plainStyles are the styles without colour. The cursor is reverse video, faint in the
+// inactive pane.
+func plainStyles() styles {
+	s := layoutStyles()
+	// The same size as the normal border, so that the layout does not change.
+	s.paneActive = s.paneActive.Border(lipgloss.DoubleBorder(), true)
+	s.names[kindDir] = s.names[kindDir].Bold(true)
+	s.selected = s.selected.Underline(true)
+	for k, name := range s.names {
+		s.onCursor[0][k] = name.Reverse(true).Faint(true)
+		s.onCursor[1][k] = name.Reverse(true)
+	}
+	s.selectedOnCursor[0] = lipgloss.NewStyle().Reverse(true).Faint(true).Bold(true).Underline(true)
+	s.selectedOnCursor[1] = lipgloss.NewStyle().Reverse(true).Bold(true).Underline(true)
+	s.cursor = s.onCursor[1][kindFile]
+
+	s.searchChip = s.searchChip.Reverse(true)
+	s.confirmPrompt = s.confirmPrompt.Reverse(true)
+	s.conflict = s.conflict.Reverse(true).Bold(true)
+	s.errorToast = s.errorToast.Reverse(true).Bold(true)
+	s.logTitle = s.logTitle.Bold(true)
+	s.hintKey = s.hintKey.Bold(true)
+	s.input = inputStyles(s.inputPrompt)
+	return s
+}
+
+// layoutStyles are the styles' borders, padding and margins, without colour.
+func layoutStyles() styles {
+	n := lipgloss.NewStyle
+	return styles{
+		paneActive:   n().Border(lipgloss.NormalBorder(), true),
+		paneInactive: n().Border(lipgloss.NormalBorder(), true),
+
+		statusBar:     n().Padding(0, 1),
+		searchChip:    n().Padding(0, 1),
+		inputPrompt:   n().Padding(0, 1),
+		confirmPrompt: n().Padding(0, 1),
+		conflict:      n().Padding(0, 1),
+		errorToast:    n().Padding(0, 1),
+
+		preview: n().Border(lipgloss.DoubleBorder(), true).Padding(1, 2),
+		log:     n().Border(lipgloss.NormalBorder(), true).Padding(0, 1),
+		popup:   n().Border(lipgloss.RoundedBorder()).Padding(1, 2),
+
+		altChip:  n().Padding(0, 1).MarginRight(1),
+		hintKey:  n().Padding(0, 1),
+		hintDesc: n().Padding(0, 1),
+		hintCard: n().Padding(1, 1).MarginRight(1),
+	}
+}
+
+// inputStyles styles a text field drawn on prompt. Each part carries the prompt's colours:
+// it ends with a reset that would otherwise clear the prompt's own.
+func inputStyles(prompt lipgloss.Style) textinput.Styles {
+	text := lipgloss.NewStyle().Foreground(prompt.GetForeground()).Background(prompt.GetBackground())
+	s := textinput.DefaultDarkStyles()
+	s.Focused.Text, s.Focused.Prompt = text, text
+	s.Blurred = s.Focused
+	s.Cursor.Color = prompt.GetForeground()
+	s.Cursor.Blink = false // A blinking cursor needs its timer messages routed to the field
+	return s
+}
+
+// kindOf tells what f is, for its colour.
+func kindOf(f file) entryKind {
+	switch {
+	case f.IsDir:
+		return kindDir
+	case f.IsSymlink:
+		return kindSymlink
+	case f.Mode.IsRegular() && f.Mode&0o111 != 0:
+		return kindExec
+	}
+	return kindFile
+}
+
+// entry returns the style of a pane entry, selected or not, on the cursor row of the
+// active pane or the inactive one or off it.
+func (s *styles) entry(f file, selected, cursor, active bool) lipgloss.Style {
+	pane := 0
+	if active {
+		pane = 1
+	}
+	switch {
+	case cursor && selected:
+		return s.selectedOnCursor[pane]
+	case cursor:
+		return s.onCursor[pane][kindOf(f)]
+	case selected:
+		return s.selected
+	}
+	return s.names[kindOf(f)]
+}
+
+// contrast is the WCAG 2 contrast ratio of colours a and b, from 1 to 21.
+func contrast(a, b color.Color) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+// luminance is the WCAG 2 relative luminance of c.
+func luminance(c color.Color) float64 {
+	r, g, b, _ := c.RGBA()
+	lin := func(v uint32) float64 {
+		x := float64(v) / 0xffff
+		if x <= 0.04045 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
+}

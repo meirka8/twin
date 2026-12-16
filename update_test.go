@@ -606,7 +606,7 @@ func TestShrinkKeepsTheCursorInView(t *testing.T) {
 		if p.cursor < p.viewportY || p.cursor >= p.viewportY+p.listRows() {
 			t.Errorf("pane %d: cursor %d out of rows %d..%d", p.id, p.cursor, p.viewportY, p.viewportY+p.listRows()-1)
 		}
-		if !strings.Contains(p.view(), "f29") {
+		if !strings.Contains(p.view(&m.styles), "f29") {
 			t.Errorf("pane %d: the file under the cursor is not drawn", p.id)
 		}
 	}
@@ -625,7 +625,7 @@ func TestLongPathKeepsToOneLine(t *testing.T) {
 	if h := lipgloss.Height(m.render()); h != 20 {
 		t.Errorf("%d lines on a 20-line terminal", h)
 	}
-	first := strings.Split(m.leftPane.view(), "\n")[1] // Under the top border
+	first := strings.Split(m.leftPane.view(&m.styles), "\n")[1] // Under the top border
 	if !strings.Contains(first, "…") || !strings.Contains(first, "/leaf") {
 		t.Errorf("path line %q does not end in the path's last directory", first)
 	}

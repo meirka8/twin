@@ -11,6 +11,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // pane is one of the two file listing panels: a directory of a Source, with a cursor, a
@@ -379,8 +380,8 @@ func (p pane) quickSearch(msg tea.Msg) pane {
 	return p
 }
 
-// view renders the pane: its path, then the entries that fit, in its border.
-func (p pane) view() string {
+// view renders the pane with st: its path, then the entries that fit, in its border.
+func (p pane) view(st *styles) string {
 	var s strings.Builder
 	s.WriteString(truncateStart(p.path, p.width) + "\n")
 
@@ -391,25 +392,18 @@ func (p pane) view() string {
 			name += "@" // As in ls -F
 		}
 		line := " " + name
-		if f.IsDir {
-			line = " " + dirStyle.Render(name)
-		}
-
 		_, isSelected := p.selected[f.Path]
-
 		if i == p.cursor {
-			s.WriteString(cursorStyle.Render(line))
-		} else if isSelected {
-			s.WriteString(selectionStyle.Render(line))
-		} else {
-			s.WriteString(line)
+			// The cursor row is a bar across the pane.
+			line += strings.Repeat(" ", max(p.width-ansi.StringWidth(line), 0))
 		}
+		s.WriteString(st.entry(f, isSelected, i == p.cursor, p.active).Render(line))
 		s.WriteString("\n")
 	}
 
-	style := inactiveStyle
+	style := st.paneInactive
 	if p.active {
-		style = activeStyle
+		style = st.paneActive
 	}
 
 	width, height := p.boxSize()

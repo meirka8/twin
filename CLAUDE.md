@@ -128,7 +128,7 @@ responsibility rather than by feature:
   method (or `opens(someModal{})` for a dialog), never a key string matched in `Update`;
   then regenerate the documentation (see Commands). `m.keyRuns(key, name)` lets a modal close
   on the key that opened it, and `m.keyOf(name)` names an action's key in a message.
-- `config.go` — `config.toml` at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `config.go` — `config.toml` (sections `[keys]` and `[theme]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. `config.actions()` applies its
   `[keys]` to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
@@ -164,7 +164,21 @@ responsibility rather than by feature:
   padding in `Width`/`Height`: `pane.width`/`height` are the content size inside the border,
   `pane.boxSize()` the size on screen, `pane.listRows()` the entries it shows (PgUp/PgDn move
   by that).
-- `styles.go` — all `lipgloss.Style` definitions used by `view.go`.
+- `theme.go` — a `palette` of semantic colours (`tokens()` names them for `[theme.colors]`), the
+  built-in `themes` in a dark and a light mode, and `themeConfig` (`[theme]`: `name`, `mode`,
+  `colors`, parsed by `check`). `themeConfig.pick` chooses the palette for the terminal's colour
+  profile and background: 16 colours gives the ansi theme, none (or `mono`) no colour, and both
+  leave out the config's colours. `m.restyle()` rebuilds `m.styles` from it, and
+  `setTerminalColors` takes `tea.ColorProfileMsg` and `tea.BackgroundColorMsg` (`update.go`
+  routes them; `Init` requests the background). `m.colorsDropped` keeps `logNotice` (a log line
+  without a toast) to one note per config read. The unknown-colour error says the colours are
+  listed in DOCUMENTATION.md, so a new token goes in that table.
+- `styles.go` — `newStyles(palette, plain)` builds the `styles` struct; there are no style
+  globals, views take `m.styles` (`pane.view(st *styles)`). Sizes (borders, padding) are the
+  same in every theme (`layoutStyles`); `plainStyles` is the colourless set. `st.entry` styles a
+  row; the cursor row has a style per entry kind, in the active and the inactive pane, chosen
+  by `contrast` (WCAG luminance) against the cursor's background. `TestGoldenThemes` holds an
+  ANSI golden per theme.
 - `git.go` — git status for the panes (not yet shown; Phase 2 wires it into the view):
   `newGitCache()` (owned by the model) runs `git status --porcelain=v2 -z` once per repo root
   inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /

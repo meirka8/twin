@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 )
 
 // file represents a file or directory entry.
@@ -100,6 +101,12 @@ type model struct {
 
 	width, height int // Size of the terminal; see resize
 
+	styles  styles               // Built from the config's theme for this terminal; see restyle
+	profile colorprofile.Profile // Colours the terminal has; Unknown counts as true colour
+	lightBG bool                 // The terminal said its background is light; dark until then
+	// colorsDropped: the log says already that this config's [theme.colors] are not used.
+	colorsDropped bool
+
 	cfg         config    // The config file as last read without a mistake
 	configPath  string    // config.toml, watched for changes; "" when there is none (tests)
 	configStamp fileStamp // The config file as last read
@@ -158,6 +165,7 @@ func newModel(left, right string) model {
 	}
 	m.leftPane.active = true
 	m.setActions(defaultActions())
+	m.restyle()
 	return m
 }
 
@@ -200,10 +208,11 @@ type startErrorMsg struct {
 
 func (msg startErrorMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
 
-// Init loads both panes, reports what went wrong reading the config and the state, and
-// starts watching the config file.
+// Init loads both panes, asks the terminal for its background (for the theme's light or
+// dark mode), reports what went wrong reading the config and the state, and starts
+// watching the config file.
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd()}
+	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd(), tea.RequestBackgroundColor}
 	if err := m.startErr; err != nil {
 		cmds = append(cmds, func() tea.Msg { return startErrorMsg{err: err} })
 	}
