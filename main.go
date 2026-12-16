@@ -50,11 +50,17 @@ func main() {
 		fmt.Println("twin", versionString(version, info))
 		return
 	}
-	// Closing the terminal sends SIGHUP, which Bubble Tea does not handle: end the program
-	// then too, so that the state is saved.
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP)
-	final, err := tea.NewProgram(initialModel(), tea.WithContext(ctx)).Run()
+	// Closing the terminal sends SIGHUP, and a shutdown or `kill` SIGTERM, which Bubble Tea
+	// does not handle: end the program then too, so that the state is saved and running
+	// copies are cancelled and clean up.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
+	m := initialModel()
+	final, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	stop()
+	// A copy or move still running is cancelled, and removes its temporary file.
+	if !m.jobs.stop(quitWait) {
+		fmt.Fprintln(os.Stderr, "twin: a copy or move did not stop in time; a .twin-copy-* temporary file may be left at its destination")
+	}
 	if err := saveOnExit(final); err != nil {
 		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
 	}

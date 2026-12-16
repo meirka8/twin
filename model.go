@@ -83,6 +83,14 @@ func (id fileID) stillIs(now fileID) bool {
 type fileConflict struct {
 	Source      file
 	Destination string
+	// DestinationID is what the plan found at Destination: overwriting it replaces only
+	// that file, never one that took its place while the user was deciding.
+	DestinationID fileID
+}
+
+// overwrite is the conflict as an item of the batch whose destination may be replaced.
+func (c fileConflict) overwrite() transferItem {
+	return transferItem{file: c.Source, replace: true, dstID: c.DestinationID}
 }
 
 // terminalEnv is what Twin reads from its environment about the terminal, once, at start.
@@ -147,6 +155,8 @@ type model struct {
 	configStamp fileStamp // The config file as last read
 	statePath   string    // Where the state is saved; "" when it is not (tests)
 	startErr    error     // From reading the config and the state; Init reports it
+
+	jobs *jobSet // Copies and moves running in the background; quitting cancels them
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,
@@ -201,6 +211,7 @@ func newModel(left, right string) model {
 		rightPane: newPane(1, localFS{}, right),
 		now:       time.Now,
 		gitCache:  newGitCache(),
+		jobs:      newJobSet(),
 	}
 	m.leftPane.active = true
 	m.setActions(defaultActions())

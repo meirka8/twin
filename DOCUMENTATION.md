@@ -257,25 +257,60 @@ whole batch without touching anything:
 Overwriting a directory merges into it: files inside it with the same names are overwritten
 without further questions, and files that exist only at the destination stay.
 
-**Copying** keeps permissions and modification times. Each file is written to a temporary file
-next to its destination and renamed into place, so an overwritten file is either replaced whole
-or left as it was. Replacing makes it a new file: it is owned by you, loses its ACLs and extended
-attributes, a symlink at the destination is replaced instead of written through, and other hard
-links to the old file keep the old content. Symbolic links are copied as links to the same
-target, never followed. FIFOs, sockets and device files are refused. A directory is never copied
-or moved through a symlink at the destination.
+**Copying** keeps permissions and modification times. Each file is written to a temporary
+`.twin-copy-*` file next to its destination and renamed into place only when complete, so every
+destination file ends as what was there before or as the whole new file, never half of one.
+Replacing makes it a new file: it is owned by you, loses its ACLs and extended attributes, a
+symlink at the destination is replaced instead of written through, and other hard links to the old
+file keep the old content. Symbolic links are copied as links to the same target, never followed.
+FIFOs, sockets and device files are refused. A directory is never copied or moved through a
+symlink at the destination.
 
-**Moving** renames within a filesystem. Across filesystems (to a USB drive, for example) Twin
-copies, flushes the copy to disk, and only then removes the source; if the copy fails, the source
-is untouched and nothing half-copied is left behind. A directory moved onto an existing directory
-is merged into it entry by entry, each entry moved this way. If one fails, the merge stops there:
-the entries moved before it stay moved and the rest stay in the source.
+Twin also guards against the destination changing while the batch waits for your answers or runs:
+
+- A destination that was free when the batch was planned is created without replacing anything. If
+  a file appeared there meanwhile, that entry is refused with `NAME appeared at the destination;
+  nothing was overwritten`, and the newcomer stays.
+- A destination you approved overwriting is replaced only if it is still the file Twin saw. If
+  another program replaced it, the entry is refused with `NAME at the destination changed since the
+  batch was planned; nothing was overwritten`.
+- In a directory merged into an existing one, an entry that is the same file as its source (a
+  symlink into the destination, for example) is refused, as it is at the top level.
+- Free space is checked before anything is copied. If the destination does not have room, nothing
+  is copied and the error says what is needed and what is free.
+
+A copy that fails or is cancelled keeps what it completed: the files copied before stay, including
+those of a directory copied in part. The error log has one line for each file that was not copied.
+
+**Moving** renames within a filesystem, which happens whole or not at all. Across filesystems (to
+a USB stick, for example) Twin copies each item, flushes every file to disk as it is written, and
+removes the sources only at the end of the batch, after flushing the destination filesystems once
+more. A source is removed only if it and its copy are both unchanged since the copy; otherwise the
+source is kept and a message says so. If any part of an item fails, what the move created for that
+item is removed again and its source is kept whole. Files are told apart by device, inode, change
+time, size and modification time. FAT, exFAT and FUSE filesystems (USB sticks) renumber files, so on
+either side of such a move only the size and the modification time (within 2 seconds) are
+compared. Hard links inside a moved tree are handled: removing one name does not make the other
+count as changed. A directory moved onto an existing directory is merged into it entry by entry,
+each entry moved this way. If one fails, the merge stops there: the entries moved before it stay
+moved and the rest stay in the source.
+
+Quitting (`q`, or the terminal closing with SIGHUP or SIGTERM) cancels a running copy or move,
+removes its temporary files and waits up to 5 seconds for that cleanup.
 
 When a batch finishes, both panes reload. A pane whose directory was moved away goes up to the
 nearest directory that is left, and says so. A failed entry does not stop the rest of the batch, and
-each failure goes to the error log. Within a copied directory, though, the first failure stops the
-rest of that directory, and what was copied before it stays. There is no progress display yet: a
-large copy runs in the background and the panes update when it is done.
+each failure goes to the error log. There is no progress display yet: a large copy runs in the
+background and the panes update when it is done.
+
+Known limits of the copy engine:
+
+- Inside an approved merge, entries are replaced without a check that each is still the file Twin
+  saw; only the same-file check applies.
+- A partial copy on FAT whose inode number changed may be left after a failed item of a
+  cross-filesystem move.
+- If a hung device does not answer within the 5 seconds Twin waits on quit, a `.twin-copy-*`
+  temporary file may stay at the destination. Twin says so on stderr.
 
 ### Delete
 
@@ -547,7 +582,7 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
 - Delete is permanent; there is no trash and no undo.
-- Copy and move show no progress and cannot be cancelled.
+- Copy and move show no progress and cannot be cancelled, except by quitting.
 - The config file sets the keys, the theme and the view so far.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
@@ -593,7 +628,8 @@ the list showing.
 | `modal_palette.go`, `modal_help.go` | The command palette and the help screen |
 | `commands.go` | Commands that do I/O and return a message |
 | `msg.go` | The message types |
-| `fs.go` | Local filesystem helpers: reading a directory, the copy/move plan, copy, move, drives |
+| `fs.go` | Local filesystem helpers: reading a directory, the copy/move plan, drives |
+| `copy.go` | The copy engine: copying and moving a planned batch, placing files, free space, cleanup |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
 | `state.go` | Saving and reading the state: favorites and the right pane's directory |
 | `view.go`, `styles.go` | Rendering and its styles |

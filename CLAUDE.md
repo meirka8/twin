@@ -151,14 +151,26 @@ responsibility rather than by feature:
   by `Update` for every result. `msg_test.go` fails for any `XxxMsg` struct in the package
   without a value-receiver `apply`, so a new result cannot be forgotten.
 - `fs.go` — local filesystem helpers with no Bubble Tea dependency: `readDirectory` (the raw
-  entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch`) and
-  `transferFiles`, recursive `copyFile`/`copyDir`, `getMountedDrives` (returns an error; reads
+  entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch`), `getMountedDrives` (returns an error; reads
   `mountsFile`, `/proc/mounts` unless a test points it elsewhere, and `parseMounts` filters to
   `/media`, `/mnt`, `/run/media`), `getStandardPaths` (home + XDG-style user dirs for the
   favorites list). `fileID` (device, inode, birth time, change time) identifies a listed file:
   selection compares with `same`/`stillIs`, which ignore the change time; `unchanged(f)` is
   the check right before an operation and adds the change time when a birth time is missing.
   `checkFolderName` validates a name typed for MkDir.
+- `copy.go` — the copy engine; its header comment states what a failed or cancelled batch
+  leaves. `transferFiles(ctx, items, destDir, move, prog)` runs a planned batch: each file goes
+  to a `.twin-copy-*` temp file and `place` renames it in; `checkTarget` re-checks the
+  destination (free: nothing may have appeared; approved overwrite: still the planned `fileID`)
+  and `renameNoReplace` is `renameat2(RENAME_NOREPLACE)`, with a placeholder fallback where the
+  filesystem lacks it. `progress` (`start`, `current`, `addBytes`, `addFiles`, `wait`) is how a
+  batch reports and how the job engine (3.3) will pause it; `noProgress` and `progressCounter`
+  implement it. A move across filesystems copies and fsyncs each file, then removes the sources
+  at the end only if `sourceState.matches` (the source and its copy unchanged; size and mtime
+  within 2 s on `looseFS` types: vfat, exfat, FUSE, from `fsType`). `freeBytes` backs the
+  free-space check, `ignoringEINTR` wraps syscalls that signals interrupt. `jobSet` in
+  `commands.go` holds the running batches' cancel functions; `main` calls `stop` on quit and
+  SIGHUP/SIGTERM and waits up to 5 s.
 - `actions.go` — the actions registry. Every command is an `action`: a `name` (for config
   keymaps), a key-bar and palette `title`, a `help` line (help screen, palette,
   documentation), a `group` (a heading of the help screen, see `helpGroups`), default `keys`
@@ -248,6 +260,9 @@ responsibility rather than by feature:
 - File operations (copy/move) always operate from the *active* pane to the *inactive* pane's
   current path. Targets come from `pane.targets()`: the selection, or the file under the
   cursor when nothing is selected. Selections are cleared on copy/move/delete.
+- Writes in a batch create free destinations with `RENAME_NOREPLACE`, re-check an approved
+  overwrite target by identity right before replacing it, and never remove what the batch did not
+  create itself.
 - The synthetic `..` entry has `IsParent` set and is never a target: it can't be selected,
   deleted, copied or moved. Use `IsParent`, not `Name == ".."`.
 - Copy/move is plan → resolve → execute. `planTransferCmd` runs `planBatch`, which sorts the
