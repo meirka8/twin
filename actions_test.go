@@ -106,14 +106,14 @@ func TestDisabledActionsDoNothing(t *testing.T) {
 	// No directory to open in the other pane on a file.
 	check(cursorTo(t, m, "a"), alt('o'))
 	// Nothing at all in an empty listing.
-	empty := send(t, m, m.leftPane.loadDirectoryCmd(&memSource{files: map[string]string{}}, "/", "")())
+	empty := load(t, m, false, &memSource{files: map[string]string{}}, "/")
 	if len(empty.leftPane.files) != 0 {
 		t.Fatalf("listing of an empty source: %q", names(empty.leftPane.files))
 	}
 	check(empty, alt('v'), alt('c'), alt('m'), alt('d'), alt('p'), press(tea.KeyF9), press(tea.KeyInsert), alt('o'))
 	// On ".." of another source there is nothing to act on, so nothing to refuse either.
 	mem := &memSource{files: map[string]string{"/docs/a.txt": "x"}}
-	check(send(t, m, m.leftPane.loadDirectoryCmd(mem, "/docs", "")()), alt('c'), alt('m'), alt('d'))
+	check(load(t, m, false, mem, "/docs"), alt('c'), alt('m'), alt('d'))
 }
 
 func TestTheKeyThatOpenedAModalClosesIt(t *testing.T) {

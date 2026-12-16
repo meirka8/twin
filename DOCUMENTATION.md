@@ -103,6 +103,17 @@ under the cursor when nothing is selected. Select with Insert. The `..` entry ca
 and is never copied, moved or deleted. Starting a copy or move, or confirming a delete, clears
 the selection.
 
+The selection is dropped when the pane goes to another directory, and when its directory can no
+longer be read. A reload of the same directory keeps it, also after a file was edited or its
+permissions changed. A selected file that another program replaced (deleted and created again
+under the same name) or removed is deselected, and the error log says how many.
+
+Each file is checked again right before Copy, Move or Delete acts on it. One that changed since
+the pane listed it is refused with `NAME changed since it was listed; reload (or re-enter the
+directory) and try again`, and the rest of the batch goes ahead. On a filesystem that keeps no
+creation time, a file that was only written to or had its permissions changed counts as
+changed too.
+
 ### Copy and Move
 
 Alt+C (F5) copies and Alt+M (F6) moves into the other pane's directory. Twin first checks the
@@ -144,7 +155,8 @@ is untouched and nothing half-copied is left behind. A directory moved onto an e
 is merged into it entry by entry, each entry moved this way. If one fails, the merge stops there:
 the entries moved before it stay moved and the rest stay in the source.
 
-When a batch finishes, both panes reload. A failed entry does not stop the rest of the batch, and
+When a batch finishes, both panes reload. A pane whose directory was moved away goes up to the
+nearest directory that is left, and says so. A failed entry does not stop the rest of the batch, and
 each failure goes to the error log. Within a copied directory, though, the first failure stops the
 rest of that directory, and what was copied before it stays. There is no progress display yet: a
 large copy runs in the background and the panes update when it is done.
@@ -153,12 +165,17 @@ large copy runs in the background and the panes update when it is done.
 
 Alt+D (F8) asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. `y` deletes; `n` or Esc
 cancels. **Deleting is permanent**: there is no trash and no undo yet. Directories are deleted
-with everything in them. A symbolic link is removed itself, never what it points to.
+with everything in them. A symbolic link is removed itself, never what it points to. Each file
+that cannot be deleted is its own line in the error log, and the others are still deleted. After
+a delete the cursor goes to the nearest entry that is still there, the one below first. A pane
+inside a deleted directory goes up to the nearest one that is left.
 
 ### New folder
 
 Alt+N (F7) asks for a name in the status bar. Enter creates the folder in the active pane's
-directory and puts the cursor on it; Enter with no name, or Esc, cancels. The name can be in any
+directory and puts the cursor on it; Enter with no name, or Esc, cancels. A name that is `.`,
+`..` or contains a `/` is refused. A pane showing that directory in the other
+side reloads too. The name can be in any
 script, and can be pasted with the terminal's paste (Ctrl+Shift+V in most terminals): a line
 break at the end of the paste is dropped, any other becomes a space. The usual editing keys work: ←/→, Home/End, Backspace/Delete, Ctrl+W (delete a word)
 and Ctrl+U (delete to the start).
@@ -201,7 +218,7 @@ it), then the drives mounted under `/media`, `/mnt` and `/run/media`.
 Alt+A adds the directory under the cursor to the favorites, or the active pane's own directory
 when the cursor is on a file or on `..`; a directory already in the list is not added again.
 Favorites are saved as soon as they change (see [State](#state)). The drive list is read when
-Twin starts and after each unmount.
+Twin starts, each time the list opens and after each unmount.
 
 ### Sync panes and Open in other
 
@@ -276,7 +293,9 @@ The log opens in place of the active pane, newest entry at the bottom:
 | `Esc`, `q` or `Alt+L` | Close |
 
 A directory that cannot be opened (no permission, for example) leaves the pane where it was and
-reports why.
+reports why. A directory with some entries that cannot be read is shown with the others, and the
+error says which entry and how many more. After a reload the cursor stays on the same file, even
+if it moved in the list. A listing that arrives after the pane went elsewhere is dropped.
 
 ## Known limitations
 
@@ -286,8 +305,6 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - Copy and move show no progress and cannot be cancelled.
 - The config file only sets the keys so far.
 - Long names and paths are not shortened to fit the pane.
-- An entry whose details cannot be read while listing a directory is left out of the listing,
-  and no error is shown.
 
 ## Under the hood
 

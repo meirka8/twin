@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -45,7 +44,7 @@ func defaultActions() []action {
 		{name: "delete", title: "Delete", help: "Delete (permanently)", keys: []string{"alt+d", "f8"}, enabled: hasTargets, run: (*model).deleteTargets},
 		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", keys: []string{"alt+p", "f9"}, enabled: onEntry, run: (*model).copyPath},
 		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", keys: []string{"insert"}, enabled: onEntry, run: (*model).toggleSelection},
-		{name: "favorites", title: "Favorites", help: "Favorites and drives", keys: []string{"alt+f"}, run: opens(favoritesModal{})},
+		{name: "favorites", title: "Favorites", help: "Favorites and drives", keys: []string{"alt+f"}, run: (*model).openFavorites},
 		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", keys: []string{"alt+a"}, run: (*model).addFavorite},
 		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", keys: []string{"alt+i"}, run: (*model).syncPanes},
 		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", keys: []string{"alt+o"}, enabled: onDirectory, run: (*model).openInOther},
@@ -145,7 +144,7 @@ func (m *model) transfer(move bool) tea.Cmd {
 		return m.reportError(err)
 	}
 	files := p.targets()
-	p.selected = make(map[string]struct{}) // Clear selection
+	p.selected = make(map[string]fileID) // Clear selection
 	return planTransferCmd(p.source, files, dst.source, dst.path, move)
 }
 
@@ -154,12 +153,15 @@ func (m *model) newFolder() tea.Cmd {
 	if err := localOnly("MkDir", p.source); err != nil {
 		return m.reportError(err)
 	}
-	src, dir := p.source, p.path
-	m.openModal(newInputModal("Create folder: ", func(_ *model, name string) tea.Cmd {
+	id, src, dir := p.id, p.source, p.path
+	m.openModal(newInputModal("Create folder: ", func(m *model, name string) tea.Cmd {
 		if name == "" {
-			return nil
+			return nil // Nothing typed: as good as Esc
 		}
-		return createFolderCmd(src, filepath.Join(dir, name))
+		if err := checkFolderName(name); err != nil {
+			return m.reportError(err)
+		}
+		return createFolderCmd(id, src, dir, name)
 	}))
 	return nil
 }
@@ -169,16 +171,23 @@ func (m *model) deleteTargets() tea.Cmd {
 	if err := localOnly("Delete", p.source); err != nil {
 		return m.reportError(err)
 	}
-	src, files := p.source, p.targets()
+	src, dir, files := p.source, p.path, p.targets()
 	prompt := fmt.Sprintf("Delete %d items?", len(files))
 	if len(files) == 1 {
 		prompt = fmt.Sprintf("Delete %s?", files[0].Name)
 	}
 	m.openModal(newConfirmModal(prompt, func(m *model) tea.Cmd {
-		m.activePane().selected = make(map[string]struct{}) // Clear selection
-		return deleteFilesCmd(src, files)
+		m.activePane().selected = make(map[string]fileID) // Clear selection
+		return deleteFilesCmd(src, dir, files)
 	}))
 	return nil
+}
+
+// openFavorites opens the favorites and reads the drives again, so that one plugged in
+// since the last time is there.
+func (m *model) openFavorites() tea.Cmd {
+	m.openModal(favoritesModal{})
+	return refreshDrivesCmd()
 }
 
 func (m *model) copyPath() tea.Cmd {

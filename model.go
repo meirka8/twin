@@ -25,6 +25,48 @@ type file struct {
 	// IsSymlink marks a symbolic link. IsDir then describes the link's target, so a link
 	// to a directory is entered like one, but operations act on the link itself.
 	IsSymlink bool
+	// ID tells this file from another one that later takes its name; zero when the source
+	// cannot tell (see fileID).
+	ID fileID
+}
+
+// fileID identifies a file as it was listed: the device and inode of the entry itself (a
+// symlink's own, not its target's), and its birth time where the filesystem keeps one,
+// since a deleted file's inode number is soon given to a new one. Nothing that changes
+// with the file's content or attributes is part of what same compares: a file written to,
+// renamed or chmod'ed is the same file. The zero value means unknown.
+//
+// Three checks use it, each for its own question:
+//
+//	same       is this the same inode?        panesShowing: a directory under two paths
+//	stillIs    may the selection keep it?     applyListing: unknown passes, a chmod keeps it
+//	unchanged  may an operation act on it?    delete, planBatch, transferFiles: also the
+//	                                          change time without a birth time, and a file
+//	                                          that cannot be looked at is refused
+type fileID struct {
+	dev, ino uint64
+	btime    int64 // Nanoseconds since the epoch; 0 when the filesystem has none
+	// ctime is when the inode last changed, in nanoseconds. Only the check right before an
+	// operation (unchanged) looks at it, and only without a birth time.
+	ctime int64
+}
+
+// known reports whether the source could identify the file.
+func (id fileID) known() bool { return id != fileID{} }
+
+// same reports whether id and other are both known and the same file. A birth time missing
+// on either side is not compared.
+func (id fileID) same(other fileID) bool {
+	if !id.known() || !other.known() || id.dev != other.dev || id.ino != other.ino {
+		return false
+	}
+	return id.btime == 0 || other.btime == 0 || id.btime == other.btime
+}
+
+// stillIs reports whether a file listed as id can be taken for the one found as now: the
+// same file, or either unknown (the path then has to do).
+func (id fileID) stillIs(now fileID) bool {
+	return !id.known() || !now.known() || id.same(now)
 }
 
 // fileConflict represents a file that already exists at the destination.
@@ -89,7 +131,9 @@ func initialModel() model {
 	if m.favorites == nil {
 		m.favorites = getStandardPaths()
 	}
-	m.drives = getMountedDrives()
+	drives, err := getMountedDrives()
+	m.drives = drives
+	errs = append(errs, err)
 
 	if path, err := configPath(); err != nil {
 		errs = append(errs, err)
@@ -125,6 +169,23 @@ func (m *model) activePane() *pane {
 	return &m.leftPane
 }
 
+// panes returns both panes, left first.
+func (m *model) panes() [2]*pane {
+	return [2]*pane{&m.leftPane, &m.rightPane}
+}
+
+// panesShowing returns the panes on directory dir of src, whose identity is dirID: under
+// that path, or another one that leads there through a symlink.
+func (m *model) panesShowing(src Source, dir string, dirID fileID) []*pane {
+	var showing []*pane
+	for _, p := range m.panes() {
+		if p.source == src && (p.path == dir || p.dirID.same(dirID)) {
+			showing = append(showing, p)
+		}
+	}
+	return showing
+}
+
 func (m *model) inactivePane() *pane {
 	if m.rightPane.active {
 		return &m.leftPane
@@ -142,7 +203,7 @@ func (msg startErrorMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err)
 // Init loads both panes, reports what went wrong reading the config and the state, and
 // starts watching the config file.
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.leftPane.reloadCmd(""), m.rightPane.reloadCmd("")}
+	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd()}
 	if err := m.startErr; err != nil {
 		cmds = append(cmds, func() tea.Msg { return startErrorMsg{err: err} })
 	}

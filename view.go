@@ -121,7 +121,10 @@ func (m model) statusBarView() string {
 	if !ok {
 		return search
 	}
-	status := fmt.Sprintf("%s | %s | %s", f.Name, f.Mode.String(), f.ModTime.Format("2006-01-02 15:04:05"))
+	status := fmt.Sprintf("%s | %s", f.Name, f.Mode.String())
+	if !f.ModTime.IsZero() { // Unknown for an entry that could not be read, or a ".." without a time
+		status += " | " + f.ModTime.Format("2006-01-02 15:04:05")
+	}
 	width := max(m.width-lipgloss.Width(search)-statusBar.GetHorizontalFrameSize(), 0)
 	return search + statusBar.Render(ansi.Truncate(status, width, "…"))
 }

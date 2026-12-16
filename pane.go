@@ -2,10 +2,12 @@ package main
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -18,20 +20,23 @@ type pane struct {
 	source    Source // Where the entries come from
 	path      string // Directory shown, in the source's own terms
 	files     []file
-	selected  map[string]struct{} // Paths of selected files
+	selected  map[string]fileID // Selected files: path → identity when selected; see applyListing
 	cursor    int
 	active    bool
 	viewportY int             // Top of the visible area in the file list
 	height    int             // Height of the pane's content, inside its border
 	width     int             // Width of the pane's content, inside its border
 	search    textinput.Model // Quick-search query
+	loadSeq   int             // Number of the last listing asked for; see loadDirectoryCmd
+	shownSeq  int             // Number of the listing shown, -1 before the first
+	dirID     fileID          // Identity of the directory shown, if its source tells
 }
 
 // newPane returns an empty pane on dir of src; loadDirectoryCmd fills it.
 func newPane(id int, src Source, dir string) pane {
 	search := textinput.New()
 	search.Focus() // It only gets the keys pane.update passes on to it
-	return pane{id: id, source: src, path: dir, selected: make(map[string]struct{}), search: search}
+	return pane{id: id, source: src, path: dir, selected: make(map[string]fileID), search: search, shownSeq: -1}
 }
 
 // boxSize is the size of the pane on screen, border included. Modals shown in place of
@@ -49,45 +54,109 @@ func (p pane) listRows() int {
 // directoryLoadedMsg is a listing from loadDirectoryCmd, for the pane with paneID.
 type directoryLoadedMsg struct {
 	paneID    int
+	seq       int // The pane's loadSeq when it asked; see apply
 	source    Source
-	path      string // Directory of source that was loaded; the pane moves there only on success
+	requested string // Directory the pane asked for
+	path      string // Directory listed: requested, or an ancestor if it was gone (see climb)
+	dirID     fileID // Identity of path, if the source tells
 	files     []file
-	err       error
+	listed    bool  // The directory itself was read, even if some of its entries were not (err)
+	err       error // Why the directory, or some of its entries, could not be read
 	focusPath string
 }
 
+// apply installs the listing in its pane if it is the last one the pane asked for, or a
+// listing of where the pane is now that is newer than the one it shows. So a slow listing
+// of a directory the user already left never takes the pane back there, and a reload is
+// not lost to a navigation that then fails. Every error is reported, installed or not.
 func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
-	switch msg.paneID {
-	case m.leftPane.id:
-		m.leftPane.applyListing(msg)
-	case m.rightPane.id:
-		m.rightPane.applyListing(msg)
+	errs := []error{msg.err}
+	for _, p := range m.panes() {
+		if p.id != msg.paneID {
+			continue
+		}
+		latest := msg.seq == p.loadSeq
+		ofHere := msg.source == p.source && msg.requested == p.path && msg.seq > p.shownSeq
+		if !latest && !ofHere {
+			continue
+		}
+		dir := p.path // Where the selection was, before the listing may move the pane
+		installed, deselected := p.applyListing(msg)
+		if installed {
+			p.shownSeq = msg.seq
+		}
+		switch {
+		case deselected == 1:
+			errs = append(errs, fmt.Errorf("1 selected file in %s changed on disk or is gone, and was deselected", dir))
+		case deselected > 1:
+			errs = append(errs, fmt.Errorf("%d selected files in %s changed on disk or are gone, and were deselected", deselected, dir))
+		}
 	}
-	return m.reportError(msg.err)
+	return m.reportError(errors.Join(errs...))
 }
 
 // loadDirectoryCmd lists dir of src for the pane: its own location to reload, another one
-// to navigate. The pane moves there only once the listing succeeds (see applyListing).
-func (p pane) loadDirectoryCmd(src Source, dir, focusPath string) tea.Cmd {
-	return func() tea.Msg {
-		files, err := listDir(src, dir)
-		return directoryLoadedMsg{paneID: p.id, source: src, path: dir, files: files, err: err, focusPath: focusPath}
-	}
+// to navigate. The pane moves there only once the listing succeeds (see applyListing), and
+// only if it asks for no other listing in the meantime: each request is numbered.
+func (p *pane) loadDirectoryCmd(src Source, dir, focusPath string) tea.Cmd {
+	p.loadSeq++
+	return p.listCmd(p.loadSeq, src, dir, focusPath, false)
 }
 
-// reloadCmd lists the pane's own directory again, with the cursor on focusPath if given.
-func (p pane) reloadCmd(focusPath string) tea.Cmd {
+// reloadCmd lists the pane's own directory again, with the cursor on focusPath if given,
+// or else on the entry it is on now (see applyListing).
+func (p *pane) reloadCmd(focusPath string) tea.Cmd {
 	return p.loadDirectoryCmd(p.source, p.path, focusPath)
 }
 
-// listDir lists dir of src the way a pane shows it: "..", if dir has a parent, then the
-// directories, then the files, each sorted by name. On error the listing still has "..",
-// so a pane is never stranded without a way up.
-func listDir(src Source, dir string) ([]file, error) {
-	files, err := src.List(dir)
-	if err != nil {
-		files = nil
+// refreshCmd is reloadCmd after an operation that may have removed the pane's directory:
+// if it is gone, the pane goes to its nearest ancestor that is still there.
+func (p *pane) refreshCmd(focusPath string) tea.Cmd {
+	p.loadSeq++
+	return p.listCmd(p.loadSeq, p.source, p.path, focusPath, true)
+}
+
+// initialLoadCmd is the pane's first listing, from Init, which cannot number a request: it
+// takes the number the pane starts with, so any later request supersedes it.
+func (p pane) initialLoadCmd() tea.Cmd {
+	return p.listCmd(p.loadSeq, p.source, p.path, "", false)
+}
+
+// listCmd lists dir of src as the pane's request number seq. With climb, a directory that
+// does not exist gives way to its nearest listable ancestor, with the cursor on the way
+// back down; if there is none, the failed listing stands.
+func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) tea.Cmd {
+	id := p.id
+	return func() tea.Msg {
+		msg := directoryLoadedMsg{paneID: id, seq: seq, source: src, requested: dir, path: dir, focusPath: focusPath}
+		msg.files, msg.listed, msg.err = listDir(src, dir)
+		for at := dir; climb && !msg.listed && errors.Is(msg.err, fs.ErrNotExist); {
+			parent, ok := src.Parent(at)
+			if !ok {
+				break
+			}
+			files, listed, err := listDir(src, parent)
+			if listed {
+				gone := fmt.Errorf("%s is gone, so the pane went up to %s", dir, parent)
+				msg.path, msg.files, msg.listed, msg.err, msg.focusPath = parent, files, true, errors.Join(gone, err), at
+				break
+			}
+			at = parent
+		}
+		if s, ok := src.(dirIdentifier); ok && msg.listed {
+			msg.dirID = s.DirID(msg.path) // Only to recognise the directory under another path
+		}
+		return msg
 	}
+}
+
+// listDir lists dir of src the way a pane shows it: "..", if dir has a parent, then the
+// directories, then the files, each sorted by name. listed is false when the directory
+// could not be read at all; the listing then still has "..", so a pane is never stranded
+// without a way up. With listed true, err reports the entries that could not be read.
+func listDir(src Source, dir string) (files []file, listed bool, err error) {
+	files, err = src.List(dir)
+	listed = err == nil || len(files) > 0
 	slices.SortFunc(files, func(a, b file) int {
 		if a.IsDir != b.IsDir {
 			if a.IsDir {
@@ -98,46 +167,76 @@ func listDir(src Source, dir string) ([]file, error) {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	if parent, ok := src.Parent(dir); ok {
-		dotdot := file{Name: "..", Path: parent, IsDir: true, IsParent: true, Mode: os.ModeDir, ModTime: time.Now()}
+		dotdot := file{Name: "..", Path: parent, IsDir: true, IsParent: true, Mode: os.ModeDir}
+		if s, ok := src.(statSource); ok {
+			// The time is only shown: without it the status bar shows none.
+			if info, err := s.Stat(parent); err == nil {
+				dotdot.ModTime = info.ModTime()
+			}
+		}
 		files = append([]file{dotdot}, files...)
 	}
-	return files, err
+	return files, listed, err
 }
 
-// applyListing installs a listing from loadDirectoryCmd. A listing of another location
-// moves the pane there; if loading it failed, the pane stays where it was with its old
-// listing. A failed reload of the pane's own directory still carries "..", so there is a
-// way out.
-func (p *pane) applyListing(msg directoryLoadedMsg) {
-	if msg.source != p.source || msg.path != p.path {
-		if msg.err != nil {
-			return
+// applyListing installs a listing from loadDirectoryCmd and reports whether it did, and
+// how many selected entries it deselected because they changed on disk. A listing of another location moves the pane there; if loading it failed, the pane stays
+// where it was with its old listing. A failed reload of the pane's own directory still
+// carries "..", so there is a way out.
+//
+// The cursor goes to focusPath if it is given and listed. Otherwise a reload keeps it on
+// the entry it was on, wherever that entry moved, or at the same place if it is gone; a
+// new location starts at the top.
+//
+// The selection is dropped on a move to another location (as in mc and Total Commander,
+// and since the paths of another source are not this one's), and when the directory can
+// no longer be read. A reload keeps only the selected entries that are still the same
+// files (see fileID), and counts the others: a file replaced under the same name is not
+// selected any more. The listing can be out of date by the time an operation runs, so the
+// operations check each file again right before they act on it (see unchanged).
+func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected int) {
+	focus := msg.focusPath
+	switch {
+	case msg.source != p.source || msg.path != p.path:
+		if !msg.listed {
+			return false, 0
 		}
-		if msg.source != p.source {
-			// The paths of another source are not this one's: a selection kept across would
-			// make different files the targets of the next operation.
-			p.selected = make(map[string]struct{})
-		}
+		p.selected = make(map[string]fileID)
 		p.source, p.path = msg.source, msg.path
 		p.cursor = 0
 		p.viewportY = 0
-	}
-	p.files = msg.files
-	if msg.focusPath != "" {
-		for i, f := range p.files {
-			if f.Path == msg.focusPath {
-				p.cursor = i
-				// Adjust viewport to make cursor visible
-				if p.cursor >= p.viewportY+p.listRows() {
-					p.viewportY = p.cursor - p.listRows() + 1
-				}
-				break
-			}
+	case !msg.listed:
+		p.selected = make(map[string]fileID)
+	default:
+		if f, ok := p.cursorFile(); ok && focus == "" {
+			focus = f.Path
 		}
 	}
-	// Ensure cursor and viewport are within bounds after the listing shrank
+	p.files = msg.files
+	p.dirID = msg.dirID
+	if len(p.selected) > 0 {
+		listed := make(map[string]file, len(p.files))
+		for _, f := range p.files {
+			listed[f.Path] = f
+		}
+		kept := make(map[string]fileID, len(p.selected))
+		for path, id := range p.selected {
+			if f, ok := listed[path]; ok && !f.IsParent && id.stillIs(f.ID) {
+				kept[path] = id
+			}
+		}
+		deselected = len(p.selected) - len(kept)
+		p.selected = kept // A new map: an older model may share the old one
+	}
+	if focus != "" {
+		if i := slices.IndexFunc(p.files, func(f file) bool { return f.Path == focus }); i >= 0 {
+			p.cursor = i
+		}
+	}
 	p.cursor = clampIndex(p.cursor, len(p.files))
 	p.viewportY = min(p.viewportY, p.cursor)
+	p.followCursor()
+	return true, deselected
 }
 
 // cursorFile is the entry under the cursor; ok is false in an empty listing.
@@ -203,9 +302,12 @@ func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
 			if f, ok := p.cursorFile(); ok {
 				switch {
 				case f.IsParent: // Back up with the cursor on the directory we leave
-					return p, p.loadDirectoryCmd(p.source, f.Path, p.path)
+					// Numbers the request in p before p is returned; TestEnterInstallsTheListing
+					cmd := p.loadDirectoryCmd(p.source, f.Path, p.path)
+					return p, cmd
 				case f.IsDir:
-					return p, p.loadDirectoryCmd(p.source, f.Path, "")
+					cmd := p.loadDirectoryCmd(p.source, f.Path, "")
+					return p, cmd
 				default:
 					return p, openFileCmd(p.source, f.Path)
 				}
@@ -250,7 +352,7 @@ func (p *pane) toggleSelection() {
 		if _, ok := p.selected[f.Path]; ok {
 			delete(p.selected, f.Path)
 		} else {
-			p.selected[f.Path] = struct{}{}
+			p.selected[f.Path] = f.ID
 		}
 	}
 	if p.cursor < len(p.files)-1 {

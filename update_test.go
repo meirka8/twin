@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,23 @@ import (
 func init() {
 	toastDuration = 0 // send runs every command synchronously, including the toast timer
 	launch = func(path string) error { return fmt.Errorf("tests never start programs: %s", path) }
+	mountsFile = os.DevNull // No drives, unless a test writes its own list (fakeMounts)
+}
+
+// fakeMounts makes the drives the mount points given, in the format of /proc/mounts.
+func fakeMounts(t *testing.T, mountPoints ...string) {
+	t.Helper()
+	var content strings.Builder
+	for _, p := range mountPoints {
+		fmt.Fprintf(&content, "/dev/sdz1 %s ext4 rw 0 0\n", p)
+	}
+	path := filepath.Join(t.TempDir(), "mounts")
+	if err := os.WriteFile(path, []byte(content.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := mountsFile
+	mountsFile = path
+	t.Cleanup(func() { mountsFile = old })
 }
 
 // newTestModel builds a model with the left (active) pane on left and the right pane on
@@ -147,7 +165,7 @@ func TestConflictsAreDecidedPerFile(t *testing.T) {
 	writeFiles(t, dst, "old", "b", "c")
 	m := newTestModel(t, src, dst)
 	for _, f := range m.leftPane.files[1:] {
-		m.leftPane.selected[f.Path] = struct{}{}
+		m.leftPane.selected[f.Path] = f.ID
 	}
 
 	m = send(t, m, alt('c'))
@@ -181,7 +199,7 @@ func TestMoveSkipAllStillMovesCleanFiles(t *testing.T) {
 	writeFiles(t, dst, "old", "b", "c")
 	m := newTestModel(t, src, dst)
 	for _, f := range m.leftPane.files[1:] {
-		m.leftPane.selected[f.Path] = struct{}{}
+		m.leftPane.selected[f.Path] = f.ID
 	}
 
 	m = send(t, m, alt('m'))
@@ -206,7 +224,7 @@ func TestEscCancelsWholeBatch(t *testing.T) {
 	writeFiles(t, dst, "old", "b")
 	m := newTestModel(t, src, dst)
 	for _, f := range m.leftPane.files[1:] {
-		m.leftPane.selected[f.Path] = struct{}{}
+		m.leftPane.selected[f.Path] = f.ID
 	}
 
 	m = send(t, m, alt('c'))
@@ -260,7 +278,7 @@ func TestFailedReloadStillOffersParent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m = send(t, m, m.leftPane.reloadCmd("")())
+	m = reload(t, m, "")
 	if len(m.leftPane.files) != 1 || !m.leftPane.files[0].IsParent || m.leftPane.cursor != 0 {
 		t.Fatalf("expected only '..' under the cursor, got %+v at %d", m.leftPane.files, m.leftPane.cursor)
 	}
@@ -651,7 +669,7 @@ func TestOverwriteAll(t *testing.T) {
 		writeFiles(t, dst, "old", "b", "c")
 		m := newTestModel(t, src, dst)
 		for _, f := range m.leftPane.files[1:] {
-			m.leftPane.selected[f.Path] = struct{}{}
+			m.leftPane.selected[f.Path] = f.ID
 		}
 
 		op := alt('c')
@@ -682,14 +700,16 @@ func TestFavoritesDrives(t *testing.T) {
 	dir := t.TempDir()
 	m := newTestModel(t, dir, dir)
 	m.favorites = []string{dir}
+	var drives []string
 	for i := range 20 {
-		m.drives = append(m.drives, fmt.Sprintf("/twin-test/drive%d", i))
+		drives = append(drives, fmt.Sprintf("/mnt/drive%02d", i))
 	}
+	fakeMounts(t, drives...) // Opening the favorites reads the drives
 
 	m = send(t, m, alt('f'))
 	m = send(t, m, press(tea.KeyEnd))
 	m = send(t, m, key('d'))
-	if !strings.Contains(m.render(), "Unmount '/twin-test/drive19'? (y/n)") {
+	if !strings.Contains(m.render(), "Unmount '/mnt/drive19'? (y/n)") {
 		t.Fatalf("no unmount question:\n%s", m.render())
 	}
 	m = send(t, m, key('n'))
@@ -697,8 +717,12 @@ func TestFavoritesDrives(t *testing.T) {
 		t.Fatalf("n did not return to the list on the drive: %+v", top(m))
 	}
 
-	// An unmount rereads the drives, here the real ones: fewer than 20.
-	m = send(t, m, driveUnmountedMsg{drivePath: "/twin-test/drive19"})
+	// An unmount rereads the drives: fewer now.
+	fakeMounts(t, "/mnt/drive00")
+	m = send(t, m, driveUnmountedMsg{drivePath: "/mnt/drive19"})
+	if len(m.drives) != 1 {
+		t.Fatalf("drives not reread: %v", m.drives)
+	}
 	if n := strings.Count(m.render(), "> "); n != 1 {
 		t.Fatalf("%d entries under the cursor after the list shrank", n)
 	}
@@ -718,5 +742,655 @@ func TestPreviewOfUnreadableFile(t *testing.T) {
 	m = send(t, m, alt('v'))
 	if top(m) != nil || len(m.errLog) != 1 {
 		t.Fatalf("expected the preview closed and the error logged: %T open, log %+v", top(m), m.errLog)
+	}
+}
+
+// load lists dir of src in the left pane, or the right one, as navigation does.
+func load(t *testing.T, m model, right bool, src Source, dir string) model {
+	t.Helper()
+	p := &m.leftPane
+	if right {
+		p = &m.rightPane
+	}
+	cmd := p.loadDirectoryCmd(src, dir, "") // Numbers the request in m before m is sent
+	return send(t, m, cmd())
+}
+
+// reload lists the left pane's directory again, with the cursor on focusPath if given.
+func reload(t *testing.T, m model, focusPath string) model {
+	t.Helper()
+	cmd := m.leftPane.reloadCmd(focusPath)
+	return send(t, m, cmd())
+}
+
+// cursorName is the name of the entry under the cursor of p.
+func cursorName(t *testing.T, p pane) string {
+	t.Helper()
+	f, ok := p.cursorFile()
+	if !ok {
+		t.Fatal("empty pane")
+	}
+	return f.Name
+}
+
+// hold sends msg to Update and returns the command it gives without running it, so that a
+// test can act in between, as a user can while a command runs.
+func hold(t *testing.T, m model, msg tea.Msg) (model, tea.Cmd) {
+	t.Helper()
+	next, cmd := m.Update(msg)
+	if cmd == nil {
+		t.Fatalf("%v gave no command", msg)
+	}
+	return next.(model), cmd
+}
+
+func TestReloadKeepsTheCursorOnItsFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "c", "d", "e")
+	m := cursorTo(t, newTestModel(t, dir, dir), "d")
+
+	writeFiles(t, dir, "x", "a", "b") // Sorted above the cursor
+	m = reload(t, m, "")
+	if got := cursorName(t, m.leftPane); got != "d" {
+		t.Fatalf("cursor moved to %s", got)
+	}
+
+	// Gone: the cursor stays where it was, on what took its place.
+	if err := os.Remove(filepath.Join(dir, "d")); err != nil {
+		t.Fatal(err)
+	}
+	m = reload(t, m, "")
+	if got := cursorName(t, m.leftPane); got != "e" {
+		t.Fatalf("cursor on %s, want e", got)
+	}
+
+	// Gone at the end: the cursor stays in the listing.
+	if err := os.Remove(filepath.Join(dir, "e")); err != nil {
+		t.Fatal(err)
+	}
+	m = reload(t, m, "")
+	if got := cursorName(t, m.leftPane); got != "c" {
+		t.Fatalf("cursor on %s, want c", got)
+	}
+
+	// focusPath wins.
+	m = reload(t, m, filepath.Join(dir, "a"))
+	if got := cursorName(t, m.leftPane); got != "a" {
+		t.Fatalf("cursor on %s, want a", got)
+	}
+}
+
+func TestReloadKeepsTheCursorInView(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 40 {
+		writeFiles(t, dir, "x", fmt.Sprintf("f%02d", i))
+	}
+	m := cursorTo(t, newTestModel(t, dir, dir), "f39")
+	m.leftPane.followCursor()
+
+	for i := range 40 { // Push the cursor's file far down
+		writeFiles(t, dir, "x", fmt.Sprintf("e%02d", i))
+	}
+	m = reload(t, m, "")
+	p := m.leftPane
+	if cursorName(t, p) != "f39" || p.cursor < p.viewportY || p.cursor >= p.viewportY+p.listRows() {
+		t.Fatalf("cursor %d on %s, rows %d to %d", p.cursor, cursorName(t, p), p.viewportY, p.viewportY+p.listRows())
+	}
+}
+
+func TestStaleListingIsDropped(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "a", "b")
+	m := newTestModel(t, dir, dir)
+
+	slow := m.leftPane.loadDirectoryCmd(localFS{}, filepath.Join(dir, "a"), "")
+	fast := m.leftPane.loadDirectoryCmd(localFS{}, filepath.Join(dir, "b"), "")
+	m = send(t, m, fast())
+	m = send(t, m, slow()) // Arrives last, but was asked for first
+	if m.leftPane.path != filepath.Join(dir, "b") {
+		t.Fatalf("pane moved back to %s", m.leftPane.path)
+	}
+
+	// A stale listing's error is still reported.
+	missing := m.leftPane.loadDirectoryCmd(localFS{}, filepath.Join(dir, "missing"), "")
+	m = reload(t, m, "")
+	m = send(t, m, missing())
+	if m.leftPane.path != filepath.Join(dir, "b") || len(m.errLog) != 1 {
+		t.Fatalf("pane at %s, log %+v", m.leftPane.path, m.errLog)
+	}
+
+	// A stale reload does not undo a newer one either.
+	writeFiles(t, filepath.Join(dir, "b"), "x", "old")
+	stale := m.leftPane.reloadCmd("")().(directoryLoadedMsg)
+	writeFiles(t, filepath.Join(dir, "b"), "x", "new")
+	m = reload(t, m, "")
+	m = send(t, m, stale)
+	if got := names(m.leftPane.files); got != ".. new old" {
+		t.Fatalf("listing %q", got)
+	}
+}
+
+func TestDeleteReloadsItsPaneAfterSwitching(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	writeFiles(t, dir, "x", "a", "b", "c")
+	writeFiles(t, other, "x", "o1", "o2")
+	m := cursorTo(t, newTestModel(t, dir, other), "b")
+	m.rightPane.cursor = 2 // o2
+
+	m = send(t, m, alt('d'))
+	m, cmd := hold(t, m, key('y'))
+	m = send(t, m, press(tea.KeyTab)) // The right pane is active when the result arrives
+	m = send(t, m, cmd())
+
+	if got := names(m.leftPane.files); got != ".. a c" {
+		t.Fatalf("left pane not reloaded: %q", got)
+	}
+	if got := cursorName(t, m.leftPane); got != "c" {
+		t.Fatalf("cursor on %s, want the next file c", got)
+	}
+	if got := cursorName(t, m.rightPane); got != "o2" {
+		t.Fatalf("right pane's cursor moved to %s", got)
+	}
+}
+
+func TestDeleteFocusesTheNearestSurvivor(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a", "b", "c", "d")
+	m := newTestModel(t, dir, dir) // Both panes on the directory
+
+	// The last file: the cursor goes up.
+	m = cursorTo(t, m, "d")
+	m.rightPane.cursor = 3 // c, which stays
+	m = send(t, m, alt('d'))
+	m = send(t, m, key('y'))
+	if got := cursorName(t, m.leftPane); got != "c" {
+		t.Fatalf("cursor on %s, want c", got)
+	}
+	if got := names(m.rightPane.files); got != ".. a b c" || cursorName(t, m.rightPane) != "c" {
+		t.Fatalf("other pane on the directory: %q, cursor on %s", got, cursorName(t, m.rightPane))
+	}
+
+	// A selection around the cursor: the next file left below it is too far, the one above
+	// is nearer.
+	m = cursorTo(t, m, "b")
+	m = send(t, m, press(tea.KeyInsert)) // b
+	m = send(t, m, press(tea.KeyInsert)) // c
+	m = cursorTo(t, m, "b")
+	m = send(t, m, alt('d'))
+	m = send(t, m, key('y'))
+	if got := cursorName(t, m.leftPane); got != "a" {
+		t.Fatalf("cursor on %s, want a", got)
+	}
+
+	// A file deleted above the cursor shifts the listing: the cursor follows its neighbour,
+	// not its place.
+	writeFiles(t, dir, "x", "b", "c", "d", "e")
+	m = reload(t, m, "")
+	m = cursorTo(t, m, "a")
+	m = send(t, m, press(tea.KeyInsert)) // a
+	m = cursorTo(t, m, "c")
+	m = send(t, m, press(tea.KeyInsert)) // c
+	m = cursorTo(t, m, "c")
+	m = send(t, m, alt('d'))
+	m = send(t, m, key('y'))
+	if got := cursorName(t, m.leftPane); got != "d" {
+		t.Fatalf("cursor on %s, want d", got)
+	}
+}
+
+func TestDeleteFailuresAreLoggedOneEach(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can delete anything")
+	}
+	dir := t.TempDir()
+	mkdirs(t, dir, "x/inside", "y/inside")
+	writeFiles(t, dir, "z", "z")
+	for _, d := range []string{"x", "y"} {
+		path := filepath.Join(dir, d)
+		if err := os.Chmod(path, 0555); err != nil { // Its entry cannot be removed
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0755) })
+	}
+	m := newTestModel(t, dir, dir)
+	for _, name := range []string{"x", "y", "z"} {
+		m = cursorTo(t, m, name)
+		m = send(t, m, press(tea.KeyInsert))
+	}
+
+	m = send(t, m, alt('d'))
+	m = send(t, m, key('y'))
+	if len(m.errLog) != 2 || !strings.HasPrefix(m.errLog[0].text, "delete x: ") || !strings.HasPrefix(m.errLog[1].text, "delete y: ") {
+		t.Fatalf("expected a log line for x and one for y, got %+v", m.errLog)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "z")); !os.IsNotExist(err) {
+		t.Fatalf("z not deleted after the failures: %v", err)
+	}
+	if got := names(m.leftPane.files); got != ".. x y" {
+		t.Fatalf("listing %q", got)
+	}
+}
+
+func TestNewFolderReloadsItsPaneAfterSwitching(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	writeFiles(t, dir, "x", "a", "b")
+	m := newTestModel(t, dir, other)
+
+	m = send(t, m, alt('n'))
+	m = typeText(t, m, "new")
+	m, cmd := hold(t, m, press(tea.KeyEnter))
+	m = send(t, m, press(tea.KeyTab))
+	m = send(t, m, cmd())
+
+	if got := cursorName(t, m.leftPane); got != "new" {
+		t.Fatalf("left pane's cursor on %s, want new", got)
+	}
+	if got := names(m.rightPane.files); got != ".." {
+		t.Fatalf("right pane got %q", got)
+	}
+}
+
+func TestSelectionOfVanishedFileIsDropped(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a", "b")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	m = send(t, m, press(tea.KeyInsert))
+
+	a := filepath.Join(dir, "a")
+	if err := os.Remove(a); err != nil {
+		t.Fatal(err)
+	}
+	m = reload(t, m, "")
+	writeFiles(t, dir, "other", "a") // Another file under the same name
+	m = reload(t, m, "")
+	if len(m.leftPane.selected) != 0 {
+		t.Fatalf("the new a came back selected: %v", m.leftPane.selected)
+	}
+}
+
+func TestFavoritesReadTheDrivesWhenOpened(t *testing.T) {
+	dir := t.TempDir()
+	m := newTestModel(t, dir, dir)
+	fakeMounts(t, `/run/media/me/USB\040Stick`)
+
+	m = send(t, m, alt('f'))
+	if len(m.drives) != 1 || m.drives[0] != "/run/media/me/USB Stick" || !strings.Contains(m.render(), "/run/media/me/USB Stick") {
+		t.Fatalf("drives %q", m.drives)
+	}
+}
+
+func TestReloadIsNotLostToAFailedNavigation(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a")
+	m := newTestModel(t, dir, dir)
+
+	writeFiles(t, dir, "x", "b")
+	reloaded := m.leftPane.reloadCmd("")
+	failed := m.leftPane.loadDirectoryCmd(localFS{}, filepath.Join(dir, "missing"), "")
+	m = send(t, m, reloaded()) // Older than the navigation still on its way
+	m = send(t, m, failed())
+	if m.leftPane.path != dir || names(m.leftPane.files) != ".. a b" {
+		t.Fatalf("pane at %s with %q", m.leftPane.path, names(m.leftPane.files))
+	}
+	if len(m.errLog) != 1 {
+		t.Fatalf("failed navigation not reported: %+v", m.errLog)
+	}
+}
+
+func TestEnterInstallsTheListing(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "sub")
+	writeFiles(t, filepath.Join(dir, "sub"), "x", "inner")
+	m := cursorTo(t, newTestModel(t, dir, dir), "sub")
+
+	m = send(t, m, press(tea.KeyEnter))
+	if p := m.leftPane; p.path != filepath.Join(dir, "sub") || names(p.files) != ".. inner" || p.shownSeq != p.loadSeq {
+		t.Fatalf("Enter: pane at %s with %q, request %d shown %d", p.path, names(p.files), p.loadSeq, p.shownSeq)
+	}
+	m = send(t, m, press(tea.KeyEnter)) // On ".."
+	if p := m.leftPane; p.path != dir || cursorName(t, p) != "sub" || p.shownSeq != p.loadSeq {
+		t.Fatalf("'..': pane at %s on %s, request %d shown %d", p.path, cursorName(t, p), p.loadSeq, p.shownSeq)
+	}
+}
+
+func TestPartialListingOnNavigation(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any directory")
+	}
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	mkdirs(t, dir, "sub")
+	writeFiles(t, sub, "x", "a")
+	m := cursorTo(t, newTestModel(t, dir, dir), "sub")
+	if err := os.Chmod(sub, 0444); err != nil { // Names readable, entries not
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sub, 0755) })
+
+	m = send(t, m, press(tea.KeyEnter))
+	if m.leftPane.path != sub || names(m.leftPane.files) != ".. a" || len(m.errLog) != 1 {
+		t.Fatalf("pane at %s with %q, log %+v", m.leftPane.path, names(m.leftPane.files), m.errLog)
+	}
+}
+
+func TestSelectionFollowsTheFileNotTheName(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a", "b")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	m = send(t, m, press(tea.KeyInsert)) // a
+	m = send(t, m, press(tea.KeyInsert)) // b
+
+	// Unchanged files stay selected.
+	m = reload(t, m, "")
+	if len(m.leftPane.selected) != 2 {
+		t.Fatalf("selection lost on a reload: %v", m.leftPane.selected)
+	}
+
+	// a replaced between two listings.
+	replace(t, filepath.Join(dir, "a"), "other")
+	m = reload(t, m, "")
+	if _, ok := m.leftPane.selected[filepath.Join(dir, "a")]; ok || len(m.leftPane.selected) != 1 {
+		t.Fatalf("the new a is selected: %v", m.leftPane.selected)
+	}
+	if len(m.errLog) != 1 || !strings.Contains(m.errLog[0].text, "1 selected file") || !strings.Contains(m.errLog[0].text, "deselected") {
+		t.Fatalf("deselection not reported: %+v", m.errLog)
+	}
+}
+
+// The safety auditor's case: a stale selection in the pane on a symlink to the directory
+// deleted the new file that took the selected one's name.
+func TestDeleteThroughTheOtherPathDropsTheSelection(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	mkdirs(t, dir, "real")
+	writeFiles(t, real, "old", "a.txt", "foo.txt", "keep", "zed")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	m := cursorTo(t, newTestModel(t, link, real), "foo.txt")
+	m = send(t, m, press(tea.KeyInsert)) // Left: link/foo.txt selected
+	m = cursorTo(t, m, "foo.txt")
+
+	m = send(t, m, press(tea.KeyTab))
+	for _, name := range []string{"a.txt", "foo.txt"} {
+		m.rightPane.cursor = slices.IndexFunc(m.rightPane.files, func(f file) bool { return f.Name == name })
+		m = send(t, m, press(tea.KeyInsert))
+	}
+	m = send(t, m, alt('d'))
+	m, cmd := hold(t, m, key('y'))
+	deleted := cmd()
+
+	// The deleted files leave both selections as soon as the result comes, before any reload.
+	next, _ := m.Update(deleted)
+	if sel := next.(model).leftPane.selected; len(sel) != 0 {
+		t.Fatalf("left keeps the deleted file selected: %v", sel)
+	}
+	m = send(t, m, deleted)
+	if len(m.leftPane.selected) != 0 {
+		t.Fatalf("left keeps the deleted file selected: %v", m.leftPane.selected)
+	}
+	// The left pane shows the directory too: its cursor goes to foo.txt's neighbour, not to
+	// the place foo.txt had, now zed's.
+	if got := cursorName(t, m.leftPane); got != "keep" {
+		t.Fatalf("left cursor on %s, want the neighbour keep", got)
+	}
+
+	writeFiles(t, real, "new", "foo.txt")
+	m = send(t, m, press(tea.KeyTab))
+	m = reload(t, m, "")
+	m = cursorTo(t, m, "..")
+	if m.leftPane.targets() != nil {
+		t.Fatalf("left would act on %v", m.leftPane.targets())
+	}
+}
+
+func TestFailedReloadDropsTheSelection(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "d")
+	mkdirs(t, parent, "d")
+	writeFiles(t, dir, "x", "a")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	m = send(t, m, press(tea.KeyInsert))
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	m = reload(t, m, "")
+	if len(m.leftPane.selected) != 0 {
+		t.Fatalf("selection kept on an unreadable directory: %v", m.leftPane.selected)
+	}
+}
+
+func TestNavigationDropsTheSelection(t *testing.T) {
+	dir := t.TempDir()
+	mkdirs(t, dir, "sub")
+	writeFiles(t, dir, "x", "a")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	m = send(t, m, press(tea.KeyInsert))
+	m = cursorTo(t, m, "sub")
+	m = send(t, m, press(tea.KeyEnter))
+	m = send(t, m, press(tea.KeyEnter)) // Back up through ".."
+	if m.leftPane.path != dir || len(m.leftPane.selected) != 0 {
+		t.Fatalf("pane at %s with %v selected", m.leftPane.path, m.leftPane.selected)
+	}
+}
+
+func TestNewFolderRefusesNamesOutsideTheDirectory(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "d")
+	mkdirs(t, parent, "d")
+	for i, name := range []string{"a/b", "../x", ".", "..", "/"} {
+		m := newTestModel(t, dir, dir)
+		m = send(t, m, alt('n'))
+		m = send(t, m, tea.PasteMsg{Content: name})
+		m = send(t, m, press(tea.KeyEnter))
+		if top(m) != nil || len(m.errLog) != 1 {
+			t.Fatalf("%q: %T open, log %+v", name, top(m), m.errLog)
+		}
+		if i == 1 {
+			assertGone(t, filepath.Join(parent, "x"))
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("created %v (%v)", entries, err)
+	}
+
+	// The command checks again.
+	for _, name := range []string{"", "..", "../x", "a/b"} {
+		if msg := createFolderCmd(0, localFS{}, dir, name)().(folderCreatedMsg); msg.err == nil {
+			t.Fatalf("%q accepted", name)
+		}
+	}
+	assertGone(t, filepath.Join(parent, "x"))
+}
+
+func TestPaneInsideADeletedDirectoryGoesUp(t *testing.T) {
+	dir := t.TempDir()
+	deep := filepath.Join(dir, "a", "b", "c")
+	mkdirs(t, dir, "a/b/c", "other")
+	m := cursorTo(t, newTestModel(t, dir, deep), "a")
+
+	m = send(t, m, alt('d'))
+	m = send(t, m, key('y'))
+	if m.rightPane.path != dir || names(m.rightPane.files) != ".. other" {
+		t.Fatalf("right pane at %s with %q", m.rightPane.path, names(m.rightPane.files))
+	}
+	if len(m.errLog) != 1 || !strings.Contains(m.errLog[0].text, "is gone") {
+		t.Fatalf("expected the move up reported, got %+v", m.errLog)
+	}
+
+	// The same after a copy or move, for a directory removed by another program.
+	mkdirs(t, dir, "x/y")
+	m = load(t, m, true, localFS{}, filepath.Join(dir, "x", "y"))
+	if err := os.RemoveAll(filepath.Join(dir, "x", "y")); err != nil {
+		t.Fatal(err)
+	}
+	m = send(t, m, fileOperationMsg{})
+	if m.rightPane.path != filepath.Join(dir, "x") {
+		t.Fatalf("right pane at %s", m.rightPane.path)
+	}
+}
+
+// replace puts a new file with content at path, the way an editor saves: a file written
+// beside it and renamed over it, so it can never get the old one's inode.
+func replace(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path+".new", []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteRefusesAFileReplacedSinceListed(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "old", "a", "b")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	m = send(t, m, press(tea.KeyInsert)) // a
+	m = send(t, m, press(tea.KeyInsert)) // b
+
+	replace(t, filepath.Join(dir, "a"), "new") // By another program, after the listing
+	m = send(t, m, alt('d'))
+	m = send(t, m, key('y'))
+	if got := readFile(t, filepath.Join(dir, "a")); got != "new" {
+		t.Fatalf("a holds %q", got)
+	}
+	assertGone(t, filepath.Join(dir, "b")) // The rest of the batch goes on
+	if len(m.errLog) != 1 || m.errLog[0].text != "a changed since it was listed; reload (or re-enter the directory) and try again" {
+		t.Fatalf("log %+v", m.errLog)
+	}
+}
+
+func TestTransferRefusesAFileReplacedSinceListed(t *testing.T) {
+	for _, move := range []bool{false, true} {
+		src, dst := t.TempDir(), t.TempDir()
+		writeFiles(t, src, "old", "a")
+		m := cursorTo(t, newTestModel(t, src, dst), "a")
+
+		replace(t, filepath.Join(src, "a"), "new")
+		m = send(t, m, transferKey(move))
+		assertGone(t, filepath.Join(dst, "a"))
+		if got := readFile(t, filepath.Join(src, "a")); got != "new" {
+			t.Fatalf("move %v: a holds %q", move, got)
+		}
+		if len(m.errLog) != 1 || m.errLog[0].text != "a changed since it was listed; reload (or re-enter the directory) and try again" {
+			t.Fatalf("move %v: log %+v", move, m.errLog)
+		}
+	}
+}
+
+// transferKey is the key of a move, or of a copy.
+func transferKey(move bool) tea.KeyPressMsg {
+	if move {
+		return alt('m')
+	}
+	return alt('c')
+}
+
+// Changes to a file's content and attributes leave it selected: a selection emptied by a
+// chmod made Alt+M fall back to the file under the cursor, which nobody had selected.
+func TestSelectionSurvivesChangesToTheFile(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	writeFiles(t, src, "x", "a", "b")
+	a := filepath.Join(src, "a")
+	m := cursorTo(t, newTestModel(t, src, dst), "a")
+	m = send(t, m, press(tea.KeyInsert)) // a; the cursor moves on to b
+
+	if err := os.Chmod(a, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(a, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("more"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(a, filepath.Join(t.TempDir(), "link")); err != nil {
+		t.Fatal(err)
+	}
+	m = reload(t, m, "")
+	if _, ok := m.leftPane.selected[a]; !ok || len(m.errLog) != 0 {
+		t.Fatalf("a deselected by a change of its content or attributes: %v, log %+v", m.leftPane.selected, m.errLog)
+	}
+
+	m = send(t, m, alt('m'))
+	assertGone(t, a)
+	if got := readFile(t, filepath.Join(dst, "a")); got != "xmore" {
+		t.Fatalf("moved a holds %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(src, "b")); err != nil {
+		t.Fatalf("b, under the cursor but not selected, was moved: %v", err)
+	}
+}
+
+// Deleting a file says nothing about its hard links: they are other entries, still there.
+func TestDeleteLeavesHardLinksAlone(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a", "c")
+	if err := os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "b")); err != nil {
+		t.Fatal(err)
+	}
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	m.rightPane.cursor = 2 // b
+	m.rightPane.toggleSelection()
+	m.rightPane.cursor = 2
+
+	m = send(t, m, alt('d'))
+	m = send(t, m, key('y'))
+	if got := cursorName(t, m.rightPane); got != "b" {
+		t.Fatalf("right cursor moved off the hard link to %s", got)
+	}
+	if _, ok := m.rightPane.selected[filepath.Join(dir, "b")]; !ok || len(m.errLog) != 0 {
+		t.Fatalf("hard link deselected: %v, log %+v", m.rightPane.selected, m.errLog)
+	}
+}
+
+// A move takes away the directory a pane is in (a pane can be there through another path,
+// or tabs will put one there): the pane goes up to what is left.
+func TestPaneInsideAMovedDirectoryGoesUp(t *testing.T) {
+	dir, dst := t.TempDir(), t.TempDir()
+	mkdirs(t, dir, "sub/inner")
+	m := newTestModel(t, dir, dst)
+	m = load(t, m, true, localFS{}, filepath.Join(dir, "sub", "inner"))
+
+	sub := fileNamed(t, dir, "sub")
+	m = send(t, m, transferFilesCmd(localFS{}, []file{sub}, localFS{}, dst, true)())
+	if _, err := os.Stat(filepath.Join(dst, "sub", "inner")); err != nil {
+		t.Fatalf("not moved: %v", err)
+	}
+	if m.rightPane.path != dir || len(m.errLog) != 1 || !strings.Contains(m.errLog[0].text, "is gone") {
+		t.Fatalf("right pane at %s, log %+v", m.rightPane.path, m.errLog)
+	}
+}
+
+func TestNewFolderShowsInThePaneOnASymlinkToTheDirectory(t *testing.T) {
+	parent := t.TempDir()
+	real := filepath.Join(parent, "real")
+	mkdirs(t, parent, "real")
+	writeFiles(t, real, "x", "a")
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestModel(t, real, link)
+	m.rightPane.cursor = 1 // a
+
+	m = send(t, m, alt('n'))
+	m = typeText(t, m, "new")
+	m = send(t, m, press(tea.KeyEnter))
+	if got := names(m.rightPane.files); got != ".. new a" {
+		t.Fatalf("right pane on the link lists %q", got)
+	}
+	if got := cursorName(t, m.rightPane); got != "a" {
+		t.Fatalf("right cursor on %s, want a", got)
+	}
+	if got := cursorName(t, m.leftPane); got != "new" {
+		t.Fatalf("left cursor on %s, want new", got)
 	}
 }
