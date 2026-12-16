@@ -102,7 +102,7 @@ func (m model) render() string {
 // the active pane's place, cut to the pane's box so that it never pushes the other pane
 // aside.
 func (m model) panesView() string {
-	left, right := m.leftPane.view(), m.rightPane.view()
+	left, right := m.leftPane.view(&m.styles), m.rightPane.view(&m.styles)
 	width, height := m.activePane().boxSize()
 	for _, md := range slices.Backward(m.modals) {
 		if s := md.paneView(&m, width, height); s != "" {
@@ -128,14 +128,14 @@ func (m model) statusBarView() string {
 	}
 
 	if m.toast != "" {
-		width := max(m.width-errorToastStyle.GetHorizontalFrameSize(), 0)
-		return errorToastStyle.Render(ansi.Truncate("! "+m.toast, width, "…"))
+		width := max(m.width-m.styles.errorToast.GetHorizontalFrameSize(), 0)
+		return m.styles.errorToast.Render(ansi.Truncate("! "+m.toast, width, "…"))
 	}
 
 	activePane := m.activePane()
 	var search string
 	if q := activePane.search.Value(); q != "" {
-		search = statusBarActive.Render("Search: " + q)
+		search = m.styles.searchChip.Render("Search: " + q)
 	}
 
 	f, ok := activePane.cursorFile()
@@ -146,14 +146,14 @@ func (m model) statusBarView() string {
 	if !f.ModTime.IsZero() { // Unknown for an entry that could not be read, or a ".." without a time
 		status += " | " + f.ModTime.Format("2006-01-02 15:04:05")
 	}
-	width := max(m.width-lipgloss.Width(search)-statusBar.GetHorizontalFrameSize(), 0)
-	return search + statusBar.Render(ansi.Truncate(status, width, "…"))
+	width := max(m.width-lipgloss.Width(search)-m.styles.statusBar.GetHorizontalFrameSize(), 0)
+	return search + m.styles.statusBar.Render(ansi.Truncate(status, width, "…"))
 }
 
 // hintsView is the hint bar: the actions run with Alt, each with its letter, as many as fit
 // in the terminal's width; "" when not even the Alt label does.
 func (m model) hintsView() string {
-	chip := altChipStyle.Render("Alt")
+	chip := m.styles.altChip.Render("Alt")
 	room := m.width - lipgloss.Width(chip)
 	if room < 0 {
 		return ""
@@ -164,8 +164,8 @@ func (m model) hintsView() string {
 			continue
 		}
 		if letter, ok := strings.CutPrefix(a.keys[0], "alt+"); ok {
-			hint := hintCardStyle.Render(
-				lipgloss.JoinHorizontal(lipgloss.Left, hintKeyStyle.Render(letter), hintDescStyle.Render(a.title)),
+			hint := m.styles.hintCard.Render(
+				lipgloss.JoinHorizontal(lipgloss.Left, m.styles.hintKey.Render(letter), m.styles.hintDesc.Render(a.title)),
 			)
 			if room -= lipgloss.Width(hint); room < 0 {
 				break // Whole hints only, in their order: Quit first

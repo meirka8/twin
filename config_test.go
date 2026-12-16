@@ -123,7 +123,29 @@ func TestConfigMistakesChangeNothing(t *testing.T) {
 		{"not a list", `[keys]
 copy = "alt+c"`, "keys.copy"},
 		{"unknown setting", `[theme]
-name = "nord"`, "unknown setting theme"},
+shade = "nord"`, "unknown setting theme.shade"},
+		{"unknown theme", `[theme]
+name = "solarized"`, `no theme is called "solarized"`},
+		{"unknown mode", `[theme]
+mode = "dim"`, `"dim" is not a mode`},
+		{"unknown colour", `[theme.colors]
+directory = "#123456"`, `no colour is called "directory"`},
+		{"unknown dotted colour", `[theme.colors]
+git.changed = "#123456"`, `no colour is called "git.changed"`},
+		{"bad hex", `[theme.colors]
+dir = "#12345g"`, `theme.colors.dir: "#12345g" is not a colour`},
+		{"colour out of range", `[theme.colors]
+dir = "256"`, `"256" is not a colour`},
+		{"colour not a number or string", `[theme.colors]
+dir = 4.5`, "theme.colors.dir: 4.5 is not a colour"},
+		{"colour number out of range", `[theme.colors]
+dir = 300`, "theme.colors.dir: 300 is not a colour"},
+		{"colours not a table", `[theme]
+colors = 5`, "colors"},
+		{"keys and theme", `[keys]
+cpy = []
+[theme]
+name = "x"`, `no theme is called "x"`},
 		{"unknown action", `[keys]
 cpy = ["alt+c"]`, `no action is called "cpy"`},
 		{"unknown modifier", `[keys]
@@ -170,9 +192,9 @@ mve = []`, `no action is called "mve"`},
 }
 
 func TestUnknownSectionIsOneMistake(t *testing.T) {
-	_, _, err := loadConfig(writeConfig(t, "[theme]\nname = \"nord\"\naccent = 1"))
-	if err == nil || strings.Count(err.Error(), "\n") != 0 || !strings.HasSuffix(err.Error(), "unknown setting theme") {
-		t.Fatalf("error %q, want one line about the theme section", err)
+	_, _, err := loadConfig(writeConfig(t, "[look]\nname = \"nord\"\naccent = 1"))
+	if err == nil || strings.Count(err.Error(), "\n") != 0 || !strings.HasSuffix(err.Error(), "unknown setting look") {
+		t.Fatalf("error %q, want one line about the look section", err)
 	}
 }
 

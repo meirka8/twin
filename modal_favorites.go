@@ -66,7 +66,7 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 	s.WriteString("Favorites\n\n")
 	item := func(i int, path string) {
 		if i == cursor {
-			s.WriteString(selectionStyle.Render("> " + path))
+			s.WriteString(m.styles.cursor.Render("> " + path))
 		} else {
 			s.WriteString("  " + path)
 		}
@@ -76,7 +76,7 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 		item(i, fav)
 	}
 	if len(m.drives) > 0 {
-		s.WriteString(separatorStyle.Render("──────────────────────") + "\n")
+		s.WriteString(m.styles.separator.Render("──────────────────────") + "\n")
 		for i, drive := range m.drives {
 			item(len(m.favorites)+i, drive)
 		}
@@ -88,7 +88,7 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 	}
 	s.WriteString("\n[Enter] Go  [Esc] Close  " + deleteHint)
 
-	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, popupStyle.Render(s.String()))
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, m.styles.popup.Render(s.String()))
 }
 
 func (f favoritesModal) statusView(*model) string { return "" }

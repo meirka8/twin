@@ -20,11 +20,12 @@ import (
 // configPollInterval is how often Twin checks the config file for changes.
 var configPollInterval = 2 * time.Second
 
-// config is the contents of config.toml. A section comes with the feature it sets up; so
-// far there are only the keys.
+// config is the contents of config.toml. A section comes with the feature it sets up.
 type config struct {
 	// Keys gives actions, by name, the keys that run them instead of their default ones.
 	Keys map[string][]string `toml:"keys"`
+	// Theme chooses the colours; see theme.go.
+	Theme themeConfig `toml:"theme"`
 }
 
 // configPath returns $XDG_CONFIG_HOME/twin/config.toml, or ~/.config/twin/config.toml.
@@ -63,6 +64,9 @@ func readConfig(path string) (config, error) {
 	var errs []error
 	unknown := make(map[string]bool)
 	for _, key := range md.Undecoded() {
+		if len(key) > 2 && key[0] == "theme" && key[1] == "colors" {
+			continue // A dotted colour, such as git.modified, which themeConfig.check reads
+		}
 		unknown[key.String()] = true
 		if len(key) > 1 && unknown[key[:len(key)-1].String()] {
 			continue // In an unknown section, which is reported already
@@ -80,8 +84,8 @@ func loadConfig(path string) (config, []action, error) {
 	if err != nil {
 		return config{}, nil, inFile(path, err)
 	}
-	actions, err := c.actions()
-	if err != nil {
+	actions, keysErr := c.actions()
+	if err := joinFlat(keysErr, c.Theme.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil
@@ -91,7 +95,23 @@ func loadConfig(path string) (config, []action, error) {
 func (m *model) setConfig(c config, actions []action) {
 	m.cfg = c
 	m.setActions(actions)
+	m.colorsDropped = false
+	m.restyle()
 	m.relayout() // The hint bar may have changed
+}
+
+// joinFlat joins errs, taking apart the ones that join several, so that inFile names the
+// file on every line.
+func joinFlat(errs ...error) error {
+	var flat []error
+	for _, err := range errs {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			flat = append(flat, joined.Unwrap()...)
+		} else if err != nil {
+			flat = append(flat, err)
+		}
+	}
+	return errors.Join(flat...)
 }
 
 // inFile puts path in front of err, or of each error err joins, so that every line of the

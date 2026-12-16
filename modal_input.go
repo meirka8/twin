@@ -3,6 +3,7 @@ package main
 import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // inputModal asks for a line of text in the status bar: Enter passes it to onSubmit, Esc
@@ -16,7 +17,7 @@ type inputModal struct {
 func newInputModal(prompt string, onSubmit func(m *model, value string) tea.Cmd) inputModal {
 	input := textinput.New()
 	input.Prompt = prompt
-	input.SetStyles(statusInputStyles)
+	input.SetStyles(inputStyles(lipgloss.NewStyle())) // No blinking; statusView gives the colours
 	// Its own Ctrl+V reads the clipboard behind oneLinePaste's back and keeps a failure to
 	// itself; the terminal's paste arrives as a tea.PasteMsg anyway.
 	input.KeyMap.Paste.SetEnabled(false)
@@ -48,6 +49,9 @@ func (in inputModal) edit(msg tea.Msg) (modal, tea.Cmd) {
 
 func (in inputModal) paneView(*model, int, int) string { return "" }
 
-func (in inputModal) statusView(*model) string {
-	return inputPromptStyle.Render(in.input.View())
+// statusView draws the field with the styles of the moment, so that a theme changed while
+// it is open applies to it too.
+func (in inputModal) statusView(m *model) string {
+	in.input.SetStyles(m.styles.input)
+	return m.styles.inputPrompt.Render(in.input.View())
 }

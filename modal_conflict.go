@@ -66,6 +66,6 @@ func (c conflictModal) run() tea.Cmd {
 
 func (c conflictModal) paneView(*model, int, int) string { return "" }
 
-func (c conflictModal) statusView(*model) string {
-	return overwritePromptStyle.Render(fmt.Sprintf("Overwrite %s? (y/n/A/s)", c.conflicts[0].Source.Name))
+func (c conflictModal) statusView(m *model) string {
+	return m.styles.conflict.Render(fmt.Sprintf("Overwrite %s? (y/n/A/s)", c.conflicts[0].Source.Name))
 }
