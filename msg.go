@@ -1,68 +1,13 @@
 package main
 
-// Messages
-type directoryLoadedMsg struct {
-	paneID    int
-	source    Source
-	path      string // Directory of source that was loaded; the pane moves there only on success
-	files     []file
-	err       error
-	focusPath string
-}
+import tea "charm.land/bubbletea/v2"
 
-type fileOpenedMsg struct {
-	err error
-}
-
-type folderCreatedMsg struct {
-	err        error
-	folderPath string
-}
-
-type fileDeletedMsg struct {
-	err error
-}
-
-type fileOperationMsg struct { // For copy/move
-	err error
-}
-
-type transferPlannedMsg struct {
-	plan     batchPlan
-	src, dst Source // Where the files come from, and where they go
-	destPath string
-	move     bool
-}
-
-type previewReadyMsg struct {
-	source  Source
-	path    string // File read, so that a preview closed in the meantime ignores it
-	content string
-	err     error
-}
-
-type driveUnmountedMsg struct {
-	err       error
-	drivePath string
-}
-
-type toastExpiredMsg struct {
-	id int
-}
-
-// configMsg reports a check of the config file. actions is nil when the file did not
-// change, and also when it has a mistake: err says which, and the keys stay as they were.
-type configMsg struct {
-	stamp   fileStamp
-	actions []action
-	err     error
-}
-
-type stateSavedMsg struct {
-	err error
-}
-
-// startErrorMsg carries what went wrong reading the config and the state at start.
-type startErrorMsg struct {
-	err error
+// A result is what a command reports back: a message that knows how to apply itself to the
+// model. Update hands every result to its apply method, whatever modal is open, before it
+// routes keys and pastes. Each result type lives next to the command that returns it; one
+// that belongs to a modal (previewReadyMsg, transferPlannedMsg) finds that modal on the
+// stack itself, so a stale result changes nothing.
+type result interface {
+	// apply changes m by the result and returns the command to run next, if any.
+	apply(m *model) tea.Cmd
 }

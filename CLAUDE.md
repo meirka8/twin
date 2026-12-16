@@ -42,10 +42,11 @@ The app follows Bubble Tea's Model-View-Update (MVU) pattern, split across files
 responsibility rather than by feature:
 
 - `model.go` — the `model` struct (whole app state: both panes, the modal stack `modals`, the
-  error log, favorites, the config and state paths). `initialModel()` builds the starting state
+  error log, favorites, the terminal size `width`/`height`, the config as last read `cfg`, the
+  config and state paths). `initialModel()` builds the starting state
   from the working directory, the state and the config; `newModel()` is the same without them,
   for tests. `Init()` kicks off the initial directory loads for both panes, reports what went
-  wrong reading the config and state (`startErr`) and starts watching the config file. `activePane()` / `inactivePane()` return pointers
+  wrong reading the config and state (`startErrorMsg`) and starts watching the config file. `activePane()` / `inactivePane()` return pointers
   to the panes.
 - `pane.go` — the `pane` component: one directory of a `Source` (`source`, `path`), its
   listing, cursor, viewport, selection and quick-search `textinput`. `loadDirectoryCmd` /
@@ -61,11 +62,11 @@ responsibility rather than by feature:
   command, which takes the source(s), checks again. Copy Path is the exception: it copies text.
   A pane that changes source drops its selection, since paths of different sources can look
   alike. Sources are compared with `==`; add `var _ = assertComparable[T]` for a new one.
-- `update.go` — `Update()`, the core control flow. It first switches on async result messages
-  (`directoryLoadedMsg`, `fileOperationMsg`, `transferPlannedMsg`, etc.), which apply whatever
-  modal is open. Every other message (keys, pastes) goes to the modal on top of the stack if
-  there is one, otherwise to the action bound to the key (`runKey`) and then to the active
-  pane's `update()`.
+- `update.go` — `Update()` only routes. A `result` (see `msg.go`) applies itself, whatever modal
+  is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
+  top of the stack if there is one, otherwise to the action bound to it (`runKey`) and then to
+  the active pane's `update()`; any other message (pastes) goes to the top modal or the pane
+  (`updateInput`). `reportError` and the toast (`toastExpiredMsg`) live here.
 - `modal.go` — the `modal` interface and the stack (`openModal`, `setModal`,
   `updateTopModal`). Modals are values: `update(m *model, msg)` returns the modal's new state,
   or nil to close it, and may open another modal over itself with `m.openModal`. A modal
@@ -73,18 +74,21 @@ responsibility rather than by feature:
   active pane). The panes show the topmost modal with a pane view, so a confirm over the
   favorites leaves the list visible; the status bar shows only the top modal's line. A modal
   that arrives from a command result rather than a key (the conflict modal, on
-  `transferPlannedMsg`) goes to the bottom of the stack, so keys typed into a dialog that was
+  `transferPlannedMsg`'s `apply`) goes to the bottom of the stack, so keys typed into a dialog that was
   opened in the meantime never answer it. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
   question and text prompt, each taking a callback), `modal_conflict.go` (per-file overwrite
   questions; it runs the copy/move batch), `modal_favorites.go`, `modal_log.go`,
-  `modal_preview.go`.
+  `modal_preview.go` (which also holds `previewFileCmd` and `previewReadyMsg`, the preview's own
+  command and result).
 - `commands.go` — `tea.Cmd` constructors that perform actual I/O (filesystem ops, `xdg-open`
   through the `launch` variable, which tests stub, `umount`, clipboard) inside a returned
-  closure and report results via a message type. Follow
-  this pattern for new I/O: never mutate model state directly from a command closure — return
-  a message and handle it in `Update`.
-- `msg.go` — message types returned by commands (e.g. `directoryLoadedMsg`, `fileDeletedMsg`,
-  `fileConflictMsg`, `previewReadyMsg`) that `Update` switches on.
+  closure and report results via a message type. Each result
+  type sits next to the command that returns it (`fileDeletedMsg` above `deleteFilesCmd`).
+  Follow this pattern for new I/O: never mutate model state directly from a command closure —
+  return a message and give it an `apply` method.
+- `msg.go` — only the `result` interface: `apply(m *model) tea.Cmd`, a value receiver, called
+  by `Update` for every result. `msg_test.go` fails for any `XxxMsg` struct in the package
+  without a value-receiver `apply`, so a new result cannot be forgotten.
 - `fs.go` — local filesystem helpers with no Bubble Tea dependency: `readDirectory` (the raw
   entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch`) and
   `transferFiles`, recursive `copyFile`/`copyDir`, `getMountedDrives`
@@ -109,8 +113,10 @@ responsibility rather than by feature:
   (a test checks it against `pane.update`) and keys that type (`typesText`) stay with the
   pane. Any mistake returns an error and no actions,
   so the keys never end up half changed; `inFile` names the file on every line. `watchConfigCmd` polls the
-  file's `fileStamp` every `configPollInterval` and rereads it on a change; `Update` applies
-  the `configMsg` and schedules the next check. A new setting is a field of `config`, added
+  file's `fileStamp` every `configPollInterval` and rereads it on a change; `configMsg.apply`
+  takes the result and schedules the next check. `loadConfig` returns the config with its
+  actions; `m.setConfig` stores both as `m.cfg` and `m.actions` (`configMsg.changed` tells a
+  reread from an unchanged file). A new setting is a field of `config`, added
   with the feature it sets.
 - `state.go` — `state.json` at `$XDG_STATE_HOME/twin/` (`statePath`): the favorites (nil means
   never saved, so the defaults) and the right pane's directory. Every save goes through
@@ -124,13 +130,18 @@ responsibility rather than by feature:
   gone.
 - `view.go` — `View()` (a `tea.View`: alt screen and keyboard enhancements are declared there)
   and the layout: the two panes (each from `pane.view()`), status bar and hint bar (the
-  actions on Alt). A modal's pane view is
+  actions on Alt). `newLayout` shares a terminal out into a `layout`: the bars (`barHeights`)
+  take their lines and the panes the rest, every size clamped at 0 and the right pane taking
+  the odd cell (`w - w/2`). `m.resize` runs on `tea.WindowSizeMsg`; `m.relayout` redoes the
+  sizes whenever a bar's height may change (a new config) and keeps each cursor in view. A
+  modal's pane view is
   cut to the pane's box, so it never shifts the other pane. Lip Gloss v2 counts borders and
   padding in `Width`/`Height`: `pane.width`/`height` are the content size inside the border,
-  `pane.boxSize()` the size on screen.
+  `pane.boxSize()` the size on screen, `pane.listRows()` the entries it shows (PgUp/PgDn move
+  by that).
 - `styles.go` — all `lipgloss.Style` definitions used by `view.go`.
 - `utils.go` — small pure helpers (`fuzzyMatch` for quick search, `calculateWrappedLines` for
-  preview text wrapping, `clampIndex`, `oneLinePaste`).
+  preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`).
 
 ### Key conventions
 

@@ -5,7 +5,26 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
+
+// truncateStart cuts s to at most width cells by dropping its start, marked with "…", so
+// that the end of a path stays visible: "/home/me/projects/twin" becomes "…projects/twin".
+func truncateStart(s string, width int) string {
+	w := ansi.StringWidth(s)
+	if w <= width {
+		return s
+	}
+	if width <= 0 {
+		return ""
+	}
+	// TruncateLeft keeps a wide character the cut falls inside, so cut one cell more then.
+	for cut := w - width + 1; ; cut++ {
+		if rest := ansi.TruncateLeft(s, cut, ""); ansi.StringWidth(rest) < width {
+			return "…" + rest
+		}
+	}
+}
 
 // calculateWrappedLines wraps the content to fit the given width and returns the lines.
 func calculateWrappedLines(content string, width int) []string {

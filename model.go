@@ -56,6 +56,9 @@ type model struct {
 	favoritesSave int  // Number of the last save of the favorites, 0 if none; see saveOnExit
 	stateUnread   bool // The state file could not be read at start: the favorites are not its
 
+	width, height int // Size of the terminal; see resize
+
+	cfg         config    // The config file as last read without a mistake
 	configPath  string    // config.toml, watched for changes; "" when there is none (tests)
 	configStamp fileStamp // The config file as last read
 	statePath   string    // Where the state is saved; "" when it is not (tests)
@@ -92,9 +95,9 @@ func initialModel() model {
 		errs = append(errs, err)
 	} else {
 		m.configPath, m.configStamp = path, stampOf(path)
-		actions, err := loadActions(path)
+		c, actions, err := loadConfig(path)
 		if err == nil {
-			m.setActions(actions)
+			m.setConfig(c, actions)
 		}
 		errs = append(errs, err) // With a mistake in the file, the default keys stay
 	}
@@ -128,6 +131,13 @@ func (m *model) inactivePane() *pane {
 	}
 	return &m.rightPane
 }
+
+// startErrorMsg carries what went wrong reading the config and the state at start.
+type startErrorMsg struct {
+	err error
+}
+
+func (msg startErrorMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
 
 // Init loads both panes, reports what went wrong reading the config and the state, and
 // starts watching the config file.

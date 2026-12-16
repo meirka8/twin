@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 )
 
@@ -344,6 +346,45 @@ func TestPaneKeysAreTheOnesTheConfigCannotTake(t *testing.T) {
 	for _, name := range paneKeys {
 		if !handled[name] {
 			t.Errorf("paneKeys lists %s, which pane.update does not handle", name)
+		}
+	}
+}
+
+// PgUp and PgDn move by the rows the pane shows.
+func TestPageKeysMoveByTheVisibleRows(t *testing.T) {
+	p := newPane(0, localFS{}, "/d")
+	p.height = 7 // Five rows
+	for i := range 20 {
+		p.files = append(p.files, file{Name: fmt.Sprint(i), Path: fmt.Sprint("/d/", i)})
+	}
+	p, _ = p.update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if p.cursor != p.listRows() {
+		t.Fatalf("PgDn moved to %d, want %d", p.cursor, p.listRows())
+	}
+	p, _ = p.update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	p, _ = p.update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if p.cursor != p.listRows() {
+		t.Fatalf("PgDn then PgUp moved to %d, want %d", p.cursor, p.listRows())
+	}
+}
+
+func TestTruncateStart(t *testing.T) {
+	for _, c := range []struct {
+		s     string
+		width int
+		want  string
+	}{
+		{"/home/me", 8, "/home/me"},
+		{"/home/me/twin", 8, "…me/twin"},
+		{"/home/me", 1, "…"},
+		{"/home/me", 0, ""},
+		{"/דירה/שלום", 6, "…/שלום"},
+		{"/日本/語語", 6, "…/語語"},
+		{"/語語語", 4, "…語"}, // A wide character is never cut in half
+	} {
+		got := truncateStart(c.s, c.width)
+		if got != c.want || ansi.StringWidth(got) > c.width {
+			t.Errorf("truncateStart(%q, %d) = %q, want %q", c.s, c.width, got, c.want)
 		}
 	}
 }

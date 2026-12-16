@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
+	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -55,3 +59,46 @@ func (p previewModal) paneView(_ *model, width, height int) string {
 }
 
 func (p previewModal) statusView(*model) string { return "" }
+
+type previewReadyMsg struct {
+	source  Source
+	path    string // File read, so that a preview closed in the meantime ignores it
+	content string
+	err     error
+}
+
+// apply fills the preview of the file read, if it is still open, or closes it when the
+// file could not be read.
+func (msg previewReadyMsg) apply(m *model) tea.Cmd {
+	for i, md := range m.modals {
+		if p, ok := md.(previewModal); ok && p.source == msg.source && p.path == msg.path {
+			if msg.err != nil {
+				m.setModal(i, nil) // Nothing to show
+			} else {
+				p.content = msg.content
+				m.setModal(i, p)
+			}
+			break
+		}
+	}
+	return m.reportError(msg.err)
+}
+
+// previewFileCmd reads the start of the file at path of src for the preview.
+func previewFileCmd(src Source, path string) tea.Cmd {
+	return func() tea.Msg {
+		msg := previewReadyMsg{source: src, path: path}
+		content, more, err := readHead(src, path, previewLimit)
+		switch {
+		case err != nil:
+			msg.err = fmt.Errorf("could not read file: %w", err)
+		case !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0: // Binary, as far as read
+			msg.content = fmt.Sprintf("--- Binary file: %s ---", filepath.Base(path))
+		case more:
+			msg.content = fmt.Sprintf("--- File too large for preview (%s), showing the first %d KB ---\n%s", filepath.Base(path), previewLimit/1024, content)
+		default:
+			msg.content = string(content)
+		}
+		return msg
+	}
+}

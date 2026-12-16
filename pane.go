@@ -37,7 +37,33 @@ func newPane(id int, src Source, dir string) pane {
 // boxSize is the size of the pane on screen, border included. Modals shown in place of
 // the pane fill the same box.
 func (p pane) boxSize() (width, height int) {
-	return p.width + 2, p.height + 2
+	return p.width + paneBorder, p.height + paneBorder
+}
+
+// listRows is how many entries the pane shows: its path takes the first line of its
+// content, and the last one stays blank.
+func (p pane) listRows() int {
+	return max(p.height-2, 0)
+}
+
+// directoryLoadedMsg is a listing from loadDirectoryCmd, for the pane with paneID.
+type directoryLoadedMsg struct {
+	paneID    int
+	source    Source
+	path      string // Directory of source that was loaded; the pane moves there only on success
+	files     []file
+	err       error
+	focusPath string
+}
+
+func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
+	switch msg.paneID {
+	case m.leftPane.id:
+		m.leftPane.applyListing(msg)
+	case m.rightPane.id:
+		m.rightPane.applyListing(msg)
+	}
+	return m.reportError(msg.err)
 }
 
 // loadDirectoryCmd lists dir of src for the pane: its own location to reload, another one
@@ -102,8 +128,8 @@ func (p *pane) applyListing(msg directoryLoadedMsg) {
 			if f.Path == msg.focusPath {
 				p.cursor = i
 				// Adjust viewport to make cursor visible
-				if p.cursor >= p.viewportY+p.height-2 {
-					p.viewportY = p.cursor - p.height + 3
+				if p.cursor >= p.viewportY+p.listRows() {
+					p.viewportY = p.cursor - p.listRows() + 1
 				}
 				break
 			}
@@ -168,10 +194,10 @@ func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
 			}
 		case "pgup":
 			p.search.Reset() // Clear search on navigation
-			p.cursor = max(p.cursor-p.height, 0)
+			p.cursor = max(p.cursor-p.listRows(), 0)
 		case "pgdown":
 			p.search.Reset() // Clear search on navigation
-			p.cursor = clampIndex(p.cursor+p.height, len(p.files))
+			p.cursor = clampIndex(p.cursor+p.listRows(), len(p.files))
 		case "enter":
 			p.search.Reset() // Clear search on navigation
 			if f, ok := p.cursorFile(); ok {
@@ -208,8 +234,8 @@ func (p *pane) followCursor() {
 	if p.cursor < p.viewportY {
 		p.viewportY = p.cursor
 	}
-	if p.cursor >= p.viewportY+p.height-2 {
-		p.viewportY = p.cursor - p.height + 3
+	if rows := max(p.listRows(), 1); p.cursor >= p.viewportY+rows {
+		p.viewportY = p.cursor - rows + 1
 	}
 }
 
@@ -254,9 +280,9 @@ func (p pane) quickSearch(msg tea.Msg) pane {
 // view renders the pane: its path, then the entries that fit, in its border.
 func (p pane) view() string {
 	var s strings.Builder
-	s.WriteString(p.path + "\n")
+	s.WriteString(truncateStart(p.path, p.width) + "\n")
 
-	for i := p.viewportY; i < len(p.files) && i < p.viewportY+p.height-2; i++ {
+	for i := p.viewportY; i < len(p.files) && i < p.viewportY+p.listRows(); i++ {
 		f := p.files[i]
 		name := f.Name
 		if f.IsSymlink {

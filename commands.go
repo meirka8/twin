@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -26,6 +26,12 @@ import (
 // one.
 var launch = func(path string) error { return exec.Command("xdg-open", path).Run() }
 
+type fileOpenedMsg struct {
+	err error
+}
+
+func (msg fileOpenedMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
+
 // openFileCmd opens the file at path of src with its default application.
 func openFileCmd(src Source, path string) tea.Cmd {
 	return func() tea.Msg {
@@ -39,6 +45,19 @@ func openFileCmd(src Source, path string) tea.Cmd {
 	}
 }
 
+type folderCreatedMsg struct {
+	err        error
+	folderPath string
+}
+
+// apply reloads the active pane with the cursor on the new folder.
+func (msg folderCreatedMsg) apply(m *model) tea.Cmd {
+	if msg.err != nil {
+		return m.reportError(msg.err)
+	}
+	return m.activePane().reloadCmd(msg.folderPath)
+}
+
 func createFolderCmd(src Source, path string) tea.Cmd {
 	return func() tea.Msg {
 		if err := localOnly("MkDir", src); err != nil {
@@ -47,6 +66,21 @@ func createFolderCmd(src Source, path string) tea.Cmd {
 		err := os.Mkdir(path, 0755)
 		return folderCreatedMsg{err: err, folderPath: path}
 	}
+}
+
+type fileDeletedMsg struct {
+	err error
+}
+
+// apply reloads the active pane, even after a failure: some of the files may be gone.
+func (msg fileDeletedMsg) apply(m *model) tea.Cmd {
+	cmd := m.reportError(msg.err)
+	p := m.activePane()
+	// Adjust cursor if it's out of bounds after deletion
+	if p.cursor >= len(p.files)-1 && p.cursor > 0 {
+		p.cursor--
+	}
+	return tea.Batch(cmd, p.reloadCmd(""))
 }
 
 func deleteFilesCmd(src Source, files []file) tea.Cmd {
@@ -84,6 +118,30 @@ func transferAction(move bool) string {
 	return "Copy"
 }
 
+type transferPlannedMsg struct {
+	plan     batchPlan
+	src, dst Source // Where the files come from, and where they go
+	destPath string
+	move     bool
+}
+
+// apply reports the rejected files and runs the batch, or first asks about its conflicts.
+func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
+	var cmd tea.Cmd
+	if len(msg.plan.rejected) > 0 {
+		cmd = m.reportError(errors.New(strings.Join(msg.plan.rejected, "\n")))
+	}
+	c := conflictModal{conflicts: msg.plan.conflicts, clean: msg.plan.clean, src: msg.src, dst: msg.dst, dest: msg.destPath, move: msg.move}
+	if len(c.conflicts) > 0 {
+		// Under any dialog opened while the batch was being planned: keys typed into that
+		// dialog must not answer the overwrite questions. They come once it closes, and the
+		// modal runs the batch when every conflict is decided.
+		m.modals = slices.Insert(slices.Clone(m.modals), 0, modal(c))
+		return cmd
+	}
+	return tea.Batch(cmd, c.run())
+}
+
 // planTransferCmd checks a copy/move batch from src against destDir of dst without touching
 // any file; Update then resolves conflicts and runs transferFilesCmd for the whole batch.
 func planTransferCmd(src Source, files []file, dst Source, destDir string, move bool) tea.Cmd {
@@ -98,6 +156,16 @@ func planTransferCmd(src Source, files []file, dst Source, destDir string, move 
 	}
 }
 
+type fileOperationMsg struct { // For copy/move
+	err error
+}
+
+// apply reloads both panes, even after a failure: part of the batch may have gone through.
+func (msg fileOperationMsg) apply(m *model) tea.Cmd {
+	cmd := m.reportError(msg.err)
+	return tea.Batch(cmd, m.leftPane.reloadCmd(""), m.rightPane.reloadCmd(""))
+}
+
 func transferFilesCmd(src Source, files []file, dst Source, destDir string, move bool) tea.Cmd {
 	return func() tea.Msg {
 		if err := localOnly(transferAction(move), src, dst); err != nil {
@@ -109,25 +177,6 @@ func transferFilesCmd(src Source, files []file, dst Source, destDir string, move
 
 // previewLimit is how much of a file the preview reads and shows.
 const previewLimit = 100 * 1024
-
-// previewFileCmd reads the start of the file at path of src for the preview.
-func previewFileCmd(src Source, path string) tea.Cmd {
-	return func() tea.Msg {
-		msg := previewReadyMsg{source: src, path: path}
-		content, more, err := readHead(src, path, previewLimit)
-		switch {
-		case err != nil:
-			msg.err = fmt.Errorf("could not read file: %w", err)
-		case !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0: // Binary, as far as read
-			msg.content = fmt.Sprintf("--- Binary file: %s ---", filepath.Base(path))
-		case more:
-			msg.content = fmt.Sprintf("--- File too large for preview (%s), showing the first %d KB ---\n%s", filepath.Base(path), previewLimit/1024, content)
-		default:
-			msg.content = string(content)
-		}
-		return msg
-	}
-}
 
 // readHead reads at most limit bytes from the start of the file at path of src, without
 // splitting a UTF-8 character at the end; more reports whether the file goes on.
@@ -151,6 +200,19 @@ func readHead(src Source, path string, limit int) (_ []byte, more bool, err erro
 		}
 	}
 	return content, true, nil
+}
+
+type driveUnmountedMsg struct {
+	err       error
+	drivePath string
+}
+
+func (msg driveUnmountedMsg) apply(m *model) tea.Cmd {
+	if msg.err != nil {
+		return m.reportError(msg.err)
+	}
+	m.drives = getMountedDrives() // The favorites list clamps its cursor to the new list
+	return nil
 }
 
 func unmountDriveCmd(path string) tea.Cmd {

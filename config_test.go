@@ -85,7 +85,7 @@ move = ["alt+c"]`, map[string][]string{"copy": {"alt+m"}, "move": {"alt+c"}}},
 			if tt.config != "" {
 				path = writeConfig(t, tt.config)
 			}
-			actions, err := loadActions(path)
+			_, actions, err := loadConfig(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -153,7 +153,7 @@ mve = []`, `no action is called "mve"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeConfig(t, tt.config)
-			actions, err := loadActions(path)
+			_, actions, err := loadConfig(path)
 			if err == nil || actions != nil {
 				t.Fatalf("got %d actions, error %v; want no actions and an error", len(actions), err)
 			}
@@ -170,7 +170,7 @@ mve = []`, `no action is called "mve"`},
 }
 
 func TestUnknownSectionIsOneMistake(t *testing.T) {
-	_, err := loadActions(writeConfig(t, "[theme]\nname = \"nord\"\naccent = 1"))
+	_, _, err := loadConfig(writeConfig(t, "[theme]\nname = \"nord\"\naccent = 1"))
 	if err == nil || strings.Count(err.Error(), "\n") != 0 || !strings.HasSuffix(err.Error(), "unknown setting theme") {
 		t.Fatalf("error %q, want one line about the theme section", err)
 	}

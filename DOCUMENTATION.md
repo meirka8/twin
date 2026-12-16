@@ -30,7 +30,8 @@ it was in when Twin last quit, or in the current directory if that one is gone (
 
 ## The screen
 
-- **Panes.** Each pane shows its directory path on the first line and its entries below:
+- **Panes.** Each pane shows its directory path on the first line (a path too long for the pane
+  loses its start, marked with `…`, so its end stays visible) and its entries below:
   directories first (in blue), then files, each group sorted by name in byte order (capitals
   before lowercase). Hidden files are always shown. Every directory except `/` starts with a
   `..` entry that leads to the parent. Symbolic links end in `@`; a link to a directory is listed
@@ -78,7 +79,7 @@ action as in the last column.
 | Key | Action |
 | --- | --- |
 | `↑` `↓` | Move the cursor |
-| `PgUp` `PgDn` | Move the cursor by a pane's height |
+| `PgUp` `PgDn` | Move the cursor by the number of entries a pane shows |
 | `Home` `End` | First or last entry |
 | `Enter` | Enter a directory, or open a file with `xdg-open`. On `..`, go up with the cursor on the directory you came from |
 | any letter, digit or symbol, in any script | Quick search |

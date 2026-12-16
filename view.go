@@ -20,6 +20,55 @@ func (m model) View() tea.View {
 	return v
 }
 
+// statusBarHeight is the height of the status bar: one line, even when it is empty.
+const statusBarHeight = 1
+
+// paneBorder is the height and the width the border adds to a pane's content.
+const paneBorder = 2
+
+// layout shares the terminal out: the bars below the panes take the lines they need, and
+// the two panes split what is left, the left one taking the smaller half of an odd width.
+// Every size is clamped at 0, so a tiny terminal gives empty panes rather than a panic.
+type layout struct {
+	leftWidth, rightWidth int // Content width of each pane, inside its border
+	paneHeight            int // Content height of both panes, inside their borders
+}
+
+// newLayout lays out a width×height terminal with bars of the given heights below the
+// panes.
+func newLayout(width, height int, bars ...int) layout {
+	for _, b := range bars {
+		height -= b
+	}
+	left := width / 2
+	return layout{
+		leftWidth:  max(left-paneBorder, 0),
+		rightWidth: max(width-left-paneBorder, 0),
+		paneHeight: max(height-paneBorder, 0),
+	}
+}
+
+// barHeights are the heights of the bars shown below the panes, top to bottom.
+func (m *model) barHeights() []int {
+	return []int{statusBarHeight, lipgloss.Height(m.hintsView())}
+}
+
+// resize lays the screen out for a terminal of width×height cells.
+func (m *model) resize(width, height int) {
+	m.width, m.height = width, height
+	m.relayout()
+}
+
+// relayout sizes the panes for the terminal and the bars shown now. Anything that changes
+// a bar's height calls it.
+func (m *model) relayout() {
+	l := newLayout(m.width, m.height, m.barHeights()...)
+	m.leftPane.width, m.rightPane.width = l.leftWidth, l.rightWidth
+	m.leftPane.height, m.rightPane.height = l.paneHeight, l.paneHeight
+	m.leftPane.followCursor() // A shrink must not leave the cursor out of view
+	m.rightPane.followCursor()
+}
+
 // render lays out the panes, the status bar and the hint bar.
 func (m model) render() string {
 	if m.quitting {
@@ -57,9 +106,8 @@ func (m model) statusBarView() string {
 		}
 	}
 
-	screenWidth := m.leftPane.width + m.rightPane.width + 4 // Both panes with their borders
 	if m.toast != "" {
-		width := max(screenWidth-errorToastStyle.GetHorizontalFrameSize(), 0)
+		width := max(m.width-errorToastStyle.GetHorizontalFrameSize(), 0)
 		return errorToastStyle.Render(ansi.Truncate("! "+m.toast, width, "…"))
 	}
 
@@ -74,7 +122,7 @@ func (m model) statusBarView() string {
 		return search
 	}
 	status := fmt.Sprintf("%s | %s | %s", f.Name, f.Mode.String(), f.ModTime.Format("2006-01-02 15:04:05"))
-	width := max(screenWidth-lipgloss.Width(search)-statusBar.GetHorizontalFrameSize(), 0)
+	width := max(m.width-lipgloss.Width(search)-statusBar.GetHorizontalFrameSize(), 0)
 	return search + statusBar.Render(ansi.Truncate(status, width, "…"))
 }
 
