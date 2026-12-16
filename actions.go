@@ -57,6 +57,7 @@ func defaultActions() []action {
 		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", group: groupPanes, keys: []string{"alt+i"}, run: (*model).syncPanes},
 		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", group: groupPanes, keys: []string{"alt+o"}, enabled: onDirectory, needs: "a directory under the cursor", run: (*model).openInOther},
 		{name: "error_log", title: "Log", help: "Error log", group: groupTwin, keys: []string{"alt+l"}, run: opens(logModal{})},
+		{name: "listing_mode", title: "Brief/Full", help: "Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns)", group: groupPanes, keys: []string{"alt+t"}, run: (*model).toggleListingMode},
 	}
 }
 
@@ -266,7 +267,7 @@ func (m *model) copyPath() tea.Cmd {
 		// The end of the path names the file: a path too long for the status bar loses its start.
 		prefix := "Copied "
 		room := m.width - m.styles.infoToast.GetHorizontalFrameSize() - len(prefix)
-		note = prefix + truncateStart(paths[0], max(room, 1))
+		note = prefix + truncateStart(safeText(paths[0]), max(room, 1)) // Measured as drawn
 	}
 	return tea.Batch(copyToClipboardCmd(strings.Join(paths, "\n")), m.notify(note))
 }
@@ -294,6 +295,11 @@ func (m *model) addFavorite() tea.Cmd {
 func (m *model) syncPanes() tea.Cmd {
 	p := m.activePane()
 	return m.inactivePane().loadDirectoryCmd(p.source, p.path, "")
+}
+
+func (m *model) toggleListingMode() tea.Cmd {
+	m.activePane().toggleMode()
+	return nil
 }
 
 func (m *model) openInOther() tea.Cmd {

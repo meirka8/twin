@@ -1,0 +1,20 @@
+┌──────────────────────────────────────────────────────────┐┌──────────────────────────────────────────────────────────┐
+│/home/user/mix                                            ││/home/user/other                                          │
+│ ..                                                       ││ ..                                                       │
+│ src                                    -   5m drwxr-xr-x ││ x                                      0   2d -rw-r--r-- │
+│ a-very-long-file-n…he-middle-cut.go  512  now -rw-r--r-- ││                                                          │
+│ dangling@                              7   1w lrwxrwxrwx ││                                                          │
+│ latest@                                9   2d lrwxrwxrwx ││                                                          │
+│ run.sh                              2.0K   1d -rwsr-xr-x ││                                                          │
+│ Привет мир.md                       1.5M   3w -rw------- ││                                                          │
+│ שלום עולם.txt                        12K   3h -rw-r--r-- ││                                                          │
+│ 日本語のファイル名…ても長いです.txt  88M  3mo -rw-r--r-- ││                                                          │
+│ 🎉 party plan.md                     10G   2y -rw-r--r-- ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+└──────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
+ dangling | lrwxrwxrwx | 2026-03-07 17:09:26
+1Help          3View          5Copy          6Move          7MkDir         8Delete        9Palette       10Quit

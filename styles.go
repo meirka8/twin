@@ -25,6 +25,13 @@ type styles struct {
 	selectedOnCursor [2]lipgloss.Style
 	cursor           lipgloss.Style // A cursor row in a list, such as the favorites
 
+	// The columns of a pane in Full mode, off the cursor row (see pane_view.go): the size
+	// by its unit, bytes to gigabytes and more, and the age by how recent it is.
+	sizes [sizeScales]lipgloss.Style
+	ages  [ageScales]lipgloss.Style
+	dim   lipgloss.Style // What a column has nothing to say about: a directory's size
+	perms lipgloss.Style // Permissions
+
 	statusBar     lipgloss.Style
 	searchChip    lipgloss.Style // The quick-search query in the status bar
 	inputPrompt   lipgloss.Style // A text prompt in the status bar
@@ -59,6 +66,7 @@ const (
 	kindDir
 	kindExec
 	kindSymlink
+	kindBrokenSymlink
 	kindCount
 )
 
@@ -82,7 +90,7 @@ func newStyles(p palette, plain bool) styles {
 	s.paneActive = s.paneActive.BorderForeground(p.BorderActive)
 	s.paneInactive = s.paneInactive.BorderForeground(p.Border)
 
-	kinds := [kindCount]color.Color{kindDir: p.Dir, kindExec: p.Exec, kindSymlink: p.Symlink}
+	kinds := [kindCount]color.Color{kindDir: p.Dir, kindExec: p.Exec, kindSymlink: p.Symlink, kindBrokenSymlink: p.BrokenSymlink}
 	for k, c := range kinds {
 		if c != nil {
 			s.names[k] = s.names[k].Foreground(c)
@@ -101,6 +109,14 @@ func newStyles(p palette, plain bool) styles {
 		s.selectedOnCursor[active] = lipgloss.NewStyle().Background(bg).Foreground(p.CursorFg).Bold(true).Underline(true)
 	}
 	s.cursor = s.onCursor[1][kindFile]
+	for i, c := range [sizeScales]color.Color{p.SizeB, p.SizeKB, p.SizeMB, p.SizeGB} {
+		s.sizes[i] = lipgloss.NewStyle().Foreground(c)
+	}
+	for i, c := range [ageScales]color.Color{p.AgeHour, p.AgeDay, p.AgeMonth, p.AgeOlder} {
+		s.ages[i] = lipgloss.NewStyle().Foreground(c)
+	}
+	s.dim = s.dim.Foreground(p.Muted)
+	s.perms = s.perms.Foreground(p.Muted)
 
 	s.statusBar = s.statusBar.Background(p.Surface).Foreground(p.Subtle)
 	s.searchChip = s.searchChip.Background(p.Accent).Foreground(p.Bg)
@@ -136,6 +152,8 @@ func plainStyles() styles {
 	// The same size as the normal border, so that the layout does not change.
 	s.paneActive = s.paneActive.Border(lipgloss.DoubleBorder(), true)
 	s.names[kindDir] = s.names[kindDir].Bold(true)
+	s.names[kindBrokenSymlink] = s.names[kindBrokenSymlink].Strikethrough(true)
+	s.dim = s.dim.Faint(true)
 	s.selected = s.selected.Underline(true)
 	for k, name := range s.names {
 		s.onCursor[0][k] = name.Reverse(true).Faint(true)
@@ -204,6 +222,8 @@ func kindOf(f file) entryKind {
 	switch {
 	case f.IsDir:
 		return kindDir
+	case f.BrokenLink:
+		return kindBrokenSymlink
 	case f.IsSymlink:
 		return kindSymlink
 	case f.Mode.IsRegular() && f.Mode&0o111 != 0:

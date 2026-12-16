@@ -1,15 +1,15 @@
 ┌──────────────────────────────────────────────────────────┐┌──────────────────────────────────────────────────────────┐
 │/home/user/projects                                       ││/home/user/backup                                         │
 │ ..                                                       ││ ..                                                       │
-│ docs                                                     ││ 2025                                                     │
-│ locked                                                   ││ notes.txt                                                │
-│ src                                                      ││                                                          │
-│ go.mod                                                   ││                                                          │
-│ notes.txt                                                ││                                                          │
-│ Привет мир.md                                            ││                                                          │
-│ שלום עולם.txt                                            ││                                                          │
-│ 日本語のファイル.txt                                     ││                                                          │
-│ 🎉 party plan.md                                         ││                                                          │
+│ docs                                   -   2d drwxr-xr-x ││ 2025                                   -   2d drwxr-xr-x │
+│ locked                                 -   2d drwxr-xr-x ││ notes.txt                             10   2d -rw-r--r-- │
+│ src                                    -   2d drwxr-xr-x ││                                                          │
+│ go.mod                                15   2d -rw-r--r-- ││                                                          │
+│ notes.txt                            153   2d -rw-r--r-- ││                                                          │
+│ Привет мир.md                          7   2d -rw-r--r-- ││                                                          │
+│ שלום עולם.txt                          6   2d -rw-r--r-- ││                                                          │
+│ 日本語のファイル.txt                   8   2d -rw-r--r-- ││                                                          │
+│ 🎉 party plan.md                       5   2d -rw-r--r-- ││                                                          │
 │                                                          ││                                                          │
 │                                                          ││                                                          │
 │                                                          ││                                                          │

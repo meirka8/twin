@@ -69,7 +69,7 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 	var s strings.Builder
 	s.WriteString("Favorites\n\n")
 	item := func(i int, path string) {
-		path = truncateStart(path, room-2)
+		path = truncateStart(safeText(path), room-2) // A mount point can be named anything
 		if i == cursor {
 			s.WriteString(m.styles.cursor.Render("> " + path))
 		} else {

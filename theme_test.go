@@ -181,7 +181,7 @@ func TestStylesFollowTheTerminal(t *testing.T) {
 	if !m.styles.cursor.GetReverse() {
 		t.Error("no colours: the cursor is not drawn in reverse video")
 	}
-	if !reverseVideo.MatchString(m.leftPane.view(&m.styles)) {
+	if !reverseVideo.MatchString(m.leftPane.view(&m.styles, m.listing())) {
 		t.Error("no colours: the pane does not show its cursor in reverse video")
 	}
 }
@@ -194,7 +194,7 @@ func TestPaneDrawsTheThemesCursor(t *testing.T) {
 	m := newTestModel(t, t.TempDir(), t.TempDir())
 	r, g, b, _ := themes[defaultTheme].dark.Cursor.RGBA()
 	sgr := fmt.Sprintf("48;2;%d;%d;%d", r>>8, g>>8, b>>8)
-	if !strings.Contains(m.leftPane.view(&m.styles), sgr) {
+	if !strings.Contains(m.leftPane.view(&m.styles, m.listing()), sgr) {
 		t.Errorf("the active pane's cursor is not on %s", sgr)
 	}
 }

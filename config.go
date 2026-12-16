@@ -26,6 +26,8 @@ type config struct {
 	Keys map[string][]string `toml:"keys"`
 	// Theme chooses the colours; see theme.go.
 	Theme themeConfig `toml:"theme"`
+	// View sets how the panes list their entries; see pane_view.go.
+	View viewConfig `toml:"view"`
 }
 
 // configPath returns $XDG_CONFIG_HOME/twin/config.toml, or ~/.config/twin/config.toml.
@@ -85,19 +87,24 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil
 }
 
 // setConfig makes c the config, with the actions it gives keys to (from loadConfig).
+// A new [view] mode sets both panes' mode; a config that leaves it as it was keeps the
+// modes Alt+T gave them.
 func (m *model) setConfig(c config, actions []action) {
+	if mode := c.View.listingMode(); mode != m.cfg.View.listingMode() {
+		m.leftPane.mode, m.rightPane.mode = mode, mode
+	}
 	m.cfg = c
 	m.setActions(actions)
 	m.colorsDropped = false
 	m.restyle()
-	m.relayout() // The hint bar may have changed
+	m.relayout() // The hint bar may have changed, and the panes' modes
 }
 
 // joinFlat joins errs, taking apart the ones that join several, so that inFile names the

@@ -28,6 +28,10 @@ import (
 // status bar shows the same date in every time zone.
 var goldenTime = time.Date(2026, 3, 14, 15, 9, 26, 0, time.UTC)
 
+// goldenNow is the time the snapshots are taken at, two days after goldenTime, so that
+// the ages in the panes are the same at every run.
+func goldenNow() time.Time { return goldenTime.Add(50 * time.Hour) }
+
 func init() {
 	// Times of local files come in the local time zone: the tests run in UTC, so that the
 	// status bar shows the same time on every machine.
@@ -39,6 +43,7 @@ func init() {
 type fixtureFS struct {
 	*memSource
 	unreadable map[string]bool
+	meta       map[string]file // Size, mode, time and link flags of a path, over the defaults
 }
 
 var (
@@ -48,7 +53,7 @@ var (
 
 // newFixtureFS is a fixtureFS of the files given, path → content.
 func newFixtureFS(files map[string]string, unreadable ...string) *fixtureFS {
-	s := &fixtureFS{memSource: &memSource{files: files}, unreadable: map[string]bool{}}
+	s := &fixtureFS{memSource: &memSource{files: files}, unreadable: map[string]bool{}, meta: map[string]file{}}
 	for _, dir := range unreadable {
 		s.unreadable[dir] = true
 	}
@@ -65,8 +70,50 @@ func (s *fixtureFS) List(dir string) ([]file, error) {
 		if f.IsDir {
 			files[i].Mode, files[i].Size = fs.ModeDir|0o755, 4096
 		}
+		if m, ok := s.meta[f.Path]; ok {
+			files[i].Size, files[i].Mode, files[i].ModTime = m.Size, m.Mode, m.ModTime
+			files[i].IsSymlink, files[i].BrokenLink = m.IsSymlink, m.BrokenLink
+		}
 	}
 	return files, err
+}
+
+// fixtureColumns is a directory of entries of every size and age, of every kind, with
+// names in several scripts, for the columns of Full mode and the names of Brief mode.
+func fixtureColumns() *fixtureFS {
+	const dir = "/home/user/mix/"
+	s := newFixtureFS(map[string]string{
+		dir + "src/main.go":                                        "",
+		dir + "שלום עולם.txt":                                      "",
+		dir + "Привет мир.md":                                      "",
+		dir + "日本語のファイル名がとても長いです.txt":                              "",
+		dir + "🎉 party plan.md":                                    "",
+		dir + "a-very-long-file-name-that-needs-the-middle-cut.go": "",
+		dir + "run.sh":                                             "",
+		dir + "latest":                                             "",
+		dir + "dangling":                                           "",
+		"/home/user/other/x":                                       "",
+	})
+	now := goldenNow()
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	const day = 24 * time.Hour
+	for name, m := range map[string]file{
+		"src":           {Mode: fs.ModeDir | 0o755, ModTime: ago(5 * time.Minute)},
+		"שלום עולם.txt": {Size: 12 << 10, Mode: 0o644, ModTime: ago(3 * time.Hour)},
+		"Привет мир.md": {Size: 3 << 19, Mode: 0o600, ModTime: ago(22 * day)},
+		"日本語のファイル名がとても長いです.txt": {Size: 88 << 20, Mode: 0o644, ModTime: ago(100 * day)},
+		"🎉 party plan.md": {Size: 42 << 28, Mode: 0o644, ModTime: ago(800 * day)},
+		"a-very-long-file-name-that-needs-the-middle-cut.go": {Size: 512, Mode: 0o644, ModTime: ago(30 * time.Second)},
+		"run.sh":   {Size: 2 << 10, Mode: fs.ModeSetuid | 0o755, ModTime: ago(day + time.Hour)},
+		"latest":   {Size: 9, Mode: fs.ModeSymlink | 0o777, ModTime: ago(2 * day), IsSymlink: true},
+		"dangling": {Size: 7, Mode: fs.ModeSymlink | 0o777, ModTime: ago(9 * day), IsSymlink: true, BrokenLink: true},
+	} {
+		if name == "src" {
+			m.IsDir = true
+		}
+		s.meta[dir+name] = m
+	}
+	return s
 }
 
 // Stat describes a directory, for the time of "..".
@@ -109,6 +156,7 @@ func fixtureHome() *fixtureFS {
 func goldenModel(t *testing.T, width, height int, src Source, left, right string) model {
 	t.Helper()
 	m := newModel(left, right)
+	m.now = goldenNow
 	m.leftPane = newPane(0, src, left)
 	m.leftPane.active = true
 	m.rightPane = newPane(1, src, right)
@@ -172,6 +220,19 @@ func fixLocal(t *testing.T, dir string) {
 
 func TestGoldenStartupANSI(t *testing.T) {
 	m := goldenModel(t, 80, 24, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	golden.RequireEqual(t, m.render()+"\n")
+}
+
+// columnKeys select a file and leave the cursor on another one; briefKeys do the same in
+// Brief mode, with the cursor in the second column.
+var (
+	columnKeys = []tea.Msg{press(tea.KeyDown), press(tea.KeyDown), press(tea.KeyInsert)}
+	briefKeys  = []tea.Msg{alt('t'), press(tea.KeyDown), press(tea.KeyDown), press(tea.KeyInsert), press(tea.KeyDown), press(tea.KeyDown), press(tea.KeyDown)}
+)
+
+// The colours of the columns: the size heat scale, the age gradient, a broken link.
+func TestGoldenColumnsANSI(t *testing.T) {
+	m := goldenModel(t, 120, 20, fixtureColumns(), "/home/user/mix", "/home/user/other")
 	golden.RequireEqual(t, m.render()+"\n")
 }
 
@@ -246,6 +307,15 @@ func TestGolden(t *testing.T) {
 				return send(t, m, press(tea.KeyEnd))
 			},
 		},
+		// Full mode drops the columns from the right as the panes narrow: all of them, then
+		// no permissions, then the size only.
+		{name: "full_120", width: 120, height: 20, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/other", keys: columnKeys},
+		{name: "full_80", width: 80, height: 20, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/other", keys: columnKeys},
+		{name: "full_50", width: 50, height: 20, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/other", keys: columnKeys},
+		// Brief mode in the left pane, in three, two and one columns.
+		{name: "brief_120", width: 120, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys},
+		{name: "brief_80", width: 80, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys},
+		{name: "brief_50", width: 50, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys},
 		{
 			name: "long_path", width: 80, height: 24,
 			src: func() *fixtureFS {
@@ -322,6 +392,7 @@ func TestRenderFitsTheTerminal(t *testing.T) {
 		"search":    {key('n'), key('o')},
 		"palette":   {press(tea.KeyF9), key('c')},
 		"help":      {press(tea.KeyF1), press(tea.KeyEnd)},
+		"brief":     {alt('t'), press(tea.KeyEnd)},
 	}
 	for _, size := range [][2]int{{80, 24}, {85, 24}, {40, 12}, {20, 5}, {20, 4}, {20, 3}, {1, 1}} {
 		for name, keys := range states {

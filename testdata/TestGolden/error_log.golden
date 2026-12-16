@@ -1,8 +1,8 @@
 ┌──────────────────────────────────────┐┌──────────────────────────────────────┐
 │ Error log (1)                        ││/home/user/backup                     │
 │ 15:09:26 open                        ││ ..                                   │
-│ /home/user/projects/locked:          ││ 2025                                 │
-│ permission denied                    ││ notes.txt                            │
+│ /home/user/projects/locked:          ││ 2025                          -   2d │
+│ permission denied                    ││ notes.txt                    10   2d │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │

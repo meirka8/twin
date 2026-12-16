@@ -32,10 +32,29 @@ it was in when Twin last quit, or in the current directory if that one is gone (
 
 - **Panes.** Each pane shows its directory path on the first line (a path too long for the pane
   loses its start, marked with `…`, so its end stays visible) and its entries below:
-  directories first (in blue), then files, each group sorted by name in byte order (capitals
-  before lowercase). Hidden files are always shown. Every directory except `/` starts with a
-  `..` entry that leads to the parent. Symbolic links end in `@`; a link to a directory is listed
-  with the directories and is entered like one.
+  directories first, then files, each group sorted by name in byte order (capitals before
+  lowercase). Hidden files are always shown. Every directory except `/` starts with a `..` entry
+  that leads to the parent; its row reads "parent directory" and the status bar shows its
+  permissions. Symbolic links end in `@`; a link to a directory is listed with the directories
+  and is entered like one. A link that is broken, or loops, is drawn in the `symlink.broken`
+  colour (struck through in the mono theme).
+- **Full mode.** The default. Each row shows the name, then the size, the age and the
+  permissions. The size is in K, M or G with 1024 units, fitted to 4 cells, and `-` for a
+  directory. The age is relative (`now`, `5m`, `3h`, `2d`, `3w`, `3mo`, `1y`) and its colour
+  follows the freshness. The permissions are written as in `ls -l`. The columns drop from the
+  right as the pane narrows: permissions first, then age, then size (a column for git status is
+  reserved and not drawn yet).
+- **Brief mode.** Names only, in 1 to 3 columns of at least 16 cells, filled down and then
+  across. Alt+T switches the active pane between Full and Brief (`listing_mode`). A terminal
+  without the keyboard protocol sends Alt+T as Esc then `t`; GNOME Terminal with its menu bar
+  shown may keep the key for itself, so bind another with `listing_mode` under `[keys]`. Unlike
+  Midnight Commander's Alt+T, which has more layouts, there are two modes.
+- **Long names.** A name too long for its cell is cut in the middle, keeping an extension of up
+  to 8 cells: `very-long…name.go`.
+- **Unsafe characters.** Control characters, invalid UTF-8, bidirectional controls and line
+  separators in names, paths, messages and previews are drawn as `?`, and a tab in a name as
+  `→`, so a file name cannot move the cursor or change the terminal. The files keep their real
+  names for every operation.
 - **Active pane.** The active pane has a blue border, the other a grey one. Copy and move always
   go from the active pane into the other pane's directory.
 - **Status bar.** Shows the name, permissions and modification time of the entry under the
@@ -82,6 +101,7 @@ action as in the last column.
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
 | `Alt+O` | | Open the directory under the cursor in the other pane | `open_in_other` |
 | `Alt+L` | | Error log | `error_log` |
+| `Alt+T` | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
 <!-- end of shortcuts -->
 
 ### Command palette
@@ -110,7 +130,8 @@ Terminal opens its own help); the command palette lists Help too.
 | Key | Action |
 | --- | --- |
 | `↑` `↓` | Move the cursor |
-| `PgUp` `PgDn` | Move the cursor by the number of entries a pane shows |
+| `←` `→` | In Brief mode, move a column left or right |
+| `PgUp` `PgDn` | Move the cursor by the entries a pane shows: a page (all visible columns in Brief mode) |
 | `Home` `End` | First or last entry |
 | `Enter` | Enter a directory, or open a file with `xdg-open`. On `..`, go up with the cursor on the directory you came from |
 | any letter, digit or symbol, in any script | Quick search |
@@ -261,7 +282,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys and the theme. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme and the view. Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -269,6 +290,10 @@ it every two seconds and applies a change right away, without a restart.
 copy = ["f5", "ctrl+k"]          # Copy on F5 and Ctrl+K, no longer on Alt+C
 delete = []                      # No key deletes
 switch_pane = ["tab", "ctrl+w"]
+
+[view]
+mode = "brief"                   # Both panes start in Brief mode
+columns = ["size", "age"]        # Full mode shows only these, in this order
 ```
 
 - Each line names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
@@ -289,6 +314,13 @@ switch_pane = ["tab", "ctrl+w"]
   keypad key that types a character, such as `plus`. With Alt or Ctrl they can run an action:
   `ctrl+plus`.
 - The key bar shows an action when it has a function key, F1 to F12, under the title of the action.
+- `[view] mode` is `"full"` (the default) or `"brief"`. A changed `mode` sets both panes to it;
+  other edits to the file keep the mode Alt+T gave each pane.
+- `[view] columns` lists the Full mode columns after the name, which is always first and cannot
+  be listed: `"git"`, `"size"`, `"age"` and `"perms"`. Left out, all show; an empty list shows
+  none. An unknown or repeated column is an error. Narrow panes still drop columns from the right.
+- `left` and `right` stay with the pane (they move a column in Brief mode), so binding them is
+  an error: a config that does so leaves the default keys until it is fixed.
 - A mistake is reported in the error log, and the whole file is then ignored, so the keys stay
   as they were. A mistake is invalid TOML, an unknown setting or action, an unknown key or
   modifier, a key that stays with the pane, a key given to two actions, or Quit left without a
@@ -415,8 +447,7 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
 - Delete is permanent; there is no trash and no undo.
 - Copy and move show no progress and cannot be cancelled.
-- The config file only sets the keys so far.
-- Long names and paths are not shortened to fit the pane.
+- The config file sets the keys, the theme and the view so far.
 
 ## Under the hood
 
@@ -441,7 +472,8 @@ the list showing.
 | --- | --- |
 | `model.go` | The `model` state and the initial state |
 | `actions.go` | The actions: every command with its title, help line, default keys and when it applies |
-| `pane.go` | A pane: its listing, cursor, selection, navigation, quick search and rendering |
+| `pane.go` | A pane: its listing, cursor, selection, navigation and quick search |
+| `pane_view.go` | Drawing a pane: Full and Brief rows, columns, name truncation |
 | `source.go` | Where a pane's entries come from, and the local filesystem |
 | `update.go` | `Update`: results of commands, then keys to the modal on top, the actions or the pane |
 | `modal.go` | The modal stack |

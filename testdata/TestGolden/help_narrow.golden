@@ -5,12 +5,12 @@
 │         up       ││ notes.txt        │
 │ Down    Cursor   ││                  │
 │         down     ││                  │
-│ PgUp    Page up  ││                  │
-│ PgDn    Page     ││                  │
-│         down     ││                  │
-│ Home    First    ││                  │
-│         entry    ││                  │
+│ Left    Column   ││                  │
+│         left     ││                  │
+│         (Brief   ││                  │
+│         mode)    ││                  │
+│ Right   Column   ││                  │
 │ [↑/↓/PgUp/PgDn]… ││                  │
 ╰──────────────────╯└──────────────────┘
- .. | d--------- | 2026-03-14 15:09:26
+ .. | parent directory | drwxr-xr-x | …
 1Help3View5Copy6Move7MkDi8Dele9Pale10Qui

@@ -30,5 +30,5 @@ func (c confirmModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 func (c confirmModal) paneView(*model, int, int) string { return "" }
 
 func (c confirmModal) statusView(m *model) string {
-	return m.styles.confirmPrompt.Render(c.prompt + " (y/n)")
+	return m.styles.confirmPrompt.Render(safeText(c.prompt) + " (y/n)") // It may quote a name
 }

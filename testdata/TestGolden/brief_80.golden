@@ -1,0 +1,12 @@
+┌──────────────────────────────────────┐┌──────────────────────────────────────┐
+│/home/user/mix                        ││/home/user/mix                        │
+│ ..               │ Привет мир.md     ││ ..                                   │
+│ src              │ שלום עולם.txt     ││ src                           -   5m │
+│ a-very-l…-cut.go │ 日本語の…です.txt ││ a-very-long-f…iddle-cut.go  512  now │
+│ dangling@        │ 🎉 party plan.md  ││ dangling@                     7   1w │
+│ latest@          │                   ││ latest@                       9   2d │
+│ run.sh           │                   ││ run.sh                     2.0K   1d │
+│                                      ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+ Привет мир.md | -rw------- | 2026-02-22 17:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

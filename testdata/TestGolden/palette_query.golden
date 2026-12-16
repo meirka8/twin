@@ -1,12 +1,12 @@
 ╭──────────────────────────────────────╮┌──────────────────────────────────────┐
 │  > cop                               ││/home/user/backup                     │
 │                                      ││ ..                                   │
-│ Copy                        Alt+C F5 ││ 2025                                 │
-│ Copy Path                      Alt+P ││ notes.txt                            │
+│ Copy                        Alt+C F5 ││ 2025                          -   2d │
+│ Copy Path                      Alt+P ││ notes.txt                    10   2d │
 │ MkDir                       Alt+N F7 ││                                      │
 │ Open in Other                  Alt+O ││                                      │
 │ Sync Panes                     Alt+I ││                                      │
-│                                      ││                                      │
+│ Brief/Full                     Alt+T ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
@@ -20,5 +20,5 @@
 │                                      ││                                      │
 │ Copy to the other pane               ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────────────────┘
- .. | d--------- | 2026-03-14 15:09:26
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
 1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

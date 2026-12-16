@@ -105,6 +105,7 @@ func finalFrame(t *testing.T, tm *teatest.TestModel) string {
 
 func TestE2EEnterDirectoryAndBack(t *testing.T) {
 	m := newModel("", "")
+	m.now = goldenNow
 	src := fixtureHome()
 	m.leftPane, m.rightPane = newPane(0, src, "/home/user/projects"), newPane(1, src, "/home/user/backup")
 	m.leftPane.active = true
@@ -131,7 +132,9 @@ func TestE2ECopyConflictAnsweredNo(t *testing.T) {
 	writeFiles(t, srcDir, "new", "a", "b")
 	writeFiles(t, dstDir, "old", "b")
 	fixLocal(t, base)
-	tm, states := startProgram(t, newModel(srcDir, dstDir), 84, 28)
+	m := newModel(srcDir, dstDir)
+	m.now = goldenNow
+	tm, states := startProgram(t, m, 84, 28)
 	waitState(t, states, "left src#0 [.. a b] on .., 0 selected | right dst#0 [.. b] on .., 0 selected | modals 0")
 
 	tm.Send(press(tea.KeyDown))
@@ -159,6 +162,7 @@ func TestE2ECopyConflictAnsweredNo(t *testing.T) {
 
 func TestE2EQuitKeyEndsTheProgram(t *testing.T) {
 	m := newModel("", "")
+	m.now = goldenNow
 	src := fixtureHome()
 	m.leftPane, m.rightPane = newPane(0, src, "/home/user/backup"), newPane(1, src, "/home/user/backup")
 	m.leftPane.active = true

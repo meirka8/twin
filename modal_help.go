@@ -19,6 +19,8 @@ type helpModal struct {
 var paneKeyHelp = map[string]string{
 	"up":        "Cursor up",
 	"down":      "Cursor down",
+	"left":      "Column left (Brief mode)",
+	"right":     "Column right (Brief mode)",
 	"pgup":      "Page up",
 	"pgdown":    "Page down",
 	"home":      "First entry",

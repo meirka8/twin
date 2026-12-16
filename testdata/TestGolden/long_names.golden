@@ -1,16 +1,16 @@
 ┌──────────────────────────────────────┐┌──────────────────────────────────────┐
 │/data                                 ││/data                                 │
 │ ..                                   ││ ..                                   │
-│ another-directory-with-a-name-that-  ││ another-directory-with-a-name-that-  │
-│goes-on-and-on-and-on                 ││goes-on-and-on-and-on                 │
-│ a file name that is much longer than ││ a file name that is much longer than │
-│the pane it is listed in.tar.gz       ││the pane it is listed in.tar.gz       │
-│ short.txt                            ││ short.txt                            │
-│ שם קובץ ארוך מאוד בעברית שלא נכנס    ││ שם קובץ ארוך מאוד בעברית שלא נכנס    │
-│בחלונית אחת בשום אופן.txt             ││בחלונית אחת בשום אופן.txt             │
+│ another-direc…nd-on-and-on    -   2d ││ another-direc…nd-on-and-on    -   2d │
+│ a file name t…ed in.tar.gz    0   2d ││ a file name t…ed in.tar.gz    0   2d │
+│ short.txt                     0   2d ││ short.txt                     0   2d │
+│ שם קובץ ארוך …שום אופן.txt    0   2d ││ שם קובץ ארוך …שום אופן.txt    0   2d │
+│ とても長い日…ァイル名.txt     0   2d ││ とても長い日…ァイル名.txt     0   2d │
 │                                      ││                                      │
-│とても長い日本語のファイル名がここにあ││とても長い日本語のファイル名がここにあ│
-│りますとても長い日本語のファイル名.txt││りますとても長い日本語のファイル名.txt│
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │

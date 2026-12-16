@@ -16,6 +16,32 @@ type previewModal struct {
 	path    string // File shown, of source; previewReadyMsg for any other file is stale
 	content string // Empty until previewFileCmd reports back
 	scrollY int    // First line shown
+	// lines is content wrapped to wrapWidth, kept so that a key does not wrap the whole
+	// file again (up to previewLimit); see wrapped.
+	lines     []string
+	wrapWidth int
+}
+
+// wrapped returns p with its content wrapped to width, wrapping it only if it is not
+// already. Wrapping happens where the modal's state changes (a key, the content arriving,
+// a resize), never in paneView, which cannot keep the result.
+func (p previewModal) wrapped(width int) previewModal {
+	if p.lines == nil || p.wrapWidth != width {
+		p.lines, p.wrapWidth = calculateWrappedLines(p.content, width), width
+	}
+	return p
+}
+
+// previewTextWidth is the width the preview's text wraps to in the active pane of m.
+func previewTextWidth(m *model) int {
+	width, height := m.activePane().boxSize()
+	w, _ := previewTextSize(&m.styles, width, height)
+	return w
+}
+
+// resized wraps the content again for the active pane's new width.
+func (p previewModal) resized(m *model) modal {
+	return p.wrapped(previewTextWidth(m))
 }
 
 // previewTextSize is the size of the text area of a preview drawn with st in a
@@ -31,7 +57,8 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	}
 	boxWidth, boxHeight := m.activePane().boxSize()
 	width, height := previewTextSize(&m.styles, boxWidth, boxHeight)
-	maxScroll := max(len(calculateWrappedLines(p.content, width))-height, 0)
+	p = p.wrapped(width)
+	maxScroll := max(len(p.lines)-height, 0)
 	switch key.String() {
 	case "esc", "q":
 		return nil, nil
@@ -54,7 +81,8 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 
 func (p previewModal) paneView(m *model, width, height int) string {
 	textWidth, textHeight := previewTextSize(&m.styles, width, height)
-	lines := calculateWrappedLines(p.content, textWidth)
+	// Wrapped already (see resized), so this only wraps again if the frame changed.
+	lines := p.wrapped(textWidth).lines
 	start := max(min(p.scrollY, len(lines)-textHeight), 0) // The pane may have grown since
 	end := min(start+textHeight, len(lines))
 	return m.styles.preview.Width(width).Height(height).Render(strings.Join(lines[start:end], "\n"))
@@ -77,8 +105,8 @@ func (msg previewReadyMsg) apply(m *model) tea.Cmd {
 			if msg.err != nil {
 				m.setModal(i, nil) // Nothing to show
 			} else {
-				p.content = msg.content
-				m.setModal(i, p)
+				p.content, p.lines = safePreview(msg.content), nil
+				m.setModal(i, p.wrapped(previewTextWidth(m)))
 			}
 			break
 		}

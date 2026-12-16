@@ -339,9 +339,13 @@ func unmountDriveCmd(path string) tea.Cmd {
 	}
 }
 
+// writeClipboard puts text on the system clipboard; tests stub it, so that they never
+// touch the real one.
+var writeClipboard = clipboard.WriteAll
+
 func copyToClipboardCmd(text string) tea.Cmd {
 	return func() tea.Msg {
-		if err := clipboard.WriteAll(text); err != nil {
+		if err := writeClipboard(text); err != nil {
 			// No clipboard tool (wl-copy, xclip, xsel): ask the terminal to set the clipboard
 			// with OSC 52. Whether it does cannot be known, so there is nothing to report.
 			return tea.SetClipboard(text)()

@@ -69,7 +69,11 @@ responsibility rather than by feature:
   carries its pane id, `seq`, source and directory, and `applyListing` installs it only if it is
   the last request or a newer listing of the directory shown (`shownSeq`). `targets()` /
   `selectedFiles()` pick what an operation acts on; `toggleSelection()` is Insert;
-  `update()` handles navigation and quick search; `view()` renders the pane.
+  `update()` handles navigation and quick search; `listingMode` (Full or Brief) is the pane's
+  own, toggled by Alt+T. `file.BrokenLink` marks a link that is broken or loops.
+- `pane_view.go` — the pane's rendering: `pane.view(st, listing)` with the model's `m.listing()`
+  (mode, columns, `m.now` for relative ages, which tests fix), `fullRow` / `briefRow` and `fitRow`
+  to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left.
 - `source.go` — the `Source` interface (`List`, `Parent`, `Open`) and `localFS`, the only
   implementation so far. A pane reads only through its source, so archives, SFTP or search
   results can plug in later. `List` may return entries together with an error (some could
@@ -95,7 +99,8 @@ responsibility rather than by feature:
   favorites leaves the list visible; the status bar shows only the top modal's line. A modal
   that arrives from a command result rather than a key (the conflict modal, on
   `transferPlannedMsg`'s `apply`) goes to the bottom of the stack, so keys typed into a dialog that was
-  opened in the meantime never answer it. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
+  opened in the meantime never answer it. A modal that keeps something sized for the pane
+  implements the optional `resizer`, which `relayout` calls. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
   question and text prompt, each taking a callback), `modal_conflict.go` (per-file overwrite
   questions; it runs the copy/move batch), `modal_favorites.go`, `modal_log.go`,
   `modal_palette.go` (the command palette: fuzzy match over title, name and help with
@@ -104,7 +109,8 @@ responsibility rather than by feature:
   `modal_preview.go` (which also holds `previewFileCmd` and `previewReadyMsg`, the preview's own
   command and result).
 - `commands.go` — `tea.Cmd` constructors that perform actual I/O (filesystem ops, `xdg-open`
-  through the `launch` variable, which tests stub, `umount`, clipboard) inside a returned
+  through the `launch` variable, which tests stub, `umount`, clipboard through `writeClipboard`,
+  also stubbed in tests) inside a returned
   closure and report results via a message type. Each result
   type sits next to the command that returns it (`fileDeletedMsg` above `deleteFilesCmd`).
   Follow this pattern for new I/O: never mutate model state directly from a command closure —
@@ -198,7 +204,7 @@ responsibility rather than by feature:
   the "Trust" comment before changing how git is run — repo-scope filters are pinned, no
   fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status.
 - `utils.go` — small pure helpers (`fuzzyMatch` for quick search, `calculateWrappedLines` for
-  preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`).
+  preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
 
 ### Key conventions
 
@@ -213,6 +219,9 @@ responsibility rather than by feature:
   per conflict (`resolveConflicts`) and only when every conflict is decided runs
   `transferFilesCmd` once for the clean files plus the ones chosen for overwriting. Esc
   cancels the whole batch. `transferFiles` re-checks the same safety rules.
+- Text from the filesystem, errors or files is drawn only through `safeText` / `safePreview`
+  (`utils.go`) at the drawing boundary, never changed in the model or in the paths operations
+  use. `TestHostileNamesRenderInert` must cover any new draw site.
 - Errors go through `m.reportError(err)`, which appends to the error log (Alt+L) and shows
   a status-bar toast; return the command it gives back so the toast expires. Never drop an
   error or store it without reporting it.

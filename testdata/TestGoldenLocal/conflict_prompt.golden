@@ -1,8 +1,8 @@
 ┌────────────────────────────────────────┐┌────────────────────────────────────────┐
 │…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/src││…xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/dst│
 │ ..                                     ││ ..                                     │
-│ a                                      ││ b                                      │
-│ b                                      ││                                        │
+│ a                    3   2d -rw-r--r-- ││ b                    3   2d -rw-r--r-- │
+│ b                    3   2d -rw-r--r-- ││                                        │
 │                                        ││                                        │
 │                                        ││                                        │
 │                                        ││                                        │

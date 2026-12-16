@@ -26,6 +26,9 @@ type file struct {
 	// IsSymlink marks a symbolic link. IsDir then describes the link's target, so a link
 	// to a directory is entered like one, but operations act on the link itself.
 	IsSymlink bool
+	// BrokenLink marks a symbolic link whose target cannot be reached: it is gone, the link
+	// loops, or its path goes through a file. Such a link is listed as a file.
+	BrokenLink bool
 	// ID tells this file from another one that later takes its name; zero when the source
 	// cannot tell (see fileID).
 	ID fileID
@@ -102,6 +105,9 @@ type model struct {
 	stateUnread   bool // The state file could not be read at start: the favorites are not its
 
 	width, height int // Size of the terminal; see resize
+	// now is the clock the ages in the panes count from: time.Now, fixed in tests so that
+	// a snapshot shows the same ages at every run.
+	now func() time.Time
 
 	styles  styles               // Built from the config's theme for this terminal; see restyle
 	profile colorprofile.Profile // Colours the terminal has; Unknown counts as true colour
@@ -164,6 +170,7 @@ func newModel(left, right string) model {
 	m := model{
 		leftPane:  newPane(0, localFS{}, left),
 		rightPane: newPane(1, localFS{}, right),
+		now:       time.Now,
 	}
 	m.leftPane.active = true
 	m.setActions(defaultActions())
