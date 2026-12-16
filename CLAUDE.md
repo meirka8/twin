@@ -30,7 +30,9 @@ findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs 
 
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`. `update_test.go` drives
 `Update` with key messages and runs the returned commands (see its `send` helper), which is
-how to test anything that goes through the modal flow. `docs_test.go` checks that the
+how to test anything that goes through the modal flow. A model from `newModel` has no config
+or state path, so tests never touch the real ones; tests of `initialModel` point `HOME` and
+`XDG_*` at temporary directories (see `startIn` in `state_test.go`). `docs_test.go` checks that the
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `go test -run TestDocumentationShortcutTable -update` rewrites it.
 
@@ -40,8 +42,10 @@ The app follows Bubble Tea's Model-View-Update (MVU) pattern, split across files
 responsibility rather than by feature:
 
 - `model.go` — the `model` struct (whole app state: both panes, the modal stack `modals`, the
-  error log, favorites). `initialModel()` builds the starting state; `Init()` kicks off the
-  initial directory loads for both panes. `activePane()` / `inactivePane()` return pointers
+  error log, favorites, the config and state paths). `initialModel()` builds the starting state
+  from the working directory, the state and the config; `newModel()` is the same without them,
+  for tests. `Init()` kicks off the initial directory loads for both panes, reports what went
+  wrong reading the config and state (`startErr`) and starts watching the config file. `activePane()` / `inactivePane()` return pointers
   to the panes.
 - `pane.go` — the `pane` component: one directory of a `Source` (`source`, `path`), its
   listing, cursor, viewport, selection and quick-search `textinput`. `loadDirectoryCmd` /
@@ -97,6 +101,27 @@ responsibility rather than by feature:
   method (or `opens(someModal{})` for a dialog), never a key string matched in `Update`;
   then regenerate the documentation (see Commands). `m.keyRuns(key, name)` lets a modal close
   on the key that opened it, and `m.keyOf(name)` names an action's key in a message.
+- `config.go` — `config.toml` at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+  it with BurntSushi/toml, and an unknown setting is an error. `config.actions()` applies its
+  `[keys]` to `defaultActions()`: a named action gets exactly the listed keys, and other actions
+  lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
+  could match: names come from `keyNames`, built from Bubble Tea's own. Keys in `paneKeys`
+  (a test checks it against `pane.update`) and keys that type (`typesText`) stay with the
+  pane. Any mistake returns an error and no actions,
+  so the keys never end up half changed; `inFile` names the file on every line. `watchConfigCmd` polls the
+  file's `fileStamp` every `configPollInterval` and rereads it on a change; `Update` applies
+  the `configMsg` and schedules the next check. A new setting is a field of `config`, added
+  with the feature it sets.
+- `state.go` — `state.json` at `$XDG_STATE_HOME/twin/` (`statePath`): the favorites (nil means
+  never saved, so the defaults) and the right pane's directory. Every save goes through
+  `updateState`, which reads the file, changes only this session's part and writes it back
+  through a temporary file. So two Twins keep each other's changes, and an unreadable file is
+  never written over. Saves are numbered (`nextSave`) and an older one is dropped, since
+  commands finish in any order. `m.setFavorites` saves the favorites (not after an unreadable
+  start, `stateUnread`, when they are the defaults); `main` calls `saveOnExit` for the right
+  pane's directory, including on SIGHUP, and the favorites only if their last save
+  (`favoritesSave`) was never written. `startDir` falls back to the working directory when the saved one is
+  gone.
 - `view.go` — `View()` (a `tea.View`: alt screen and keyboard enhancements are declared there)
   and the layout: the two panes (each from `pane.view()`), status bar and hint bar (the
   actions on Alt). A modal's pane view is
@@ -139,6 +164,27 @@ responsibility rather than by feature:
   `msg.String()` against Bubble Tea's key names (`"enter"`, `"alt+c"`); a key that types
   something has `msg.Text` set (any script; `String()` then returns the text, and `"space"`
   for a space). Text fields are `bubbles/textinput`; pastes arrive as `tea.PasteMsg`.
+
+## Agent team
+
+Subagents in `.claude/agents/`. The main session orchestrates them (subagents cannot start
+each other) and is the only one that commits.
+
+| Agent | Role | Writes |
+| --- | --- | --- |
+| `architect` | Turns a roadmap item into PR-sized steps: files, keys, tests, docs, risks | nothing |
+| `tui-engineer` | View, styles, themes, modals, palette, mouse, command line, previews, golden tests (phases 2, 4 UI, 5, 6) | Go |
+| `core-engineer` | fs ops, job engine, trash, undo, fsnotify, compare/sync, find, every `Source` (phases 3, 4 ops, 7) | Go |
+| `go-reviewer` | Review of every Go change before commit | nothing |
+| `safety-auditor` | Adversarial review of any change that writes, moves or deletes files, or adds a `Source` | scratch only |
+| `qa-driver` | Runs the real binary in tmux with isolated `HOME`/`XDG_*` and checks the behaviour | scratch only |
+| `docs-keeper` | DOCUMENTATION.md (regenerated table), CLAUDE.md, README, roadmap checkbox and note | Markdown |
+| `release-engineer` | CI, golangci config, goreleaser, release workflow, packaging, vhs, benchmarks (phases 1, 8) | config |
+
+The flow for a roadmap item: `architect` plans → the user settles its open questions → an
+engineer builds each step (independent steps in parallel, each in its own worktree) →
+`go-reviewer`, plus `safety-auditor` when files are written, moved or deleted → `qa-driver` →
+fixes → `docs-keeper` → commit. Small fixes skip the architect; nothing skips the review.
 
 ## CVC (Continuity/Version Context) MCP
 

@@ -143,6 +143,10 @@ func (p pane) targets() []file {
 	return files
 }
 
+// paneKeys are the keys update moves around the pane with. The config cannot give them to
+// an action, which would take them from the pane, until they are actions themselves.
+var paneKeys = []string{"up", "down", "pgup", "pgdown", "home", "end", "enter", "esc", "backspace"}
+
 // update handles the keys and pastes no action takes: navigation and quick search.
 func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
 	switch msg := msg.(type) {

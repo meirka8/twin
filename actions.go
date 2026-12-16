@@ -209,10 +209,10 @@ func (m *model) addFavorite() tea.Cmd {
 	if f, ok := p.cursorFile(); ok && f.IsDir && !f.IsParent {
 		pathToAdd = f.Path
 	}
-	if !slices.Contains(m.favorites, pathToAdd) {
-		m.favorites = append(m.favorites, pathToAdd)
+	if slices.Contains(m.favorites, pathToAdd) {
+		return nil
 	}
-	return nil
+	return m.setFavorites(append(slices.Clip(m.favorites), pathToAdd))
 }
 
 func (m *model) syncPanes() tea.Cmd {

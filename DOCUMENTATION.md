@@ -24,7 +24,9 @@ go build .
 ./twin
 ```
 
-Both panes start in the current directory, with the left pane active.
+The left pane, active, starts in the current directory. The right pane reopens in the directory
+it was in when Twin last quit, or in the current directory if that one is gone (see
+[State](#state)).
 
 ## The screen
 
@@ -49,23 +51,26 @@ key. In a terminal with the Kitty keyboard protocol (Kitty, Ghostty and foot, fo
 Alt and Ctrl shortcuts also work while the keyboard is in another layout, such as Hebrew or
 Russian; in other terminals they need a Latin layout.
 
+These are the default keys. The [config file](#configuration) can change them, naming each
+action as in the last column.
+
 <!-- shortcuts: generated from actions.go by `go test -run TestDocumentationShortcutTable -update` -->
-| Key | F-key | Action |
-| --- | --- | --- |
-| `Alt+Q` `Ctrl+C` | `F10` | Quit, without asking |
-| `Tab` | | Switch the active pane |
-| `Alt+V` | `F3` | View the file under the cursor |
-| `Alt+C` | `F5` | Copy to the other pane |
-| `Alt+M` | `F6` | Move to the other pane |
-| `Alt+N` | `F7` | Create a folder in the active pane |
-| `Alt+D` | `F8` | Delete (permanently) |
-| `Alt+P` | `F9` | Copy the full path to the clipboard |
-| `Insert` | | Select or deselect the entry under the cursor, then move down |
-| `Alt+F` | | Favorites and drives |
-| `Alt+A` | | Add a directory to the favorites |
-| `Alt+I` | | Sync panes: open the active pane's directory in the other pane |
-| `Alt+O` | | Open the directory under the cursor in the other pane |
-| `Alt+L` | | Error log |
+| Key | F-key | Action | Name |
+| --- | --- | --- | --- |
+| `Alt+Q` `Ctrl+C` | `F10` | Quit, without asking | `quit` |
+| `Tab` | | Switch the active pane | `switch_pane` |
+| `Alt+V` | `F3` | View the file under the cursor | `preview` |
+| `Alt+C` | `F5` | Copy to the other pane | `copy` |
+| `Alt+M` | `F6` | Move to the other pane | `move` |
+| `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
+| `Alt+D` | `F8` | Delete (permanently) | `delete` |
+| `Alt+P` | `F9` | Copy the full path to the clipboard | `copy_path` |
+| `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
+| `Alt+F` | | Favorites and drives | `favorites` |
+| `Alt+A` | | Add a directory to the favorites | `add_favorite` |
+| `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
+| `Alt+O` | | Open the directory under the cursor in the other pane | `open_in_other` |
+| `Alt+L` | | Error log | `error_log` |
 <!-- end of shortcuts -->
 
 ### Moving around
@@ -181,9 +186,9 @@ not previewed.
 
 ### Favorites and drives
 
-Alt+F opens a list in place of the active pane: the favorites first (your home directory and
-whichever of Documents, Downloads, Desktop, Pictures, Music and Videos exist in it), then the
-drives mounted under `/media`, `/mnt` and `/run/media`.
+Alt+F opens a list in place of the active pane: the favorites first (at first, your home
+directory and whichever of Documents, Downloads, Desktop, Pictures, Music and Videos exist in
+it), then the drives mounted under `/media`, `/mnt` and `/run/media`.
 
 | Key | Action |
 | --- | --- |
@@ -193,14 +198,66 @@ drives mounted under `/media`, `/mnt` and `/run/media`.
 | `Esc`, `q` or `Alt+F` | Close |
 
 Alt+A adds the directory under the cursor to the favorites, or the active pane's own directory
-when the cursor is on a file or on `..`; a directory already in the list is not added again. Favorites are not saved yet: they reset to the defaults
-when Twin restarts. The drive list is read when Twin starts and after each unmount.
+when the cursor is on a file or on `..`; a directory already in the list is not added again.
+Favorites are saved as soon as they change (see [State](#state)). The drive list is read when
+Twin starts and after each unmount.
 
 ### Sync panes and Open in other
 
 Alt+I opens the active pane's directory in the other pane. Alt+O opens the directory under the
 cursor (including `..`) in the other pane; on a file it does nothing. The active pane stays
 active.
+
+## Configuration
+
+Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
+`XDG_CONFIG_HOME` is not set. The file is optional, and so far it only sets the keys. Twin checks
+it every two seconds and applies a change right away, without a restart.
+
+```toml
+[keys]
+copy = ["f5", "ctrl+k"]          # Copy on F5 and Ctrl+K, no longer on Alt+C
+delete = []                      # No key deletes
+switch_pane = ["tab", "ctrl+w"]
+```
+
+- Each line names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
+  that run it. They replace the action's default keys, and an empty list leaves it with none.
+  An action the file does not name keeps its default keys, except any the file gives to another
+  action.
+- Keys are written as in the tables, in any case: `Alt+C`, `ctrl+shift+f5`, `F10`. The
+  modifiers are ctrl, alt, shift, meta, hyper and super, in any order. A capital letter with a
+  modifier is written with Shift: Alt+Shift+C is `alt+shift+c`.
+- The names of keys are Bubble Tea's: `enter`, `tab`, `esc`, `backspace`, `space`, `up`,
+  `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `insert`, `delete`, `f1` to `f63`,
+  and rarer ones such as `menu`, `printscreen` or `mediaplay`.
+- With Alt or Ctrl, write the Latin letter even if you type in another layout: Twin reads these
+  shortcuts by the key's place on a US layout (see [Shortcuts](#shortcuts)).
+- Two kinds of keys stay with the pane and cannot run an action. These are the keys that move
+  around it (`up`, `down`, `pgup`, `pgdown`, `home`, `end`, `enter`, `esc`, `backspace`) and
+  the keys that type into the quick search: a character, Space, Shift and a letter, or a
+  keypad key that types a character, such as `plus`. With Alt or Ctrl they can run an action:
+  `ctrl+plus`.
+- The hint bar shows an action when its first key is an Alt key.
+- A mistake is reported in the error log, and the whole file is then ignored, so the keys stay
+  as they were. A mistake is invalid TOML, an unknown setting or action, an unknown key or
+  modifier, a key that stays with the pane, a key given to two actions, or Quit left without a
+  key.
+
+## State
+
+Twin remembers some things between sessions in `$XDG_STATE_HOME/twin/state.json`, or
+`~/.local/state/twin/state.json`. It writes that file itself:
+
+- the favorites, as soon as they change;
+- the right pane's directory, when Twin quits or its terminal is closed. Next time the right
+  pane opens there, unless the directory is gone.
+
+A save changes only what changed. So two Twins running at once keep each other's changes, and
+if both change the favorites, the later change wins. Twin never writes over a file it cannot
+read. If the file cannot be read when Twin starts, Twin says so and saves no favorites in that
+session, so that it does not write its defaults over the file once you fix it; restart Twin
+after fixing it.
 
 ## Errors
 
@@ -226,7 +283,7 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
 - Delete is permanent; there is no trash and no undo.
 - Copy and move show no progress and cannot be cancelled.
-- Nothing is saved between sessions, favorites included, and there is no config file.
+- The config file only sets the keys so far.
 - Long names and paths are not shortened to fit the pane.
 - An entry whose details cannot be read while listing a directory is left out of the listing,
   and no error is shown.
@@ -264,6 +321,8 @@ the list showing.
 | `commands.go` | Commands that do I/O and return a message |
 | `msg.go` | The message types |
 | `fs.go` | Local filesystem helpers: reading a directory, the copy/move plan, copy, move, drives |
+| `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
+| `state.go` | Saving and reading the state: favorites and the right pane's directory |
 | `view.go`, `styles.go` | Rendering and its styles |
 | `utils.go` | Fuzzy matching, text wrapping and small helpers |
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -311,5 +312,38 @@ func TestPreviewRefusesSpecialFiles(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("previewing a FIFO blocked")
+	}
+}
+
+// TestPaneKeysAreTheOnesTheConfigCannotTake checks that paneKeys lists every key that
+// pane.update handles by name, so that the config never takes one from the pane.
+func TestPaneKeysAreTheOnesTheConfigCannotTake(t *testing.T) {
+	p := newPane(0, localFS{}, "/d")
+	p.height = 5
+	for _, name := range []string{"..", "a", "b", "c", "d", "e", "f", "g"} {
+		p.files = append(p.files, file{Name: name, Path: "/d/" + name, IsDir: true, IsParent: name == ".."})
+	}
+	p.cursor, p.viewportY = 3, 1
+	p.search.SetValue("a")
+
+	codes := slices.Concat([]rune{tea.KeyEnter, tea.KeyTab, tea.KeyBackspace, tea.KeyEscape, tea.KeySpace},
+		codes(tea.KeyUp, tea.KeyIsoLevel5Shift))
+	handled := map[string]bool{}
+	for _, code := range codes {
+		k := tea.KeyPressMsg{Code: code}
+		next, cmd := p.update(k)
+		if cmd != nil || next.cursor != p.cursor || next.viewportY != p.viewportY || next.search.Value() != p.search.Value() {
+			handled[k.String()] = true
+		}
+	}
+	for name := range handled {
+		if !slices.Contains(paneKeys, name) {
+			t.Errorf("pane.update handles %s, which paneKeys does not list", name)
+		}
+	}
+	for _, name := range paneKeys {
+		if !handled[name] {
+			t.Errorf("paneKeys lists %s, which pane.update does not handle", name)
+		}
 	}
 }

@@ -1,0 +1,278 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/BurntSushi/toml"
+)
+
+// configPollInterval is how often Twin checks the config file for changes.
+var configPollInterval = 2 * time.Second
+
+// config is the contents of config.toml. A section comes with the feature it sets up; so
+// far there are only the keys.
+type config struct {
+	// Keys gives actions, by name, the keys that run them instead of their default ones.
+	Keys map[string][]string `toml:"keys"`
+}
+
+// configPath returns $XDG_CONFIG_HOME/twin/config.toml, or ~/.config/twin/config.toml.
+func configPath() (string, error) {
+	dir, err := xdgDir("XDG_CONFIG_HOME", ".config")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "twin", "config.toml"), nil
+}
+
+// xdgDir returns the directory in the environment variable env, or ~/fallback when it is
+// unset or relative, which the XDG spec says to ignore.
+func xdgDir(env, fallback string) (string, error) {
+	if dir := os.Getenv(env); filepath.IsAbs(dir) {
+		return dir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, fallback), nil
+}
+
+// readConfig reads the config file at path; a missing file is an empty config. A setting
+// Twin does not know is an error, so that a typo does not go unnoticed.
+func readConfig(path string) (config, error) {
+	var c config
+	md, err := toml.DecodeFile(path, &c)
+	if errors.Is(err, fs.ErrNotExist) {
+		return config{}, nil
+	}
+	if err != nil {
+		return config{}, err
+	}
+	var errs []error
+	unknown := make(map[string]bool)
+	for _, key := range md.Undecoded() {
+		unknown[key.String()] = true
+		if len(key) > 1 && unknown[key[:len(key)-1].String()] {
+			continue // In an unknown section, which is reported already
+		}
+		errs = append(errs, fmt.Errorf("unknown setting %s", key))
+	}
+	return c, errors.Join(errs...)
+}
+
+// loadActions returns the actions with the keys the config file at path gives them.
+func loadActions(path string) ([]action, error) {
+	c, err := readConfig(path)
+	if err != nil {
+		return nil, inFile(path, err)
+	}
+	actions, err := c.actions()
+	if err != nil {
+		return nil, inFile(path, err)
+	}
+	return actions, nil
+}
+
+// inFile puts path in front of err, or of each error err joins, so that every line of the
+// error log says which file it is about.
+func inFile(path string, err error) error {
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	var errs []error
+	for _, e := range joined.Unwrap() {
+		errs = append(errs, fmt.Errorf("%s: %w", path, e))
+	}
+	return errors.Join(errs...)
+}
+
+// actions returns the default actions with the keys c gives them. An action c names gets
+// exactly the keys it lists, none for an empty list, and any other action that has one of
+// those keys by default loses it. A mistake anywhere returns an error and no actions, so
+// that the keys never end up half changed.
+func (c config) actions() ([]action, error) {
+	actions := defaultActions()
+	var errs []error
+	keys := make(map[string][]string) // Action name → its keys, normalized
+	taken := make(map[string]string)  // Key → the action c gives it to
+	for _, name := range slices.Sorted(maps.Keys(c.Keys)) {
+		if !slices.ContainsFunc(actions, func(a action) bool { return a.name == name }) {
+			errs = append(errs, fmt.Errorf("keys: no action is called %q", name))
+		}
+		keys[name] = []string{}
+		for _, k := range c.Keys[name] {
+			k, err := normalizeKey(k)
+			switch other, ok := taken[k]; {
+			case err != nil:
+				errs = append(errs, fmt.Errorf("keys.%s: %w", name, err))
+			case slices.Contains(paneKeys, k):
+				errs = append(errs, fmt.Errorf("keys.%s: %s moves around the pane, so it cannot run an action yet", name, k))
+			case typesText(k):
+				errs = append(errs, fmt.Errorf("keys.%s: %s types into the quick search, so it cannot run an action", name, k))
+			case ok && other == name:
+				errs = append(errs, fmt.Errorf("keys.%s: %s is listed twice", name, k))
+			case ok:
+				errs = append(errs, fmt.Errorf("keys: %s is given to both %s and %s", k, other, name))
+			default:
+				taken[k] = name
+				keys[name] = append(keys[name], k)
+			}
+		}
+	}
+	for i, a := range actions {
+		if k, ok := keys[a.name]; ok {
+			actions[i].keys = k
+		} else {
+			actions[i].keys = slices.DeleteFunc(a.keys, func(k string) bool { _, ok := taken[k]; return ok })
+		}
+		if a.name == "quit" && len(actions[i].keys) == 0 {
+			errs = append(errs, errors.New("keys: quit must keep a key, or Twin could not be left"))
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return actions, nil
+}
+
+// keyModifiers are the modifiers in the order Bubble Tea writes them, as in "ctrl+alt+x".
+var keyModifiers = []string{"ctrl", "alt", "shift", "meta", "hyper", "super"}
+
+// keyNames are the names Bubble Tea gives the keys a terminal reports without being asked
+// to report every key, such as "enter", "pgdown", "f5" and "space". Caps Lock, Num Lock and
+// the modifier keys themselves are left out, since Twin does not ask for them.
+var keyNames = keyNamesOf(
+	[]rune{tea.KeyEnter, tea.KeyTab, tea.KeyBackspace, tea.KeyEscape, tea.KeySpace},
+	codes(tea.KeyUp, tea.KeyEnd),
+	codes(tea.KeyKpEnter, tea.KeyKpBegin),
+	codes(tea.KeyF1, tea.KeyF63),
+	codes(tea.KeyPrintScreen, tea.KeyMute),
+)
+
+// keypadText are the names of the keypad keys that type a character, such as "plus": on its
+// own, such a key types into the quick search.
+var keypadText = keyNamesOf(codes(tea.KeyKpEqual, tea.KeyKpSep))
+
+// codes returns the key codes from first to last.
+func codes(first, last rune) []rune {
+	var c []rune
+	for code := first; code <= last; code++ {
+		c = append(c, code)
+	}
+	return c
+}
+
+// keyNamesOf returns the names Bubble Tea gives the keys with these codes.
+func keyNamesOf(codes ...[]rune) map[string]bool {
+	names := make(map[string]bool)
+	for _, code := range slices.Concat(codes...) {
+		names[tea.Key{Code: code}.Keystroke()] = true
+	}
+	return names
+}
+
+// normalizeKey spells key the way Bubble Tea's key strings do, so that it can match a key
+// press, or fails for a key no key press could match. Modifiers come in lower case and in
+// Bubble Tea's order, a key's name in lower case: "Alt+F5" becomes "alt+f5" and
+// "shift+CTRL+x" "ctrl+shift+x". A letter with a modifier is lower case, because Bubble Tea
+// reports a capital as the small letter with Shift: "Alt+D" becomes "alt+d". Shift and a
+// letter alone type the capital, so "shift+q" becomes "Q", and a character on its own keeps
+// its case, since it is matched as typed.
+func normalizeKey(key string) (string, error) {
+	if key == "" {
+		return "", errors.New("an empty key")
+	}
+	mods, name := "", key
+	if i := strings.LastIndex(key[:len(key)-1], "+"); i >= 0 { // The last "+" is the key itself in "alt++"
+		mods, name = key[:i], key[i+1:]
+	}
+	if name == " " {
+		name = "space"
+	}
+	if name != "+" && strings.Contains(name, "+") {
+		return "", fmt.Errorf("%q has no key after its modifier", key)
+	}
+	var given []string
+	if mods != "" {
+		given = strings.Split(strings.ToLower(mods), "+")
+	}
+	for _, mod := range given {
+		if !slices.Contains(keyModifiers, mod) {
+			return "", fmt.Errorf("unknown modifier %q in %q; the modifiers are %s", mod, key, strings.Join(keyModifiers, ", "))
+		}
+	}
+
+	r, size := utf8.DecodeRuneInString(name)
+	switch {
+	case size < len(name): // A name, not a character
+		name = strings.ToLower(name)
+		if !keyNames[name] {
+			return "", fmt.Errorf("unknown key %q in %q; the names of keys are listed in DOCUMENTATION.md", name, key)
+		}
+	case len(given) > 0 && r > unicode.MaxASCII:
+		return "", fmt.Errorf("%q: Alt and Ctrl shortcuts are read by the key's place on a US layout, so write the Latin letter on that key", key)
+	case len(given) > 0:
+		name = strings.ToLower(name)
+		if slices.Equal(given, []string{"shift"}) {
+			if !unicode.IsLetter(r) {
+				return "", fmt.Errorf("%q types a character: write that character instead", key)
+			}
+			return strings.ToUpper(name), nil
+		}
+	}
+	var s strings.Builder
+	for _, mod := range keyModifiers {
+		if slices.Contains(given, mod) {
+			s.WriteString(mod + "+")
+		}
+	}
+	return s.String() + name, nil
+}
+
+// typesText reports whether the normalized key types something, which the pane takes for
+// quick search: a character, Space or a keypad character, on its own or with Shift.
+func typesText(key string) bool {
+	name, _ := strings.CutPrefix(key, "shift+")
+	return name == "space" || keypadText[name] || utf8.RuneCountInString(name) == 1
+}
+
+// fileStamp tells whether a file changed: a new stamp differs from the old one when the
+// file appears, disappears or is written.
+type fileStamp struct {
+	exists      bool
+	size, mtime int64
+}
+
+func stampOf(path string) fileStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{exists: true, size: info.Size(), mtime: info.ModTime().UnixNano()}
+}
+
+// watchConfigCmd checks the config file at path after configPollInterval and reads it
+// again if it changed since stamp. Update applies the result and starts the next check.
+func watchConfigCmd(path string, stamp fileStamp) tea.Cmd {
+	return tea.Tick(configPollInterval, func(time.Time) tea.Msg {
+		now := stampOf(path)
+		if now == stamp {
+			return configMsg{stamp: stamp}
+		}
+		actions, err := loadActions(path)
+		return configMsg{stamp: now, actions: actions, err: err}
+	})
+}

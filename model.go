@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -50,17 +52,53 @@ type model struct {
 	keymap    map[string]action // The action each key runs; set with actions by setActions
 	favorites []string
 	drives    []string
+
+	favoritesSave int  // Number of the last save of the favorites, 0 if none; see saveOnExit
+	stateUnread   bool // The state file could not be read at start: the favorites are not its
+
+	configPath  string    // config.toml, watched for changes; "" when there is none (tests)
+	configStamp fileStamp // The config file as last read
+	statePath   string    // Where the state is saved; "" when it is not (tests)
+	startErr    error     // From reading the config and the state; Init reports it
 }
 
-// initialModel creates the model Twin starts with: both panes on the working directory.
+// initialModel creates the model Twin starts with: the left pane on the working directory,
+// the right one where it was when Twin last quit, and the keys and favorites from the
+// config and the state.
 func initialModel() model {
 	cwd, err := os.Getwd()
 	if err != nil {
 		log.Fatal(err)
 	}
-	m := newModel(cwd, cwd)
-	m.favorites = getStandardPaths()
+	var errs []error
+	stateFile, err := statePath()
+	errs = append(errs, err)
+	st, err := readState(stateFile)
+	unread := err != nil
+	if unread {
+		errs = append(errs, fmt.Errorf("%w; Twin saves no favorites until it starts with the file fixed or removed", err))
+	}
+
+	m := newModel(cwd, startDir(st.RightDir, cwd))
+	m.statePath = stateFile
+	m.stateUnread = unread
+	m.favorites = st.Favorites
+	if m.favorites == nil {
+		m.favorites = getStandardPaths()
+	}
 	m.drives = getMountedDrives()
+
+	if path, err := configPath(); err != nil {
+		errs = append(errs, err)
+	} else {
+		m.configPath, m.configStamp = path, stampOf(path)
+		actions, err := loadActions(path)
+		if err == nil {
+			m.setActions(actions)
+		}
+		errs = append(errs, err) // With a mistake in the file, the default keys stay
+	}
+	m.startErr = errors.Join(errs...)
 	return m
 }
 
@@ -91,7 +129,15 @@ func (m *model) inactivePane() *pane {
 	return &m.rightPane
 }
 
-// Init initializes the application.
+// Init loads both panes, reports what went wrong reading the config and the state, and
+// starts watching the config file.
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.leftPane.reloadCmd(""), m.rightPane.reloadCmd(""))
+	cmds := []tea.Cmd{m.leftPane.reloadCmd(""), m.rightPane.reloadCmd("")}
+	if err := m.startErr; err != nil {
+		cmds = append(cmds, func() tea.Msg { return startErrorMsg{err: err} })
+	}
+	if m.configPath != "" {
+		cmds = append(cmds, watchConfigCmd(m.configPath, m.configStamp))
+	}
+	return tea.Batch(cmds...)
 }
