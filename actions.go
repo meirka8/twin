@@ -8,49 +8,71 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// An action is one of Twin's commands. Its keys run it, and the hint bar and the shortcut
-// table in DOCUMENTATION.md are generated from the list of actions; so are the help screen,
-// the command palette and the keymaps of the config to be.
+// An action is one of Twin's commands. Its keys run it, and the F-key bar, the help screen
+// (F1), the command palette and the shortcut table in DOCUMENTATION.md are generated from
+// the list of actions, as are the keymaps of the config.
 type action struct {
 	name  string   // Identifier, for keymaps in the config: "copy"
-	title string   // Label in the hint bar: "Copy"
-	help  string   // What it does, for the documentation
-	keys  []string // Keys that run it, as tea.Key.String spells them; the hint bar shows the first
+	title string   // Label in the key bar and the palette: "Copy"
+	help  string   // What it does, for the help screen, the palette and the documentation
+	group string   // Heading it comes under on the help screen; see helpGroups
+	keys  []string // Keys that run it, as tea.Key.String spells them; the first is its main one
 	// enabled reports whether the action has anything to act on now; nil means it always
 	// has. The keys of a disabled action do nothing.
 	enabled func(m *model) bool
+	// needs says what enabled wants, for the palette to tell why the action does not run:
+	// "View needs a file under the cursor". Set with enabled, and only then.
+	needs string
 	// run performs the action. Call do instead, which runs it only while it is enabled.
 	run func(m *model) tea.Cmd
 }
 
 // do runs a on m if it is enabled.
 func (a action) do(m *model) tea.Cmd {
-	if a.enabled != nil && !a.enabled(m) {
+	if !a.available(m) {
 		return nil
 	}
 	return a.run(m)
 }
 
-// defaultActions returns every action with its default keys, in the order of the hint bar
-// and of the documentation. Quit comes first, so that it still shows on a narrow terminal.
+// defaultActions returns every action with its default keys, in the order of the
+// documentation and the palette. The F-key bar shows its keys in F-key order, but on a
+// terminal too narrow for all of them it keeps the ones listed first: Quit, Help and the
+// palette, which leads to everything else.
 func defaultActions() []action {
 	return []action{
-		{name: "quit", title: "Quit", help: "Quit, without asking", keys: []string{"alt+q", "f10", "ctrl+c"}, run: (*model).quit},
-		{name: "switch_pane", title: "Switch Pane", help: "Switch the active pane", keys: []string{"tab"}, run: (*model).switchPane},
-		{name: "preview", title: "View", help: "View the file under the cursor", keys: []string{"alt+v", "f3"}, enabled: onFile, run: (*model).preview},
-		{name: "copy", title: "Copy", help: "Copy to the other pane", keys: []string{"alt+c", "f5"}, enabled: hasTargets, run: func(m *model) tea.Cmd { return m.transfer(false) }},
-		{name: "move", title: "Move", help: "Move to the other pane", keys: []string{"alt+m", "f6"}, enabled: hasTargets, run: func(m *model) tea.Cmd { return m.transfer(true) }},
-		{name: "mkdir", title: "MkDir", help: "Create a folder in the active pane", keys: []string{"alt+n", "f7"}, run: (*model).newFolder},
-		{name: "delete", title: "Delete", help: "Delete (permanently)", keys: []string{"alt+d", "f8"}, enabled: hasTargets, run: (*model).deleteTargets},
-		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", keys: []string{"alt+p", "f9"}, enabled: onEntry, run: (*model).copyPath},
-		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", keys: []string{"insert"}, enabled: onEntry, run: (*model).toggleSelection},
-		{name: "favorites", title: "Favorites", help: "Favorites and drives", keys: []string{"alt+f"}, run: (*model).openFavorites},
-		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", keys: []string{"alt+a"}, run: (*model).addFavorite},
-		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", keys: []string{"alt+i"}, run: (*model).syncPanes},
-		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", keys: []string{"alt+o"}, enabled: onDirectory, run: (*model).openInOther},
-		{name: "error_log", title: "Log", help: "Error log", keys: []string{"alt+l"}, run: opens(logModal{})},
+		{name: "quit", title: "Quit", help: "Quit, without asking", group: groupTwin, keys: []string{"alt+q", "f10", "ctrl+c"}, run: (*model).quit},
+		{name: "help", title: "Help", help: "Show every key", group: groupTwin, keys: []string{"f1"}, run: opens(helpModal{})},
+		{name: "palette", title: "Palette", help: "Command palette: find any action by name and run it", group: groupTwin, keys: []string{"ctrl+p", "f9"}, run: (*model).openPalette},
+		{name: "switch_pane", title: "Switch Pane", help: "Switch the active pane", group: groupPanes, keys: []string{"tab"}, run: (*model).switchPane},
+		{name: "preview", title: "View", help: "View the file under the cursor", group: groupFiles, keys: []string{"alt+v", "f3"}, enabled: onFile, needs: "a file under the cursor", run: (*model).preview},
+		{name: "copy", title: "Copy", help: "Copy to the other pane", group: groupFiles, keys: []string{"alt+c", "f5"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(false) }},
+		{name: "move", title: "Move", help: "Move to the other pane", group: groupFiles, keys: []string{"alt+m", "f6"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(true) }},
+		{name: "mkdir", title: "MkDir", help: "Create a folder in the active pane", group: groupFiles, keys: []string{"alt+n", "f7"}, run: (*model).newFolder},
+		{name: "delete", title: "Delete", help: "Delete (permanently)", group: groupFiles, keys: []string{"alt+d", "f8"}, enabled: hasTargets, needs: needsTargets, run: (*model).deleteTargets},
+		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", group: groupFiles, keys: []string{"alt+p"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).copyPath},
+		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", group: groupFiles, keys: []string{"insert"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).toggleSelection},
+		{name: "favorites", title: "Favorites", help: "Favorites and drives", group: groupPlaces, keys: []string{"alt+f"}, run: (*model).openFavorites},
+		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", group: groupPlaces, keys: []string{"alt+a"}, run: (*model).addFavorite},
+		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", group: groupPanes, keys: []string{"alt+i"}, run: (*model).syncPanes},
+		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", group: groupPanes, keys: []string{"alt+o"}, enabled: onDirectory, needs: "a directory under the cursor", run: (*model).openInOther},
+		{name: "error_log", title: "Log", help: "Error log", group: groupTwin, keys: []string{"alt+l"}, run: opens(logModal{})},
 	}
 }
+
+// The groups of the help screen, in its order.
+const (
+	groupFiles  = "Files"
+	groupPanes  = "Panes"
+	groupPlaces = "Favorites and drives"
+	groupTwin   = "Twin"
+)
+
+// helpGroups are the groups the help screen lists actions under, in its order.
+var helpGroups = []string{groupFiles, groupPanes, groupPlaces, groupTwin}
+
+// needsTargets is what copy, move and delete need.
+const needsTargets = "selected files, or a file or folder under the cursor"
 
 // setActions gives m its actions, and the keymap that maps each of their keys to the action
 // it runs. The two are only ever set together, so they always agree.
@@ -64,7 +86,7 @@ func (m *model) setActions(actions []action) {
 	}
 }
 
-// keyOf returns the key the hint bar shows for the action called name, or "" if it has no
+// keyOf returns the main key (the first) of the action called name, or "" if it has no
 // key.
 func (m *model) keyOf(name string) string {
 	for _, a := range m.actions {
@@ -73,6 +95,38 @@ func (m *model) keyOf(name string) string {
 		}
 	}
 	return ""
+}
+
+// keyLabel spells a Bubble Tea key string the way the help, the palette and the
+// documentation do: "alt+c" becomes "Alt+C", "f10" "F10" and "pgdown" "PgDn".
+func keyLabel(key string) string {
+	parts := strings.Split(key, "+")
+	for i, p := range parts {
+		switch p {
+		case "":
+		case "pgup":
+			parts[i] = "PgUp"
+		case "pgdown":
+			parts[i] = "PgDn"
+		default:
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.Join(parts, "+")
+}
+
+// keysLabel spells all the keys of a, separated by spaces: "Alt+C F5".
+func keysLabel(a action) string {
+	labels := make([]string, len(a.keys))
+	for i, k := range a.keys {
+		labels[i] = keyLabel(k)
+	}
+	return strings.Join(labels, " ")
+}
+
+// available reports whether a can run now; see action.enabled.
+func (a action) available(m *model) bool {
+	return a.enabled == nil || a.enabled(m)
 }
 
 // keyRuns reports whether key runs the action called name.
@@ -183,6 +237,12 @@ func (m *model) deleteTargets() tea.Cmd {
 	return nil
 }
 
+// openPalette opens the command palette, with an empty query.
+func (m *model) openPalette() tea.Cmd {
+	m.openModal(newPaletteModal())
+	return nil
+}
+
 // openFavorites opens the favorites and reads the drives again, so that one plugged in
 // since the last time is there.
 func (m *model) openFavorites() tea.Cmd {
@@ -201,7 +261,14 @@ func (m *model) copyPath() tea.Cmd {
 	for _, f := range files {
 		paths = append(paths, f.Path)
 	}
-	return copyToClipboardCmd(strings.Join(paths, "\n"))
+	note := fmt.Sprintf("Copied %d paths", len(paths))
+	if len(paths) == 1 {
+		// The end of the path names the file: a path too long for the status bar loses its start.
+		prefix := "Copied "
+		room := m.width - m.styles.infoToast.GetHorizontalFrameSize() - len(prefix)
+		note = prefix + truncateStart(paths[0], max(room, 1))
+	}
+	return tea.Batch(copyToClipboardCmd(strings.Join(paths, "\n")), m.notify(note))
 }
 
 func (m *model) toggleSelection() tea.Cmd {

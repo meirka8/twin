@@ -32,6 +32,7 @@ type styles struct {
 	confirmPrompt lipgloss.Style
 	conflict      lipgloss.Style // The overwrite question
 	errorToast    lipgloss.Style
+	infoToast     lipgloss.Style // A notice, such as a path copied
 
 	preview   lipgloss.Style
 	log       lipgloss.Style
@@ -39,10 +40,15 @@ type styles struct {
 	popup     lipgloss.Style
 	separator lipgloss.Style
 
-	altChip  lipgloss.Style // Labels the hint bar with the modifier its keys take
-	hintKey  lipgloss.Style
-	hintDesc lipgloss.Style
-	hintCard lipgloss.Style
+	// The F-key bar: the key's number, then its label; a disabled action's are dimmed.
+	hintKey   lipgloss.Style
+	hintLabel lipgloss.Style
+	disabled  lipgloss.Style // An action that cannot run now, in the key bar and the palette
+
+	panel     lipgloss.Style // The box of the help screen and the palette
+	heading   lipgloss.Style // A group of keys on the help screen
+	secondary lipgloss.Style // Text that explains: the keys in the palette, its help line
+	note      lipgloss.Style // Why the palette did not run an action
 }
 
 // entryKind is what an entry is, as far as its colour goes.
@@ -102,6 +108,7 @@ func newStyles(p palette, plain bool) styles {
 	s.confirmPrompt = s.confirmPrompt.Background(p.Warning).Foreground(p.Bg)
 	s.conflict = s.conflict.Background(p.Warning).Foreground(p.Bg).Bold(true)
 	s.errorToast = s.errorToast.Background(p.Error).Foreground(p.Bg).Bold(true)
+	s.infoToast = s.infoToast.Background(p.Info).Foreground(p.Bg)
 
 	s.preview = s.preview.BorderForeground(p.BorderActive)
 	s.log = s.log.BorderForeground(p.Error)
@@ -109,9 +116,15 @@ func newStyles(p palette, plain bool) styles {
 	s.popup = s.popup.BorderForeground(p.Accent).Background(p.Overlay).Foreground(p.Fg)
 	s.separator = s.separator.Foreground(p.Muted)
 
-	s.altChip = s.altChip.Foreground(p.Subtle).Background(p.Surface)
-	s.hintKey = s.hintKey.Foreground(p.HintKey).Background(p.Surface).Bold(true)
-	s.hintDesc = s.hintDesc.Foreground(p.HintLabel).Background(p.Overlay)
+	s.hintKey = s.hintKey.Foreground(p.HintKey).Bold(true)
+	s.hintLabel = s.hintLabel.Foreground(p.HintLabel).Background(p.Surface)
+	// Off the bar's surface: in the 16-colour theme, muted is the surface's own colour.
+	s.disabled = s.disabled.Foreground(p.Muted)
+
+	s.panel = s.panel.BorderForeground(p.BorderActive)
+	s.heading = s.heading.Foreground(p.Accent).Bold(true).Underline(true) // Unlike the keys under it
+	s.secondary = s.secondary.Foreground(p.Subtle)
+	s.note = s.note.Foreground(p.Warning).Bold(true)
 	s.input = inputStyles(s.inputPrompt)
 	return s
 }
@@ -136,8 +149,13 @@ func plainStyles() styles {
 	s.confirmPrompt = s.confirmPrompt.Reverse(true)
 	s.conflict = s.conflict.Reverse(true).Bold(true)
 	s.errorToast = s.errorToast.Reverse(true).Bold(true)
+	s.infoToast = s.infoToast.Reverse(true)
 	s.logTitle = s.logTitle.Bold(true)
 	s.hintKey = s.hintKey.Bold(true)
+	s.hintLabel = s.hintLabel.Reverse(true)
+	s.disabled = s.disabled.Faint(true)
+	s.heading = s.heading.Bold(true).Underline(true)
+	s.note = s.note.Bold(true)
 	s.input = inputStyles(s.inputPrompt)
 	return s
 }
@@ -155,15 +173,13 @@ func layoutStyles() styles {
 		confirmPrompt: n().Padding(0, 1),
 		conflict:      n().Padding(0, 1),
 		errorToast:    n().Padding(0, 1),
+		infoToast:     n().Padding(0, 1),
 
 		preview: n().Border(lipgloss.DoubleBorder(), true).Padding(1, 2),
 		log:     n().Border(lipgloss.NormalBorder(), true).Padding(0, 1),
 		popup:   n().Border(lipgloss.RoundedBorder()).Padding(1, 2),
 
-		altChip:  n().Padding(0, 1).MarginRight(1),
-		hintKey:  n().Padding(0, 1),
-		hintDesc: n().Padding(0, 1),
-		hintCard: n().Padding(1, 1).MarginRight(1),
+		panel: n().Border(lipgloss.RoundedBorder()).Padding(0, 1),
 	}
 }
 
@@ -178,6 +194,10 @@ func inputStyles(prompt lipgloss.Style) textinput.Styles {
 	s.Cursor.Blink = false // A blinking cursor needs its timer messages routed to the field
 	return s
 }
+
+// inactiveCursor is the cursor row of the inactive pane for a plain file: a cursor that is
+// there but does not act, as on an action the palette cannot run.
+func (s *styles) inactiveCursor() lipgloss.Style { return s.onCursor[0][kindFile] }
 
 // kindOf tells what f is, for its colour.
 func kindOf(f file) entryKind {

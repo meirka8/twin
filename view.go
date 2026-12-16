@@ -52,12 +52,12 @@ func newLayout(width, height int, bars ...int) layout {
 const minPaneHeight = 2
 
 // barHeights are the heights of the bars shown below the panes, top to bottom: the status
-// bar, then the hint bar. A terminal too short for both and the panes drops the hint bar
+// bar, then the key bar. A terminal too short for both and the panes drops the key bar
 // first, then the status bar.
 func (m *model) barHeights() []int {
 	room := m.height - paneBorder - minPaneHeight
-	if hints := m.hintsView(); hints != "" && room >= statusBarHeight+lipgloss.Height(hints) {
-		return []int{statusBarHeight, lipgloss.Height(hints)}
+	if bar := m.keyBarView(); bar != "" && room >= statusBarHeight+lipgloss.Height(bar) {
+		return []int{statusBarHeight, lipgloss.Height(bar)}
 	}
 	if room >= statusBarHeight {
 		return []int{statusBarHeight}
@@ -91,7 +91,7 @@ func (m model) render() string {
 	if bars := len(m.barHeights()); bars > 0 {
 		parts = append(parts, m.statusBarView())
 		if bars > 1 {
-			parts = append(parts, m.hintsView())
+			parts = append(parts, m.keyBarView())
 		}
 	}
 	screen := lipgloss.JoinVertical(lipgloss.Left, parts...)
@@ -131,6 +131,10 @@ func (m model) statusBarView() string {
 		width := max(m.width-m.styles.errorToast.GetHorizontalFrameSize(), 0)
 		return m.styles.errorToast.Render(ansi.Truncate("! "+m.toast, width, "…"))
 	}
+	if m.notice != "" {
+		width := max(m.width-m.styles.infoToast.GetHorizontalFrameSize(), 0)
+		return m.styles.infoToast.Render(ansi.Truncate(m.notice, width, "…"))
+	}
 
 	activePane := m.activePane()
 	var search string
@@ -150,28 +154,62 @@ func (m model) statusBarView() string {
 	return search + m.styles.statusBar.Render(ansi.Truncate(status, width, "…"))
 }
 
-// hintsView is the hint bar: the actions run with Alt, each with its letter, as many as fit
-// in the terminal's width; "" when not even the Alt label does.
-func (m model) hintsView() string {
-	chip := m.styles.altChip.Render("Alt")
-	room := m.width - lipgloss.Width(chip)
-	if room < 0 {
+// fKeyCount is how many function keys the key bar can show: F1 to F12.
+const fKeyCount = 12
+
+// minKeyLabel is the fewest cells of its label a key keeps in the key bar.
+const minKeyLabel = 3
+
+// fKeyHint is a function key of the key bar and the action it runs.
+type fKeyHint struct {
+	number string // "5" for F5
+	action action
+}
+
+// keyBarView is the key bar, in the style of Midnight Commander: each function key bound
+// to an action, by its number and the action's title, dimmed while the action is disabled,
+// and the width shared out between them. On a terminal too narrow for every key, it keeps
+// those of the actions listed first (Quit, Help, the palette); "" when not even one fits.
+func (m model) keyBarView() string {
+	var hints []fKeyHint
+	for n := 1; n <= fKeyCount; n++ {
+		if a, ok := m.keymap[fmt.Sprintf("f%d", n)]; ok {
+			hints = append(hints, fKeyHint{number: fmt.Sprint(n), action: a})
+		}
+	}
+	minWidth := func(h fKeyHint) int { return len(h.number) + minKeyLabel }
+	// The hints that fit, the first actions first.
+	rank := func(h fKeyHint) int {
+		return slices.IndexFunc(m.actions, func(a action) bool { return a.name == h.action.name })
+	}
+	byRank := slices.Clone(hints)
+	slices.SortStableFunc(byRank, func(a, b fKeyHint) int { return rank(a) - rank(b) })
+	room, keep := m.width, map[string]bool{}
+	for _, h := range byRank {
+		if w := minWidth(h); w <= room {
+			room -= w
+			keep[h.number] = true
+		}
+	}
+	hints = slices.DeleteFunc(hints, func(h fKeyHint) bool { return !keep[h.number] })
+	if len(hints) == 0 {
 		return ""
 	}
-	var hints []string
-	for _, a := range m.actions {
-		if len(a.keys) == 0 {
-			continue
+
+	var bar strings.Builder
+	for i, h := range hints {
+		width := minWidth(h) + room/len(hints)
+		if i < room%len(hints) {
+			width++ // The cells left over go to the first keys
 		}
-		if letter, ok := strings.CutPrefix(a.keys[0], "alt+"); ok {
-			hint := m.styles.hintCard.Render(
-				lipgloss.JoinHorizontal(lipgloss.Left, m.styles.hintKey.Render(letter), m.styles.hintDesc.Render(a.title)),
-			)
-			if room -= lipgloss.Width(hint); room < 0 {
-				break // Whole hints only, in their order: Quit first
-			}
-			hints = append(hints, hint)
+		labelWidth := width - len(h.number)
+		label := ansi.Truncate(h.action.title, labelWidth, "")
+		label += strings.Repeat(" ", max(labelWidth-ansi.StringWidth(label), 0))
+		key, labelStyle := m.styles.hintKey, m.styles.hintLabel
+		if !h.action.available(&m) {
+			key, labelStyle = m.styles.disabled, m.styles.disabled
 		}
+		bar.WriteString(key.Render(h.number) + labelStyle.Render(label))
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Center, chip, lipgloss.JoinHorizontal(lipgloss.Left, hints...))
+	return bar.String()
 }

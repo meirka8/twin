@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func init() {
@@ -38,7 +39,7 @@ func fakeMounts(t *testing.T, mountPoints ...string) {
 // right, both already loaded.
 func newTestModel(t *testing.T, left, right string) model {
 	t.Helper()
-	m := send(t, newModel(left, right), tea.WindowSizeMsg{Width: 84, Height: 28}) // Panes of 40×22
+	m := send(t, newModel(left, right), tea.WindowSizeMsg{Width: 84, Height: 28}) // Panes of 40×24
 	return send(t, m, m.Init()())
 }
 
@@ -567,8 +568,8 @@ func TestLayoutOnOddAndTinyTerminals(t *testing.T) {
 	if rw, _ := m.rightPane.boxSize(); rw != 43 {
 		t.Errorf("right pane is %d wide on 85 columns, want 43", rw)
 	}
-	if m.leftPane.height != 22 || m.rightPane.height != 22 { // 28 less the bars (4) and the borders (2)
-		t.Errorf("panes are %d and %d high on 28 lines, want 22", m.leftPane.height, m.rightPane.height)
+	if m.leftPane.height != 24 || m.rightPane.height != 24 { // 28 less the bars (2) and the borders (2)
+		t.Errorf("panes are %d and %d high on 28 lines, want 24", m.leftPane.height, m.rightPane.height)
 	}
 	if w, h := lipgloss.Width(m.panesView()), lipgloss.Height(m.render()); w != 85 || h != 28 {
 		t.Errorf("screen is %d×%d, want 85×28", w, h)
@@ -1395,5 +1396,372 @@ func TestNewFolderShowsInThePaneOnASymlinkToTheDirectory(t *testing.T) {
 	}
 	if got := cursorName(t, m.leftPane); got != "new" {
 		t.Fatalf("left cursor on %s, want new", got)
+	}
+}
+
+// paletteOpen opens the palette on m and types query into it.
+func paletteOpen(t *testing.T, m model, query string) model {
+	t.Helper()
+	m = typeText(t, send(t, m, press(tea.KeyF9)), query)
+	if _, ok := top(m).(paletteModal); !ok {
+		t.Fatalf("no palette, got %T", top(m))
+	}
+	return m
+}
+
+// paletteMatchesOf are the indexes of the actions the open palette lists now.
+func paletteMatchesOf(m model) []int {
+	return m.paletteMatches(top(m).(paletteModal).input.Value())
+}
+
+// paletteNames are the names of the actions the palette lists now, in its order.
+func paletteNames(m model) []string {
+	var names []string
+	for _, i := range paletteMatchesOf(m) {
+		names = append(names, m.actions[i].name)
+	}
+	return names
+}
+
+func TestPaletteFindsActionsByTitleNameAndHelp(t *testing.T) {
+	m := newTestModel(t, t.TempDir(), t.TempDir())
+	// Every action but the palette itself, whatever the spaces around the query.
+	for _, query := range []string{"", "  "} {
+		if got := paletteNames(paletteOpen(t, m, query)); len(got) != len(m.actions)-1 || slices.Contains(got, "palette") {
+			t.Errorf("the palette for %q lists %v, want every action but itself", query, got)
+		}
+	}
+	if got := paletteNames(paletteOpen(t, m, " mkd ")); len(got) == 0 || got[0] != "mkdir" {
+		t.Errorf("palette for %q lists %v, want mkdir first", " mkd ", got)
+	}
+	for query, want := range map[string]string{
+		"mkd":       "mkdir",         // The title
+		"MKDIR":     "mkdir",         // In any case
+		"opin":      "open_in_other", // Fuzzy
+		"sync_p":    "sync_panes",    // The name
+		"clipboard": "copy_path",     // The help line
+		"cop pa":    "copy_path",
+	} {
+		if got := paletteNames(paletteOpen(t, m, query)); len(got) == 0 || got[0] != want {
+			t.Errorf("palette for %q lists %v, want %s first", query, got, want)
+		}
+	}
+	// A title match comes before a match in a help line: "copy" is the title of Copy and
+	// Copy Path, and in the help of Sync Panes only through scattered letters.
+	if got := paletteNames(paletteOpen(t, m, "copy")); len(got) < 2 || got[0] != "copy" || got[1] != "copy_path" {
+		t.Errorf("palette for copy lists %v", got)
+	}
+	// Text in another script is typed and pasted into the query; it matches nothing here.
+	m = paletteOpen(t, m, "שלום")
+	m = send(t, m, tea.PasteMsg{Content: " мир\n"})
+	if got := top(m).(paletteModal).input.Value(); got != "שלום мир" {
+		t.Errorf("query %q", got)
+	}
+	if got := paletteNames(m); len(got) != 0 {
+		t.Errorf("palette for %q lists %v", "שלום мир", got)
+	}
+	if !strings.Contains(ansi.Strip(m.render()), "No action matches.") {
+		t.Error("the palette does not say nothing matches")
+	}
+	send(t, m, press(tea.KeyEnter)) // Nothing to run: no panic
+}
+
+func TestPaletteRunsTheActionUnderTheCursor(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+
+	// Enter runs the best match; the dialog it opens takes the palette's place.
+	m2 := send(t, paletteOpen(t, m, "mkdir"), press(tea.KeyEnter))
+	if _, ok := top(m2).(inputModal); !ok || len(m2.modals) != 1 {
+		t.Fatalf("palette Enter on MkDir: modals %T", m2.modals)
+	}
+
+	// The arrows pick another match: Down from Copy is Copy Path, Up goes back.
+	m2 = paletteOpen(t, m, "copy")
+	m2 = send(t, m2, press(tea.KeyDown))
+	m2 = send(t, m2, press(tea.KeyDown))
+	m2 = send(t, m2, press(tea.KeyUp))
+	if _, cmd := m2.Update(press(tea.KeyEnter)); cmd == nil { // Copy Path: a clipboard command, not run
+		t.Error("Enter on Copy Path ran nothing")
+	}
+
+	// An action that closes things: Switch Pane runs and the palette closes.
+	m2 = send(t, paletteOpen(t, m, "switch"), press(tea.KeyEnter))
+	if top(m2) != nil || !m2.rightPane.active {
+		t.Errorf("after Switch Pane from the palette: %T open, right pane active %v", top(m2), m2.rightPane.active)
+	}
+}
+
+func TestPaletteClosesWithoutRunningAnything(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	for _, k := range []tea.KeyPressMsg{press(tea.KeyEscape), press(tea.KeyF9), {Code: 'p', Mod: tea.ModCtrl}} {
+		next, cmd := paletteOpen(t, m, "del").Update(k)
+		if next := next.(model); top(next) != nil || cmd != nil {
+			t.Errorf("%s: %T open, command %v", k, top(next), cmd != nil)
+		}
+	}
+	// Keys of actions are text in the palette: q is typed, not Quit.
+	if m := paletteOpen(t, m, "q"); m.quitting || top(m).(paletteModal).input.Value() != "q" {
+		t.Error("q in the palette did not type")
+	}
+}
+
+func TestPaletteSaysWhyADisabledActionDoesNotRun(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a")
+	m := newTestModel(t, dir, dir) // The cursor is on "..": nothing to copy
+
+	m = paletteOpen(t, m, "copy")
+	copyAction := m.actions[paletteMatchesOf(m)[0]]
+	if row := paletteRow(&m, copyAction, false, 30); row != m.styles.disabled.Render(ansi.Strip(row)) {
+		t.Errorf("Copy is not dimmed in the palette: %q", row)
+	}
+	next, cmd := m.Update(press(tea.KeyEnter))
+	m = next.(model)
+	p, ok := top(m).(paletteModal)
+	if !ok || cmd != nil {
+		t.Fatalf("Enter on a disabled Copy: %T open, command %v", top(m), cmd != nil)
+	}
+	if want := "Copy needs " + needsTargets + "."; p.note != want {
+		t.Errorf("note %q, want %q", p.note, want)
+	}
+	if !strings.Contains(ansi.Strip(m.render()), "Copy needs selected files") {
+		t.Errorf("the palette does not show why:\n%s", ansi.Strip(m.render()))
+	}
+	// Typing goes on from there, and the note goes.
+	if m = send(t, m, key(' ')); top(m).(paletteModal).note != "" {
+		t.Error("the note stayed after typing")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("the directory changed: %v, %v", entries, err)
+	}
+}
+
+func TestHelpIsGeneratedFromTheActions(t *testing.T) {
+	m := newTestModel(t, t.TempDir(), t.TempDir())
+	text := ansi.Strip(strings.Join(m.helpLines(1000), "\n")) // Wide enough not to wrap
+	for _, a := range m.actions {
+		if !slices.ContainsFunc(strings.Split(text, "\n"), func(line string) bool {
+			keys, help, _ := strings.Cut(line, "  ")
+			return keys == keysLabel(a) && strings.TrimSpace(help) == a.help
+		}) {
+			t.Errorf("the help lacks %q with %s", a.help, keysLabel(a))
+		}
+	}
+	for _, k := range paneKeys {
+		if paneKeyHelp[k] == "" {
+			t.Errorf("no help for the pane key %s", k)
+		} else if !strings.Contains(text, paneKeyHelp[k]) {
+			t.Errorf("the help lacks %q", paneKeyHelp[k])
+		}
+	}
+	for _, g := range helpGroups {
+		if !strings.Contains(text, g) {
+			t.Errorf("the help lacks the group %s", g)
+		}
+	}
+
+	// It shows the keys the config gave, and actions it does not know the group of.
+	actions := defaultActions()
+	for i := range actions {
+		if actions[i].name == "copy" {
+			actions[i].keys = []string{"ctrl+y"}
+		}
+	}
+	m.setActions(append(actions, action{name: "x", title: "X", help: "Xylophone", keys: []string{"alt+x"}}))
+	text = ansi.Strip(strings.Join(m.helpLines(1000), "\n"))
+	if !strings.Contains(text, "Ctrl+Y") || strings.Contains(text, "Alt+C") {
+		t.Error("the help does not follow the keys of the config")
+	}
+	if !strings.Contains(text, "Other") || !strings.Contains(text, "Xylophone") {
+		t.Error("the help lacks an action of no known group")
+	}
+
+	// Narrow, nothing is longer than the width and nothing is lost.
+	for _, line := range m.helpLines(30) {
+		if w := ansi.StringWidth(line); w > 30 {
+			t.Errorf("help line %q is %d wide, want 30 at most", ansi.Strip(line), w)
+		}
+	}
+	if text := ansi.Strip(strings.Join(m.helpLines(30), " ")); !strings.Contains(text, "Alt+Q F10 Ctrl+C") {
+		t.Errorf("the keys of Quit are cut on 30 columns:\n%s", text)
+	}
+}
+
+func TestHelpScrolls(t *testing.T) {
+	m := newTestModel(t, t.TempDir(), t.TempDir())
+	m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: 16})
+	m = send(t, m, press(tea.KeyF1))
+	if m.maxHelpScroll() == 0 {
+		t.Fatal("the help fits on 16 lines; the test needs it to scroll")
+	}
+	m = send(t, m, press(tea.KeyEnd))
+	if got := top(m).(helpModal).scrollY; got != m.maxHelpScroll() {
+		t.Errorf("End scrolled to %d, want %d", got, m.maxHelpScroll())
+	}
+	if !strings.Contains(ansi.Strip(m.render()), "Error log") {
+		t.Error("the end of the help does not show the last action")
+	}
+	m = send(t, m, press(tea.KeyDown)) // Past the end: stays
+	m = send(t, m, press(tea.KeyHome))
+	m = send(t, m, press(tea.KeyUp)) // Past the start: stays
+	if got := top(m).(helpModal).scrollY; got != 0 {
+		t.Errorf("Home then Up scrolled to %d", got)
+	}
+	if m = send(t, m, press(tea.KeyEscape)); top(m) != nil {
+		t.Errorf("Esc left %T open", top(m))
+	}
+}
+
+// The palette reads keys as the panes do (layoutKey): in a Hebrew layout, Ctrl+פ is Ctrl+P
+// and closes it, while ש types itself even though the key is A's.
+func TestPaletteKeysInAnotherLayout(t *testing.T) {
+	m := paletteOpen(t, newTestModel(t, t.TempDir(), t.TempDir()), "")
+	m = send(t, m, tea.KeyPressMsg{Code: 'ש', BaseCode: 'a', Text: "ש"})
+	if got := top(m).(paletteModal).input.Value(); got != "ש" {
+		t.Errorf("ש on the A key typed %q", got)
+	}
+	if m = send(t, m, tea.KeyPressMsg{Code: 'פ', BaseCode: 'p', Mod: tea.ModCtrl}); top(m) != nil {
+		t.Errorf("Ctrl+פ on the P key left %T open", top(m))
+	}
+}
+
+func TestPalettePages(t *testing.T) {
+	m := newTestModel(t, t.TempDir(), t.TempDir())
+	m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: 14}) // Fewer rows than actions
+	m = paletteOpen(t, m, "")
+	rows, n := m.paletteRows(), len(paletteMatchesOf(m))
+	if rows >= n {
+		t.Fatalf("%d rows show all %d actions; the test needs fewer", rows, n)
+	}
+	cursor := func() int { return top(m).(paletteModal).cursor }
+	if m = send(t, m, press(tea.KeyPgDown)); cursor() != rows {
+		t.Errorf("PgDn moved to %d, want %d", cursor(), rows)
+	}
+	for range n / rows {
+		m = send(t, m, press(tea.KeyPgDown))
+	}
+	if cursor() != n-1 {
+		t.Errorf("PgDn past the end moved to %d, want %d", cursor(), n-1)
+	}
+	if m = send(t, m, press(tea.KeyPgUp)); cursor() != n-1-rows {
+		t.Errorf("PgUp moved to %d, want %d", cursor(), n-1-rows)
+	}
+	for range n / rows {
+		m = send(t, m, press(tea.KeyPgUp))
+	}
+	if cursor() != 0 {
+		t.Errorf("PgUp past the start moved to %d, want 0", cursor())
+	}
+	// The cursor's row is in view.
+	m = send(t, m, press(tea.KeyPgDown))
+	title := m.actions[paletteMatchesOf(m)[cursor()]].title
+	if !strings.Contains(ansi.Strip(m.render()), title) {
+		t.Errorf("%s, under the cursor, is not on the screen", title)
+	}
+}
+
+func TestHelpLetterKeys(t *testing.T) {
+	m := newTestModel(t, t.TempDir(), t.TempDir())
+	m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: 16})
+	m = send(t, m, press(tea.KeyF1))
+	scroll := func() int { return top(m).(helpModal).scrollY }
+	for _, step := range []struct {
+		key  tea.KeyPressMsg
+		want int
+	}{
+		{key('j'), 1},
+		{key('j'), 2},
+		{key('k'), 1},
+		{key('G'), m.maxHelpScroll()},
+		{key('g'), 0},
+		{key(' '), m.helpRows()},
+	} {
+		if m = send(t, m, step.key); scroll() != step.want {
+			t.Errorf("%s scrolled to %d, want %d", step.key, scroll(), step.want)
+		}
+	}
+	if m = send(t, m, key('q')); top(m) != nil || m.quitting {
+		t.Errorf("q left %T open, quitting %v", top(m), m.quitting)
+	}
+}
+
+func TestWrapHints(t *testing.T) {
+	for _, tt := range []struct {
+		width int
+		hints []string
+		want  []string
+	}{
+		{40, []string{"[Enter] Go", "[Esc] Close"}, []string{"[Enter] Go  [Esc] Close"}},
+		{23, []string{"[Enter] Go", "[Esc] Close"}, []string{"[Enter] Go  [Esc] Close"}}, // Exact fit
+		{22, []string{"[Enter] Go", "[Esc] Close"}, []string{"[Enter] Go", "[Esc] Close"}},
+		{14, []string{"[Enter] Go", "[Esc] Close", "[Delete/d] Remove"}, []string{"[Enter] Go", "[Esc] Close", "[Delete/d]", "Remove"}},
+		{4, []string{"[Delete/d] Remove"}, []string{"[Del", "ete/", "d]", "Remo", "ve"}}, // Words wider than the line break
+		{0, []string{"ab"}, []string{"a", "b"}},
+		{10, []string{"שלום עולם", "日本語"}, []string{"שלום עולם", "日本語"}},
+	} {
+		got := wrapHints(tt.width, tt.hints...)
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("wrapHints(%d, %q) = %q, want %q", tt.width, tt.hints, got, tt.want)
+		}
+		for _, line := range got {
+			if w := ansi.StringWidth(line); w > max(tt.width, 1) {
+				t.Errorf("wrapHints(%d, %q): line %q is %d wide", tt.width, tt.hints, line, w)
+			}
+		}
+		if joined := strings.Join(strings.Fields(strings.Join(got, "")), ""); joined != strings.Join(strings.Fields(strings.Join(tt.hints, "")), "") {
+			t.Errorf("wrapHints(%d, %q) lost text: %q", tt.width, tt.hints, got)
+		}
+	}
+}
+
+func TestCopyPathSaysWhatItCopied(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a", "b")
+	m := cursorTo(t, newTestModel(t, dir, dir), "a")
+	// The command is not run, so the test leaves the clipboard alone; notify's is the toast's.
+	next, _ := m.Update(alt('p'))
+	m = next.(model)
+	if want := "Copied " + filepath.Join(dir, "a"); m.notice != want {
+		t.Errorf("notice %q, want %q", m.notice, want)
+	}
+	if len(m.errLog) != 0 || m.toast != "" {
+		t.Errorf("a notice went to the log (%d entries) or the error toast %q", len(m.errLog), m.toast)
+	}
+	if !strings.Contains(m.statusBarView(), m.styles.infoToast.Render("Copied "+filepath.Join(dir, "a"))) {
+		t.Errorf("the status bar does not show the notice: %q", m.statusBarView())
+	}
+	m = send(t, m, press(tea.KeyInsert))
+	m = send(t, m, press(tea.KeyInsert))
+	next, _ = m.Update(alt('p'))
+	if got := next.(model).notice; got != "Copied 2 paths" {
+		t.Errorf("notice for two selected files %q", got)
+	}
+	// It goes when it expires, and an error toast hides it meanwhile.
+	m = next.(model)
+	m.reportError(os.ErrPermission)
+	if strings.Contains(m.statusBarView(), "Copied") {
+		t.Error("the notice shows over an error")
+	}
+	m = send(t, m, noticeExpiredMsg{id: m.noticeID})
+	if m.notice != "" {
+		t.Errorf("notice %q after it expired", m.notice)
+	}
+}
+
+// A path too long for the status bar keeps its end, the name of what was copied.
+func TestCopyPathNoticeKeepsTheName(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "the-file.txt")
+	m := cursorTo(t, newTestModel(t, dir, dir), "the-file.txt")
+	m = send(t, m, tea.WindowSizeMsg{Width: 30, Height: 20})
+	next, _ := m.Update(alt('p'))
+	bar := ansi.Strip(next.(model).statusBarView())
+	if !strings.HasPrefix(bar, " Copied …") || !strings.Contains(bar, "the-file.txt") || ansi.StringWidth(bar) > 30 {
+		t.Errorf("status bar on 30 columns: %q", bar)
 	}
 }

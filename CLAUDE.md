@@ -85,7 +85,8 @@ responsibility rather than by feature:
   is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
   top of the stack if there is one, otherwise to the action bound to it (`runKey`) and then to
   the active pane's `update()`; any other message (pastes) goes to the top modal or the pane
-  (`updateInput`). `reportError` and the toast (`toastExpiredMsg`) live here.
+  (`updateInput`). `reportError` and the toast (`toastExpiredMsg`) live here; `m.notify` (in `model.go`) shows an
+  info notice in the status bar, not logged, which an error toast hides.
 - `modal.go` — the `modal` interface and the stack (`openModal`, `setModal`,
   `updateTopModal`). Modals are values: `update(m *model, msg)` returns the modal's new state,
   or nil to close it, and may open another modal over itself with `m.openModal`. A modal
@@ -97,6 +98,9 @@ responsibility rather than by feature:
   opened in the meantime never answer it. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
   question and text prompt, each taking a callback), `modal_conflict.go` (per-file overwrite
   questions; it runs the copy/move batch), `modal_favorites.go`, `modal_log.go`,
+  `modal_palette.go` (the command palette: fuzzy match over title, name and help with
+  `sahilm/fuzzy`; Enter on a disabled action shows its `needs`), `modal_help.go` (the help
+  screen, generated from `paneKeys` with `paneKeyHelp` and from the actions by `group`),
   `modal_preview.go` (which also holds `previewFileCmd` and `previewReadyMsg`, the preview's own
   command and result).
 - `commands.go` — `tea.Cmd` constructors that perform actual I/O (filesystem ops, `xdg-open`
@@ -118,12 +122,17 @@ responsibility rather than by feature:
   the check right before an operation and adds the change time when a birth time is missing.
   `checkFolderName` validates a name typed for MkDir.
 - `actions.go` — the actions registry. Every command is an `action`: a `name` (for config
-  keymaps), a hint-bar `title`, a `help` line for the documentation, default `keys` (the
-  first is the one the hint bar shows; F-key aliases are just more keys), an `enabled`
-  condition and a `run` function. `defaultActions()` lists them in hint-bar order; the model
+  keymaps), a key-bar and palette `title`, a `help` line (help screen, palette,
+  documentation), a `group` (a heading of the help screen, see `helpGroups`), default `keys`
+  (the first is the main one; F-key aliases are just more keys), an `enabled` condition with
+  its `needs` text (what the palette says when it cannot run; set together, a test enforces
+  it) and a `run` function. `keyLabel` / `keysLabel` spell keys for the help screen and the
+  palette ("Alt+C F5"). `defaultActions()` lists them in documentation and palette order, and
+  the key bar keeps the first ones when the terminal is narrow, so Quit, Help and Palette come
+  first; the model
   holds them in `m.actions` with `m.keymap` (key → action), both set by `setActions`.
   `runKey` runs a key's action through `action.do`, which skips a disabled one, so call `do`
-  rather than `run`; the key of a disabled action does nothing and never reaches the pane. The hint bar and the shortcut table in DOCUMENTATION.md are
+  rather than `run`; the key of a disabled action does nothing and never reaches the pane. The key bar, the help screen, the palette and the shortcut table in DOCUMENTATION.md are
   generated from the actions. A new command is one line in `defaultActions()` with a run
   method (or `opens(someModal{})` for a dialog), never a key string matched in `Update`;
   then regenerate the documentation (see Commands). `m.keyRuns(key, name)` lets a modal close
@@ -152,9 +161,10 @@ responsibility rather than by feature:
   (`favoritesSave`) was never written. `startDir` falls back to the working directory when the saved one is
   gone.
 - `view.go` — `View()` (a `tea.View`: alt screen and keyboard enhancements are declared there)
-  and the layout: the two panes (each from `pane.view()`), status bar and hint bar (the
-  actions on Alt, as many whole hints as fit the width). A terminal too short for the panes
-  and both bars drops the hint bar, then the status bar (`barHeights`), and `render` cuts
+  and the layout: the two panes (each from `pane.view()`), status bar and key bar
+  (`keyBarView`: one line, each bound F-key with its action's title, dimmed while the action is
+  disabled, the width shared out). A terminal too short for the panes
+  and both bars drops the key bar, then the status bar (`barHeights`), and `render` cuts
   the screen to the terminal's size. `newLayout` shares a terminal out into a `layout`: the bars (`barHeights`)
   take their lines and the panes the rest, every size clamped at 0 and the right pane taking
   the odd cell (`w - w/2`). `m.resize` runs on `tea.WindowSizeMsg`; `m.relayout` redoes the
@@ -175,7 +185,9 @@ responsibility rather than by feature:
   listed in DOCUMENTATION.md, so a new token goes in that table.
 - `styles.go` — `newStyles(palette, plain)` builds the `styles` struct; there are no style
   globals, views take `m.styles` (`pane.view(st *styles)`). Sizes (borders, padding) are the
-  same in every theme (`layoutStyles`); `plainStyles` is the colourless set. `st.entry` styles a
+  same in every theme (`layoutStyles`); `plainStyles` is the colourless set. The key bar, help and palette use `hintKey`, `hintLabel`,
+  `disabled`, `panel`, `heading`, `secondary`, `note` and `infoToast`; `inactiveCursor()` is the
+  cursor row of a command the palette cannot run. `st.entry` styles a
   row; the cursor row has a style per entry kind, in the active and the inactive pane, chosen
   by `contrast` (WCAG luminance) against the cursor's background. `TestGoldenThemes` holds an
   ANSI golden per theme.

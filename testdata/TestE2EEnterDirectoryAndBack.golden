@@ -17,8 +17,8 @@
 ║                                      ║│                                      │
 ║                                      ║│                                      │
 ║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
 ╚══════════════════════════════════════╝└──────────────────────────────────────┘
  docs | drwxr-xr-x | 2026-03-14 15:09:26
-
- Alt    q  Quit     v  View     c  Copy     m  Move     n  MkDir
-
+1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

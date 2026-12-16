@@ -41,14 +41,22 @@ it was in when Twin last quit, or in the current directory if that one is gone (
 - **Status bar.** Shows the name, permissions and modification time of the entry under the
   cursor, the quick-search query, the questions Twin asks (overwrite? delete? unmount?) and, in
   red, the latest error.
-- **Hint bar.** Lists the Alt shortcuts.
+- **Status bar notices.** A notice, such as `Copied <path>` after Copy Path, replaces the status
+  line for a moment, in the information colour. It is not written to the error log, and an error
+  toast hides it.
+- **Key bar.** One line at the bottom, as in Midnight Commander: each bound function key, F1 to
+  F12, with the title of its action. An action that cannot run now (View on a directory, Copy
+  with nothing under the cursor) is dimmed. The keys share the width; on a terminal too narrow
+  for all of them, the bar keeps the first actions (Quit, Help, Palette) and drops the rest. A
+  key you unbind in the [config file](#configuration) leaves the bar.
 
 ## Keys
 
 ### Shortcuts
 
-Most shortcuts are Alt+letter; the classic ones also answer to the Midnight Commander function
-key. In a terminal with the Kitty keyboard protocol (Kitty, Ghostty and foot, for example) the
+Press F1 for the help screen with every key, or Ctrl+P (F9) for the command palette, which
+finds an action by name. Most shortcuts are Alt+letter; the classic ones also answer to the
+Midnight Commander function key. In a terminal with the Kitty keyboard protocol (Kitty, Ghostty and foot, for example) the
 Alt and Ctrl shortcuts also work while the keyboard is in another layout, such as Hebrew or
 Russian; in other terminals they need a Latin layout.
 
@@ -59,13 +67,15 @@ action as in the last column.
 | Key | F-key | Action | Name |
 | --- | --- | --- | --- |
 | `Alt+Q` `Ctrl+C` | `F10` | Quit, without asking | `quit` |
+| | `F1` | Show every key | `help` |
+| `Ctrl+P` | `F9` | Command palette: find any action by name and run it | `palette` |
 | `Tab` | | Switch the active pane | `switch_pane` |
 | `Alt+V` | `F3` | View the file under the cursor | `preview` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
 | `Alt+D` | `F8` | Delete (permanently) | `delete` |
-| `Alt+P` | `F9` | Copy the full path to the clipboard | `copy_path` |
+| `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
 | `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
 | `Alt+F` | | Favorites and drives | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
@@ -73,6 +83,27 @@ action as in the last column.
 | `Alt+O` | | Open the directory under the cursor in the other pane | `open_in_other` |
 | `Alt+L` | | Error log | `error_log` |
 <!-- end of shortcuts -->
+
+### Command palette
+
+Ctrl+P or F9 opens the command palette in place of the active pane. It lists every action with
+its keys. Typing narrows the list by a fuzzy match against each action's title, name and help
+line, best match first (titles before names before help lines); the query can be in any script,
+and can be pasted. Up, Down, PgUp and PgDn move the cursor, and the help line of the action
+under it is shown at the bottom. Enter runs the action as its key would, and whatever it opens
+(a prompt, the favorites) takes the palette's place. An action that cannot run now is dimmed,
+and Enter on it says what it needs, such as "Copy needs selected files, or a file or folder
+under the cursor." Esc closes the palette, and so does the key that opened it. The palette does
+not list itself. It replaces Midnight Commander's F9 menu, and reaches actions that have no key.
+
+### Help
+
+F1 opens the help screen in place of the active pane: the keys that move around a pane and type
+the quick search, then every action with all its keys under a heading (Files, Panes, Favorites
+and drives, Twin). It is generated from the actions and the pane's keys, so it shows the keys
+the [config file](#configuration) gave them. Up/Down (or k/j), PgUp/PgDn (or Space), Home/End
+(or g/G) scroll it. Esc, q and F1 close it. Some terminals keep F1 for themselves (GNOME
+Terminal opens its own help); the command palette lists Help too.
 
 ### Moving around
 
@@ -182,8 +213,9 @@ and Ctrl+U (delete to the start).
 
 ### Copy Path
 
-Alt+P (F9) puts the full path of the target entries on the clipboard, one per line. The selection
-is kept.
+Alt+P puts the full path of the target entries on the clipboard, one per line. The selection
+is kept. The status bar says `Copied <path>` (the end of a long path), or `Copied N paths`; this
+notice is not logged. Copy Path has no function key: F9 opens the palette.
 
 ## Views
 
@@ -256,7 +288,7 @@ switch_pane = ["tab", "ctrl+w"]
   the keys that type into the quick search: a character, Space, Shift and a letter, or a
   keypad key that types a character, such as `plus`. With Alt or Ctrl they can run an action:
   `ctrl+plus`.
-- The hint bar shows an action when its first key is an Alt key.
+- The key bar shows an action when it has a function key, F1 to F12, under the title of the action.
 - A mistake is reported in the error log, and the whole file is then ignored, so the keys stay
   as they were. A mistake is invalid TOML, an unknown setting or action, an unknown key or
   modifier, a key that stays with the pane, a key given to two actions, or Quit left without a
@@ -299,9 +331,9 @@ until Twin detects a broken link.
 | `fg` | Text on the theme's own surfaces |
 | `muted` | Secondary text: separators |
 | `subtle` | Text one step quieter than `fg`: the status bar, the modifier chip |
-| `bg` | The theme's background, used as the text on a coloured chip (the error toast, questions) |
-| `surface` | Bars: the status bar, hint keys, prompts |
-| `overlay` | A second surface: hint labels, popups |
+| `bg` | The theme's background, used as the text on a coloured chip (the error toast, notices, questions) |
+| `surface` | Bars: the status bar, the labels of the key bar, prompts |
+| `overlay` | A second surface: popups |
 | `border` | The border of the inactive pane |
 | `border.active` | The border of the active pane |
 | `dir` | Directories |
@@ -314,13 +346,13 @@ until Twin detects a broken link.
 | `cursor.inactive` | The cursor row in the inactive pane |
 | `error` | Errors: the toast and the error log |
 | `warning` | Questions: confirm and overwrite |
-| `info` | Information |
+| `info` | Information: notices such as a copied path |
 | `success` | Success |
 | `git.modified`, `git.staged`, `git.untracked`, `git.conflicted`, `git.ignored` | Git state (reserved) |
 | `size.b`, `size.kb`, `size.mb`, `size.gb` | The size scale, from bytes to gigabytes (reserved) |
 | `age.hour`, `age.day`, `age.month`, `age.older` | The age gradient: changed within the hour, the day, the month, before (reserved) |
-| `hint.key` | The keys in the hint bar |
-| `hint.label` | Their labels |
+| `hint.key` | The function key numbers in the key bar, and the keys on the help screen |
+| `hint.label` | The labels in the key bar |
 
 What the terminal can show:
 
@@ -416,6 +448,7 @@ the list showing.
 | `modal_confirm.go`, `modal_input.go` | Yes/no question and text prompt in the status bar |
 | `modal_conflict.go` | Overwrite questions for a copy or move |
 | `modal_favorites.go`, `modal_log.go`, `modal_preview.go` | Favorites, error log and file preview |
+| `modal_palette.go`, `modal_help.go` | The command palette and the help screen |
 | `commands.go` | Commands that do I/O and return a message |
 | `msg.go` | The message types |
 | `fs.go` | Local filesystem helpers: reading a directory, the copy/move plan, copy, move, drives |
@@ -428,7 +461,7 @@ Copy and move are planned, resolved and only then executed. `planBatch` sorts a 
 entries, conflicts and refused entries without touching anything; a conflict modal asks about
 each conflict; `transferFiles` runs the batch and re-checks the same safety rules.
 
-The shortcut table above and the hint bar are generated from the actions in `actions.go`.
+The shortcut table above, the key bar, the help screen and the palette are generated from the actions in `actions.go`.
 `docs_test.go` fails when the table is out of date, and
 `go test -run TestDocumentationShortcutTable -update` rewrites it. For development commands and CI see the
 [README](README.md).

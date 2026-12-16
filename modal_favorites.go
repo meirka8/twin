@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // favoritesModal lists the favorites, then the mounted drives, in place of the active pane.
@@ -62,9 +63,13 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 
 func (f favoritesModal) paneView(m *model, width, height int) string {
 	cursor := clampIndex(f.cursor, len(m.favorites)+len(m.drives))
+	// The popup's content is as wide as the box leaves it: a longer path loses its start,
+	// and the hint wraps.
+	room := max(width-m.styles.popup.GetHorizontalFrameSize(), 0)
 	var s strings.Builder
 	s.WriteString("Favorites\n\n")
 	item := func(i int, path string) {
+		path = truncateStart(path, room-2)
 		if i == cursor {
 			s.WriteString(m.styles.cursor.Render("> " + path))
 		} else {
@@ -76,7 +81,7 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 		item(i, fav)
 	}
 	if len(m.drives) > 0 {
-		s.WriteString(m.styles.separator.Render("──────────────────────") + "\n")
+		s.WriteString(m.styles.separator.Render(strings.Repeat("─", min(22, room))) + "\n")
 		for i, drive := range m.drives {
 			item(len(m.favorites)+i, drive)
 		}
@@ -86,9 +91,34 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 	if cursor >= len(m.favorites) {
 		deleteHint = "[d] Unmount"
 	}
-	s.WriteString("\n[Enter] Go  [Esc] Close  " + deleteHint)
+	s.WriteString("\n" + strings.Join(wrapHints(room, "[Enter] Go", "[Esc] Close", deleteHint), "\n"))
 
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, m.styles.popup.Render(s.String()))
+}
+
+// wrapHints puts hints on as few lines of width cells as they fit on, two spaces apart.
+// A hint wider than a line wraps at its spaces, and only a word wider than a line by
+// itself is broken; nothing is cut. A width under 1 counts as 1.
+func wrapHints(width int, hints ...string) []string {
+	width = max(width, 1)
+	var lines []string
+	line := ""
+	for _, h := range hints {
+		switch {
+		case line == "" && ansi.StringWidth(h) <= width:
+			line = h
+		case line != "" && ansi.StringWidth(line)+2+ansi.StringWidth(h) <= width:
+			line += "  " + h
+		default:
+			if line != "" {
+				lines = append(lines, line)
+			}
+			parts := strings.Split(ansi.Wrap(h, width, ""), "\n")
+			lines = append(lines, parts[:len(parts)-1]...)
+			line = parts[len(parts)-1]
+		}
+	}
+	return append(lines, line)
 }
 
 func (f favoritesModal) statusView(*model) string { return "" }

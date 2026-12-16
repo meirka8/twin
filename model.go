@@ -90,6 +90,8 @@ type model struct {
 	quitting  bool
 	toast     string            // Latest error, shown in the status bar until it expires
 	toastID   int               // Identifies the toast a toastExpiredMsg is meant for
+	notice    string            // Latest notice (see notify), shown while there is no toast
+	noticeID  int               // Identifies the notice a noticeExpiredMsg is meant for
 	errLog    []logEntry        // Every error reported, oldest first
 	actions   []action          // Every action with its keys, in hint-bar order; see actions.go
 	keymap    map[string]action // The action each key runs; set with actions by setActions
@@ -199,6 +201,27 @@ func (m *model) inactivePane() *pane {
 		return &m.leftPane
 	}
 	return &m.rightPane
+}
+
+// notify shows text in the status bar, as a notice rather than an error, until the
+// returned command expires it; an error toast hides it. It is not logged.
+func (m *model) notify(text string) tea.Cmd {
+	m.notice = text
+	m.noticeID++
+	id := m.noticeID
+	return tea.Tick(toastDuration, func(time.Time) tea.Msg { return noticeExpiredMsg{id: id} })
+}
+
+// noticeExpiredMsg ends the notice with id, unless a newer one restarted the timer.
+type noticeExpiredMsg struct {
+	id int
+}
+
+func (msg noticeExpiredMsg) apply(m *model) tea.Cmd {
+	if msg.id == m.noticeID {
+		m.notice = ""
+	}
+	return nil
 }
 
 // startErrorMsg carries what went wrong reading the config and the state at start.
