@@ -36,6 +36,19 @@ or state path, so tests never touch the real ones; tests of `initialModel` point
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `go test -run TestDocumentationShortcutTable -update` rewrites it.
 
+`golden_test.go` compares rendered screens with golden files in `testdata/` (plain text,
+`ansi.Strip` of `m.render()` cut to the terminal by `frame`, plus one with colours,
+`TestGoldenStartupANSI`), and
+`e2e_test.go` runs short flows in a real program through `teatest` (`probe` records the
+model's state so a flow can wait for each step) and compares the last frame. The panes are
+on `fixtureFS` (`memSource` of `sources_test.go` with modes and times), an in-memory source with fixed paths, modes and times, or, for what works
+on the local filesystem only, under `longTempDir`, whose path is too long for a pane header
+to show more than its fixed tail; the tests run in UTC. So a frame never depends on the
+machine. `go test ./... -update` rewrites the golden files (and the shortcut table: both
+use the `-update` flag of `x/exp/golden`, which `docs_test.go` looks up rather than defines);
+regenerate them only for a change you meant, and read the diff of `testdata/` before
+committing it.
+
 ## Architecture
 
 The app follows Bubble Tea's Model-View-Update (MVU) pattern, split across files by
@@ -140,7 +153,9 @@ responsibility rather than by feature:
   gone.
 - `view.go` — `View()` (a `tea.View`: alt screen and keyboard enhancements are declared there)
   and the layout: the two panes (each from `pane.view()`), status bar and hint bar (the
-  actions on Alt). `newLayout` shares a terminal out into a `layout`: the bars (`barHeights`)
+  actions on Alt, as many whole hints as fit the width). A terminal too short for the panes
+  and both bars drops the hint bar, then the status bar (`barHeights`), and `render` cuts
+  the screen to the terminal's size. `newLayout` shares a terminal out into a `layout`: the bars (`barHeights`)
   take their lines and the panes the rest, every size clamped at 0 and the right pane taking
   the odd cell (`w - w/2`). `m.resize` runs on `tea.WindowSizeMsg`; `m.relayout` redoes the
   sizes whenever a bar's height may change (a new config) and keeps each cursor in view. A

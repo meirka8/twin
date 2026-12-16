@@ -48,9 +48,21 @@ func newLayout(width, height int, bars ...int) layout {
 	}
 }
 
-// barHeights are the heights of the bars shown below the panes, top to bottom.
+// minPaneHeight is the content height a pane needs for its path and the line under it.
+const minPaneHeight = 2
+
+// barHeights are the heights of the bars shown below the panes, top to bottom: the status
+// bar, then the hint bar. A terminal too short for both and the panes drops the hint bar
+// first, then the status bar.
 func (m *model) barHeights() []int {
-	return []int{statusBarHeight, lipgloss.Height(m.hintsView())}
+	room := m.height - paneBorder - minPaneHeight
+	if hints := m.hintsView(); hints != "" && room >= statusBarHeight+lipgloss.Height(hints) {
+		return []int{statusBarHeight, lipgloss.Height(hints)}
+	}
+	if room >= statusBarHeight {
+		return []int{statusBarHeight}
+	}
+	return nil
 }
 
 // resize lays the screen out for a terminal of width×height cells.
@@ -69,12 +81,21 @@ func (m *model) relayout() {
 	m.rightPane.followCursor()
 }
 
-// render lays out the panes, the status bar and the hint bar.
+// render lays out the panes and the bars that fit (see barHeights), cut to the terminal:
+// on one too small for the panes' borders, they are cut too.
 func (m model) render() string {
 	if m.quitting {
 		return "Exiting Twin Manager. Goodbye!\n"
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, m.panesView(), m.statusBarView(), m.hintsView())
+	parts := []string{m.panesView()}
+	if bars := len(m.barHeights()); bars > 0 {
+		parts = append(parts, m.statusBarView())
+		if bars > 1 {
+			parts = append(parts, m.hintsView())
+		}
+	}
+	screen := lipgloss.JoinVertical(lipgloss.Left, parts...)
+	return lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(screen)
 }
 
 // panesView renders the two panes side by side. The topmost modal with a pane view takes
@@ -129,18 +150,28 @@ func (m model) statusBarView() string {
 	return search + statusBar.Render(ansi.Truncate(status, width, "…"))
 }
 
-// hintsView is the hint bar: the actions run with Alt, each with its letter.
+// hintsView is the hint bar: the actions run with Alt, each with its letter, as many as fit
+// in the terminal's width; "" when not even the Alt label does.
 func (m model) hintsView() string {
+	chip := altChipStyle.Render("Alt")
+	room := m.width - lipgloss.Width(chip)
+	if room < 0 {
+		return ""
+	}
 	var hints []string
 	for _, a := range m.actions {
 		if len(a.keys) == 0 {
 			continue
 		}
 		if letter, ok := strings.CutPrefix(a.keys[0], "alt+"); ok {
-			hints = append(hints, hintCardStyle.Render(
+			hint := hintCardStyle.Render(
 				lipgloss.JoinHorizontal(lipgloss.Left, hintKeyStyle.Render(letter), hintDescStyle.Render(a.title)),
-			))
+			)
+			if room -= lipgloss.Width(hint); room < 0 {
+				break // Whole hints only, in their order: Quit first
+			}
+			hints = append(hints, hint)
 		}
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Center, altChipStyle.Render("Alt"), lipgloss.JoinHorizontal(lipgloss.Left, hints...))
+	return lipgloss.JoinHorizontal(lipgloss.Center, chip, lipgloss.JoinHorizontal(lipgloss.Left, hints...))
 }

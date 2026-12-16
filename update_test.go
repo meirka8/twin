@@ -429,7 +429,10 @@ func TestDialogOverFavoritesReturnsToTheList(t *testing.T) {
 	if _, ok := top(m).(confirmModal); !ok || len(m.modals) != 2 {
 		t.Fatalf("expected a confirm over the favorites, got %d modals, %T on top", len(m.modals), top(m))
 	}
-	if screen := m.render(); !strings.Contains(screen, "Favorites") || !strings.Contains(screen, "Remove '"+other) {
+	// The screen is cut to the terminal, and the question names a temporary path of any
+	// length: the status bar has it whole.
+	if screen := m.render(); !strings.Contains(screen, "Favorites") || !strings.Contains(screen, "Remove '") ||
+		!strings.Contains(m.statusBarView(), "Remove '"+other) {
 		t.Fatalf("the list and the question should both show:\n%s", screen)
 	}
 
