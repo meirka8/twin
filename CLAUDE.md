@@ -165,6 +165,30 @@ responsibility rather than by feature:
   something has `msg.Text` set (any script; `String()` then returns the text, and `"space"`
   for a space). Text fields are `bubbles/textinput`; pastes arrive as `tea.PasteMsg`.
 
+## Releasing
+
+Every phase ends with a semver tag on `main` (`v0.2.0` for Phase 1, and so on); fixes in
+between get patch tags. Only the user tags and pushes.
+
+1. Merge the phase's last PR, then `git switch main && git pull --ff-only`. CI on that commit
+   must be green.
+2. `git tag -a vX.Y.Z -m "Twin X.Y.Z: <phase name>"`
+3. `git push origin vX.Y.Z`
+4. Watch the Release run (`gh run watch`, or the Actions tab). `.github/workflows/release.yml`
+   calls `ci.yml` (so it stays the one definition of the checks), then goreleaser
+   (`.goreleaser.yaml`) builds linux/amd64 and linux/arm64 tar.gz archives with checksums and
+   publishes the GitHub release, with notes from the merged PRs. Only the release job has
+   `contents: write`.
+5. Check the release page, then download an archive and run `twin --version`: it prints
+   `twin vX.Y.Z`. A build without the linker flag (`go build`) falls back to
+   `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `main.go`).
+
+To try the build without publishing: `goreleaser check` and `goreleaser release --snapshot
+--clean` (or `go run github.com/goreleaser/goreleaser/v2@v2.20.6 ...`), then delete `dist/`.
+A tag that failed can be deleted (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`),
+the problem fixed on `main` and the tag made again; never move a tag that has a published
+release, make a patch tag instead.
+
 ## Agent team
 
 Subagents in `.claude/agents/`. The main session orchestrates them (subagents cannot start

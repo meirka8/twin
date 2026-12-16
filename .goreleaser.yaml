@@ -1,0 +1,46 @@
+version: 2
+
+project_name: twin
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: twin
+    main: .
+    binary: twin
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Tag}}
+
+archives:
+  - id: twin
+    formats:
+      - tar.gz
+    name_template: "twin_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - src: README*
+      - src: DOCUMENTATION*
+      - src: LICENSE*
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge (pull request|branch)"
+
+release:
+  prerelease: auto
