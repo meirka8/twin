@@ -60,15 +60,18 @@ Twin should be to mc what eza is to ls: the same mental model and muscle memory,
 4. **Respect muscle memory.** mc/TC F-key layout by default (F3 view, F4 edit, F5 copy, F6 move, F7 mkdir, F8 delete, F10 quit, Ctrl+O shell, Ctrl+\\ hotlist). The default is a TC/mc hybrid: mc's F-keys, command line and Ctrl+O, plus TC's tabs (Ctrl+T new, Ctrl+W close, Ctrl+Tab cycle) and multi-rename on Ctrl+M. Strict mc, TC and vim presets stay available.
    **Terminal caveat:** Ctrl+M is the same byte as Enter and Ctrl+Tab is indistinguishable from Tab in legacy terminals (the same problem as Ctrl+I/Tab), so they only work with the Kitty keyboard protocol and each needs a legacy-safe fallback binding. Alt+F1/F2/F7 are commonly grabbed by GNOME/KDE.
 
-**Key allocation to settle before Phase 2** (the draft below double-books several keys):
+**Key allocation, settled** (the first draft double-booked several keys; these are the decisions the phases below build on):
 
-| Key | Claimed by | Proposed resolution |
+| Key | Claimed by | Decision |
 | --- | --- | --- |
-| F2 | key-bar "menu", rename in place, user menu | F2 = user menu (mc); rename = Shift+F6 only; F9 = top menu (mc) |
-| F9 | command palette, today's Copy Path | Palette on Ctrl+P only; move Copy Path off F9 |
-| Ctrl+L | error log, info panel | Info panel = Ctrl+L (mc); error log = Alt+L or palette-only |
-| Ctrl+M | multi-rename | Kitty-only; on legacy terminals reachable from the palette (Alt+M is taken by Move today) |
-| Ctrl+Tab | cycle tabs | Kitty-only; fallback Alt+, / Alt+. |
+| F2 | key-bar "menu", rename in place, user menu | F2 = user menu (mc). Rename = Shift+F6 and Alt+R. No pull-down menu: the palette replaces mc's F9 menu |
+| F9 | command palette, today's Copy Path | Palette on F9 and Ctrl+P. Copy Path drops F9 and keeps Alt+P |
+| Ctrl+L | error log, info panel | Info panel = Ctrl+L (mc). The error log stays on Alt+L |
+| Ctrl+M | multi-rename | Kitty only. Fallback: Rename with two or more files selected opens multi-rename; also in the palette (Alt+M is Move) |
+| Ctrl+Tab | cycle tabs | Ctrl+Tab / Ctrl+Shift+Tab on Kitty; fallback Alt+PgDn / Alt+PgUp (Alt+. is the hidden-files toggle). No binding uses Alt with a shifted symbol, which layouts report differently |
+
+**Typing keys.** `+`, `-`, `*` and Space are commands (select group, unselect group, invert, select with size) but also text. `runKey` runs their action only while the quick search is empty; once it has text, they type. `config.actions` accepts these keys and DOCUMENTATION.md says so. Typing still goes to quick search through Phase 4.
+
 5. **Never block, never lose data.** Every operation is a cancellable background job with progress. Delete goes to trash by default. Rename, move and trash are undoable.
 6. **The shell is a first-class citizen.** mc's command line and Ctrl+O subshell are its most underrated features and most modern managers dropped them. Twin keeps them and makes them smarter.
 7. **Fast on huge directories.** Stream listings, render only the viewport, compute sizes and git status lazily in the background.
@@ -133,6 +136,7 @@ Goal: an architecture that can absorb fifty features without `Update` becoming 3
 - [x] **Config** at `$XDG_CONFIG_HOME/twin/config.toml` (keymap preset, theme, columns, opener rules, custom commands); **state** at `$XDG_STATE_HOME/twin/` (favorites, history, last dirs). Hot reload. *(`config.go` and `state.go`. So far the config has only `[keys]`: it gives an action, by its name in DOCUMENTATION.md's shortcut table, the keys it lists, in any case and modifier order. Keymap presets, theme, columns, opener rules and custom commands get their sections with those features. A mistake is reported and leaves the keys as they were, and Twin checks the file every two seconds. The state, `state.json`, keeps the favorites, saved as they change, and the right pane's directory, saved on quit or when the terminal closes: the left pane starts in the working directory and the right one where it was. A save changes only what this session changed, so two Twins keep each other's changes. History comes with Phase 4's directory history)*
 - [x] `bubbles/textinput` for every text field (Unicode, paste, cursor movement). *(mkdir and quick search; quick search takes typed text, Backspace and pastes only, so arrows keep moving the cursor in the pane)*
 - [ ] Golden-file UI tests with `teatest`.
+- [ ] **Harden the panes** before anything watches the disk: the cursor stays on the same path across a reload, stale listings are dropped, results go to the pane that asked, and `readDirectory` reports errors instead of logging over the screen (see the defects list in the plan below).
 - [ ] **Release procedure**: every phase ends with a semver tag on `main` (`v0.1.0` for Phase 0, `v0.2.0` for this one; fixes in between get patch tags). Pushing a `v*` tag runs a release workflow: the CI checks, then goreleaser builds Linux amd64 and arm64 binaries with the version embedded (`twin --version`) and publishes a GitHub release with notes from the merged PRs. The steps are written down in CLAUDE.md. *(`v0.1.0` was tagged by hand on the Phase 0 merge, `2512c92`, before the workflow existed)*
 
 Exit: adding a dialog touches one new file and one registry line, and pushing a tag publishes a release.
@@ -142,12 +146,12 @@ Exit: adding a dialog touches one new file and one registry line, and pushing a 
 Goal: the "eza moment". First screenshot people want to share.
 
 - [ ] Theme system built on semantic tokens (`accent`, `dir`, `exec`, `symlink`, `git.modified`...). Ship Catppuccin, Tokyo Night, Gruvbox, Nord; auto light/dark via OSC 11 background query.
-- [ ] Read `LS_COLORS` and eza's `theme.yml` so Twin matches the user's existing `ls` colours.
+- [ ] Read `LS_COLORS` so Twin can match the user's existing `ls` colours, opt-in (`[theme] ls_colors`), off by default. *(eza's `theme.yml` moves to Phase 8)*
 - [ ] Nerd Font icons by file type with automatic ASCII fallback (config flag + heuristic).
 - [ ] Responsive columns: name, git status, size (heat-scaled colour), relative mtime (age gradient), permissions in full mode. Brief (multi-column names) and Full modes like mc's Alt+T.
 - [ ] Starship-style pane header: collapsible breadcrumb, git branch, ahead/behind, dirty count, free space on mounts.
 - [ ] Footer: selection count + total size, item count; mini status line for the cursor entry (size, owner, mtime, symlink target).
-- [ ] Key bar with modifier layers; command palette (Ctrl+P / F9) with fuzzy match over every action.
+- [ ] One-line F-key bar replaces the three-line Alt bar. The Alt/Ctrl layer while the modifier is held works only on Kitty terminals that report key events; it is a spike behind capability detection and is dropped if it regresses text input. Command palette (Ctrl+P / F9) with fuzzy match over every action, and a help screen (F1) generated from the registry.
 - [ ] Proper truncation everywhere (middle-ellipsis for names: `very-long…name.go`).
 
 Exit: looks right in Kitty, Ghostty, WezTerm, Alacritty, GNOME Terminal and a plain 16-colour tty.
@@ -158,8 +162,9 @@ Goal: TC-grade file operations.
 
 - [ ] Job manager: queue, concurrency limit, progress (bytes, files, throughput, ETA), pause/cancel, background (job strip + a jobs panel).
 - [ ] Plan → resolve → execute pipeline: scan the whole batch, show one conflict dialog with side-by-side size/date and options TC users expect: overwrite, skip, rename, overwrite-if-older, apply-to-all. *(partly done: Twin already plans the whole batch, asks y/n/All/skip-all per conflict and runs the batch once; the side-by-side dialog, rename and overwrite-if-older are open)*
+- [ ] Copy engine: cancellable and chunked, with a progress counter; cancel removes the temp file; clean files are placed with `RENAME_NOREPLACE` (`unix.Renameat2`), so a file that appears between plan and execute is never overwritten silently; free space is checked before a copy starts; quitting with jobs running asks, cancels and waits a bounded time for cleanup (the same on SIGHUP).
 - [ ] Cross-device move, symlink handling options, preserve mode/mtime/ownership where permitted, optional checksum verify. *(partly done: cross-device move and mode/mtime preservation since PR 3, with symlinks always copied as links; symlink options, ownership and checksum verify are open)*
-- [ ] Trash via the freedesktop spec (F8 trashes, Shift+F8 deletes permanently); trash browser.
+- [ ] Trash via the freedesktop spec (F8 trashes, Shift+F8 deletes permanently); trash always renames, never copies across devices, and asks to delete permanently when a mount has no usable trash directory. Trash browser as a `Source` (restore on Alt+Z, empty trash confirmed).
 - [ ] Undo stack for rename, move, trash, mkdir.
 - [ ] `fsnotify` auto-refresh of visible panes.
 
@@ -171,16 +176,18 @@ Goal: functional parity with what you reach for daily in mc and Total Commander.
 
 - [ ] Selection: by pattern (mc `+`, `-`, `*`), by extension, invert, select same as other pane, Shift+arrows range.
 - [ ] Sorting (name, ext, size, mtime, natural, reverse, dirs-first) and filters (hidden toggle, glob filter).
-- [ ] Rename in place (F2 / Shift+F6); **multi-rename tool** (TC Ctrl+M) with patterns, regex, counters, case and a live before/after preview. It opens as a modal over the panes and adds nothing to the main screen.
+- [ ] Rename in place (Shift+F6 / Alt+R); **multi-rename tool** (TC Ctrl+M) with patterns, regex, counters, case and a live before/after preview. It opens as a modal over the panes and adds nothing to the main screen.
 - [ ] F4 edit and Shift+F4 new file via `$EDITOR` using `tea.ExecProcess`; opener rules by MIME/extension.
 - [ ] Directory history per pane (Alt+Left/Right), hotlist (Ctrl+\\) with frecency and optional zoxide import, persistent favorites. *(favorites are saved since Phase 1)*
 - [ ] Tabs per pane (TC Ctrl+T) with names restored across sessions. The tab strip folds into the pane header and only appears once a pane has two or more tabs, so the default screen stays as clean as today.
 - [ ] Quick view (Ctrl+Q): the inactive pane previews whatever the active cursor is on. Info panel (Ctrl+L) with dir size, filesystem, owner.
-- [ ] Directory size on Space (mc/TC behaviour), async.
+- [ ] Directory size on Space (mc/TC behaviour): a cancellable read-only walk tied to the pane (cancelled on navigation); hard links counted once, symlinks not followed, one filesystem.
 - [ ] Compare directories and **synchronize dirs** (TC's killer feature): diff by name/size/date/content with an action plan.
-- [ ] Find files (Alt+F7) via `fd`/`rg` when installed, results as a virtual panel you can operate on (mc "panelize").
+- [ ] Find files (Alt+F7) via `fd`/`rg` when installed, results as a virtual panel you can operate on (mc "panelize"). Search results are a local-backed source: usable as the source of copy, view, edit and trash, never as a destination, and a batch with duplicate names is refused.
 - [ ] chmod/chown, symlink/hardlink creation, user menu (F2) of custom commands from config with `%f`, `%s`, `%d` macros.
 - [ ] Mouse: click, double-click, wheel, click column header to sort.
+
+Phase 4 is about as much work as Phases 1 to 3 together; it is split into fifteen branches below.
 
 Exit: a week of daily use without opening mc.
 
@@ -193,7 +200,7 @@ Exit: a week of daily use without opening mc.
 
 ### Phase 6 — Shell integration (v0.7)
 
-- [ ] mc-style command line with path completion and history (atuin import optional).
+- [ ] mc-style command line with path completion and history (atuin import optional). Settle first where typing goes: today it goes to quick search, and a command line competes for the same keys.
 - [ ] Ctrl+O drops to `$SHELL` in the active pane's dir; on return, both panes resync.
 - [ ] Insert cursor name / selection / other pane path into the command line (mc Alt+Enter, Ctrl+X P).
 - [ ] cd-on-exit shell wrapper (`tw` function for bash/zsh/fish) so quitting leaves you in the last directory.
@@ -207,10 +214,96 @@ Exit: a week of daily use without opening mc.
 
 ### Phase 8 — Ecosystem and 1.0
 
+- [ ] Keymap presets (mc, Total Commander, vim) and eza's `theme.yml` import.
 - [ ] Plugin hook: external commands with a JSON contract first; embedded Lua later only if demand is real.
 - [ ] Packaging on top of the Phase 1 release workflow: AUR, Homebrew, Nix, .deb/.rpm.
 - [ ] README demos recorded with `vhs`; docs site generated from the actions registry.
 - [ ] Performance pass: 100k-entry directory under 100 ms to first paint.
+
+## Plan for Phases 1–4
+
+Settled by the architect, 2026-12-16. Each branch is one PR. Engineer: tui = `tui-engineer`, core = `core-engineer`, rel = `release-engineer`. SA = `safety-auditor` reviews (every branch also gets `go-reviewer` and `qa-driver`).
+
+**Phase 1 (v0.2)**
+
+| # | Branch | Goal | Engineer | SA |
+| --- | --- | --- | --- | --- |
+| 1.1 | `refactor-results` | Result messages get an `apply(*model) tea.Cmd` next to their command, so `Update` only routes keys, pastes, resizes and modals. `m.resize` and a layout struct size the panes from the visible bars; `pane.listRows()` replaces `height-2`; `configMsg` carries the whole config, held as `m.cfg`. No behaviour change | tui | no |
+| 1.2 | `harden-panes` | Cursor kept by path on reload; per-pane load numbers drop stale results; results carry a pane id; delete focuses the nearest surviving neighbour; `readDirectory` returns errors and skips vanished entries; `..` takes the parent's mtime; full octal unescape of `/proc/mounts`; drives refresh when favorites open. A regression test each | core | yes |
+| 1.3 | `golden-tests` | `teatest/v2` and `x/exp/golden`; `docs_test.go` reuses the `-update` flag. Snapshots: startup, 20x5 without a panic, favorites, log, conflict prompt, preview, long names | tui | no |
+| 1.4 | `release` | `.goreleaser.yaml`; `release.yml` on `v*` calls `ci.yml`; linux amd64 and arm64; `main.version` by ldflags with a `debug.ReadBuildInfo` fallback; `--version`; a "Releasing" section in CLAUDE.md; a goreleaser snapshot passes | rel | no |
+
+**Phase 2 (v0.3)**
+
+| # | Branch | Goal | Engineer | SA |
+| --- | --- | --- | --- | --- |
+| 2.1 | `theme` | `theme.go` with semantic tokens; `m.styles` built from the theme; Catppuccin, Tokyo Night, Gruvbox, Nord in dark and light; background query picks dark or light; an ANSI-16 theme; `[theme]` `name`, `mode`, `colors`; a golden per theme | tui | no |
+| 2.2 | `columns` | Split `pane_view.go`; `truncateMiddle`; size heat scale, relative age gradient, permissions in Full; columns drop right to left; Alt+T Brief/Full; `[view]` `mode`, `columns`; goldens at three widths and for Hebrew, CJK and emoji | tui | no |
+| 2.3 | `icons` | `icons.go`; `[view] icons = auto \| nerd \| none` (auto is on for Kitty, WezTerm, Ghostty) | tui | no |
+| 2.4 | `ls-colors` | `lscolors.go`; `[theme] ls_colors`, opt-in | tui | no |
+| 2.5 | `git-status` | `git.go`: `git status --porcelain=v2 -z --branch` through a stubbable `runGit`, 2 s timeout, cached per repo root, refreshed on reload; local only | core | no |
+| 2.6 | `header-footer` | Breadcrumb collapse, git branch/ahead/behind/dirty, free space (optional `spaceReporter` on a source); footer selection count and size; cursor status line with owner and symlink target | tui | no |
+| 2.7 | `palette-help-keybar` | `modal_palette.go` (`sahilm/fuzzy`); `modal_help.go` from the registry and `paneKeys`; the F-key bar with modifier layers; Copy Path off F9 | tui | no |
+
+**Phase 3 (v0.4)**
+
+| # | Branch | Goal | Engineer | SA |
+| --- | --- | --- | --- | --- |
+| 3.1 | `copy-engine` | Context and progress counter through `copyFile`/`copyDir`/`transferFiles`; chunked copy; cancel removes the temp file; fsync before the replacing rename; `RENAME_NOREPLACE` for clean files; free-space pre-check. Tests: cancel mid-file, plan-to-run race, full destination, real cross-device | core | yes |
+| 3.2 | `fsnotify` | `watch.go`; 200 ms debounce, at most one reload a second in a burst; Ctrl+R rereads; a watcher failure is reported once | core | no |
+| 3.3 | `job-engine` | `jobs.go`: queue, `[jobs] concurrency = 2`, progress at 10 Hz, pause, cancel; copy, move and delete run as jobs; quit with jobs running asks, cancels and waits a bounded time, also on SIGHUP | core | yes |
+| 3.4 | `job-ui` | Job strip in the layout; `modal_jobs.go` on Alt+J with pause and cancel; throughput and ETA | tui | no |
+| 3.5 | `conflict-dialog` | Side-by-side size and date; overwrite, skip, rename (automatic `name (1).ext` or typed), overwrite-if-older, apply to all | tui | yes |
+| 3.6 | `trash` | `trash.go`, freedesktop: home trash, per-mount `.Trash/$uid` (sticky, not a symlink) or `.Trash-$uid`, `.trashinfo` created with `O_EXCL` before the rename, percent-encoding; F8 trashes, Shift+F8 deletes permanently | core | yes |
+| 3.7 | `copy-options` | `[copy] symlinks = link \| follow` (cycle detection by device and inode), `preserve_owner`, `verify` (sha256). Last of Phase 3 | core | yes |
+| 3.8 | `trash-browser` | `trashSource`; restore on Alt+Z; copy out on F5; empty trash confirmed; Trash in the favorites | core | yes |
+| 3.9 | `undo` | `undo.go`: inverse stack for move, trash and mkdir (rename joins in 4.4); inverses re-checked with `NOREPLACE`; cross-device undo is a new job; per-file results in `fileOperationMsg`; `m.notify()` info toasts; Ctrl+Z | core | yes |
+
+**Phase 4 (v0.5)**
+
+| # | Branch | Goal | Engineer | SA |
+| --- | --- | --- | --- | --- |
+| 4.1 | `selection` | `+`, `-`, `*` select group, unselect group, invert; Shift+Up/Down range | tui | no |
+| 4.2 | `sort-filter` | Pure `sortFiles(files, spec)`, natural sort; Ctrl+F3 to F6 sort by name, extension, time, size (repeat reverses); Alt+. hidden files; Ctrl+F filter; `[panes]` `sort`, `reverse`, `dirs_first`, `natural`, `show_hidden` | tui | no |
+| 4.3 | `dir-size` | `dirsize.go`; Space reports a directory's size | core | no |
+| 4.4 | `rename` | Shift+F6 / Alt+R; prefilled, cursor before the extension; refuses `/`, `.`, `..` and existing names; `NOREPLACE`; undoable | core | yes |
+| 4.5 | `multi-rename` | Ctrl+M; `[N]` `[E]` `[C]`, regex, case, live table; swaps through temp names; rollback on failure | tui | yes |
+| 4.6 | `edit-open` | F4 / Alt+E through `tea.ExecProcess` with `$VISUAL`/`$EDITOR`; Shift+F4 creates with `O_EXCL`; `[[open]]` rules by MIME type; `xdg-open` started detached (`Setsid`) | tui | no |
+| 4.7 | `history-hotlist` | Back and forward per pane (Alt+Left/Right, Alt+Y/U), Alt+H history, frecency in the state file, a recent section and Ctrl+\\ in the favorites | core | no |
+| 4.8 | `tabs` | `tabs.go`; strip in the header from two tabs; Ctrl+T, Ctrl+W, Ctrl+Tab and Alt+PgDn/PgUp; restored from the state | tui | no |
+| 4.9 | `quickview-info` | Ctrl+Q and Ctrl+L as display modes of the inactive pane, not modals; Tab focuses it to scroll | tui | no |
+| 4.10 | `compare` | Shift+F2; 2 s mtime tolerance | core | no |
+| 4.11 | `sync-dirs` | Full-panes modal view with an editable plan, run as a job; deleting orphans is opt-in and goes to the trash | core + tui | yes |
+| 4.12 | `find-panelize` | Alt+F7 / Alt+/; `fd`/`rg` or a Go walk; `*searchSource` is local-backed; `planBatch` refuses duplicate destination names; Enter jumps to the file's directory | core | yes |
+| 4.13 | `attrs-links` | chmod (recursive, files and directories split), chown, symlink (relative option), hardlink (same device); palette only | core | yes |
+| 4.14 | `user-menu` | F2; `[[menu]]` with `%f %s %d %D`, single-quote escaped, run by `sh -c` in the pane's directory, pause after; a test that `$(touch pwned)` stays inert | tui | yes |
+| 4.15 | `mouse` | Hit testing through the layout; click, double-click, wheel, header click sorts; `[view] mouse` | tui | no |
+
+**Order.** Phase 1: 1.1, then 1.2, then 1.3; 1.4 runs in parallel. Phase 2: 2.1, then 2.2, then 2.3, 2.4 and 2.6; 2.7 alongside 2.2; 2.5 after 1.2. Phase 3: 3.1 and 3.2 together, then 3.3, then 3.4, 3.5 and 3.6, then 3.8 and 3.9; 3.7 last. Phase 4: 4.1, 4.3, 4.9; 4.2 before 4.8; 4.7 before 4.8; 4.4 before 4.5; 4.10 before 4.11; 4.6, 4.12, 4.13 and 4.14 are independent; 4.15 last.
+
+**Conflicts.** `update.go` is frozen after 1.1. The shortcut table in DOCUMENTATION.md is never merged by hand: take main's and rerun `-update`. Conflicts in `actions.go`, `model.go` and `config.go` keep both sides. Work that touches `view.go` or the layout (2.6, 2.7, 3.4, 4.8, 4.15) is serialised. Run `go mod tidy` after a rebase. CLAUDE.md and this roadmap change only through `docs-keeper`.
+
+**Tags.** `v0.2.0` after 1.1 to 1.4, `v0.3.0` after 2.7, `v0.4.0` after 3.9, `v0.5.0` after 4.15, each pushed once CI on `main` is green.
+
+**Design choices that cut across branches.** Optional interfaces on a source: `spaceReporter` (free space) and `localBacked` (its paths are real OS paths, as in search results and the trash; such a source may feed copy, view, edit and trash, and is never a destination). A message type lives in its feature's file; `msg.go` keeps the shared ones. Quick view and the info panel are a display mode of the inactive pane. Tabs keep the inactive tabs' saved pane values per side, and `leftPane`/`rightPane` stay the current tab. Tests: plain-text goldens (`ansi.Strip` of `m.render()` on an in-memory source), a few `teatest` end-to-end flows, and one ANSI golden per theme. Hidden files stay shown until 4.2.
+
+**Defaults adopted for the open user questions.** Tags are pushed after green CI. Trash does not ask (Ctrl+Z undoes it); permanent delete does. `+ - * Space` are commands while the search is empty. One-line F-key bar. Catppuccin is the default theme, LS_COLORS is off, icons are automatic, the mouse is on.
+
+**Known defects to fix along the way** (all found by reading the code; each gets a regression test):
+
+- Cursor index, not path, survives a reload, so it can land on another file. *(1.2, before 3.2)*
+- No load sequence number: a slow stale listing can win. *(1.2)*
+- `folderCreatedMsg` and `fileDeletedMsg` reload whichever pane is active when the result arrives. *(1.2)*
+- `readDirectory` logs with `log.Printf` over the alternate screen. *(1.2)*
+- Delete errors are joined with ", " into one log line; use `errors.Join`. *(1.2)*
+- `..` gets `time.Now()` as its mtime, which makes goldens nondeterministic. *(1.2)*
+- `getMountedDrives` unescapes only `\040` and `\011`, not every octal escape. *(1.2)*
+- `x/exp/golden` registers a global `-update` flag, and `docs_test.go` defines it too ("flag redefined"). *(1.3)*
+- Styles are package globals, which blocks themes and hot reload; `height-2` appears in three places; the preview rewraps 100 KB on every key. *(1.1 for the heights, 2.1 for the styles; the preview rewrap in 2.2)*
+- `launch` uses `Run()`, so `xdg-open` blocks. *(4.6)*
+- `transferFiles` does not recheck clean files: one that appears between plan and execute is overwritten silently. *(3.1)*
+- Quitting during a copy leaves `.twin-copy-*` files and partial cross-device move trees. *(3.1, 3.3)*
+- `planBatch` accepts duplicate base names in one batch. *(4.12)*
 
 ## Libraries and tooling
 
@@ -230,6 +323,8 @@ Stay in the Charm ecosystem for UI and lean on small, well-known Go packages els
 | SFTP | `pkg/sftp` + `golang.org/x/crypto/ssh` | reads `~/.ssh/config` via `kevinburke/ssh_config` |
 | Fuzzy matching | `sahilm/fuzzy` | ranked matches for palette and filters |
 | UI tests | `charmbracelet/x/exp/teatest` | golden snapshots of rendered frames |
+| Golden files | `charmbracelet/x/exp/golden` | plain-text goldens of `m.render()`; its `-update` flag is shared with `docs_test.go` |
+| Atomic placement | `golang.org/x/sys/unix` | `Renameat2` with `RENAME_NOREPLACE` for clean files in a copy or move |
 | Release / demos | goreleaser, `charmbracelet/vhs` | reproducible GIFs for README |
 
 ## Milestones and what to build next
