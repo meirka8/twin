@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -225,7 +229,7 @@ func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
 		m.modals = slices.Insert(slices.Clone(m.modals), 0, modal(c))
 		return cmd
 	}
-	return tea.Batch(cmd, c.run())
+	return tea.Batch(cmd, c.run(m))
 }
 
 // planTransferCmd checks a copy/move batch from src against destDir of dst without touching
@@ -253,13 +257,88 @@ func (msg fileOperationMsg) apply(m *model) tea.Cmd {
 	return tea.Batch(cmd, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))
 }
 
-func transferFilesCmd(src Source, files []file, dst Source, destDir string, move bool) tea.Cmd {
+// transferFilesCmd copies or moves items from src into destDir of dst as a job of jobs, so
+// that quitting cancels it (see jobSet).
+func transferFilesCmd(jobs *jobSet, src Source, items []transferItem, dst Source, destDir string, move bool) tea.Cmd {
 	return func() tea.Msg {
 		if err := localOnly(transferAction(move), src, dst); err != nil {
 			return fileOperationMsg{err: err}
 		}
-		return fileOperationMsg{err: transferFiles(files, destDir, move)}
+		ctx, end := jobs.begin()
+		defer end()
+		return fileOperationMsg{err: transferFiles(ctx, items, destDir, move, noProgress{})}
 	}
+}
+
+// quitWait is how long Twin waits on quitting for the copies and moves it cancels to clean
+// up after themselves.
+const quitWait = 5 * time.Second
+
+// jobSet keeps the copies and moves that are running, so that quitting can cancel them and
+// wait for each to remove its temporary file (the job engine will replace it). Its methods
+// are safe from any goroutine; a nil jobSet runs jobs that nothing cancels.
+type jobSet struct {
+	mu      sync.Mutex
+	stopped bool
+	next    int
+	running map[int]runningJob
+}
+
+type runningJob struct {
+	cancel context.CancelFunc
+	done   chan struct{} // Closed when the job has ended
+}
+
+func newJobSet() *jobSet { return &jobSet{running: make(map[int]runningJob)} }
+
+// begin starts a job: ctx is cancelled when Twin quits, and end must be called once the
+// job is over. After stop, the job's ctx is cancelled from the start.
+func (s *jobSet) begin() (ctx context.Context, end func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if s == nil {
+		return ctx, cancel
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		cancel()
+		return ctx, cancel
+	}
+	id, done := s.next, make(chan struct{})
+	s.next++
+	s.running[id] = runningJob{cancel: cancel, done: done}
+	return ctx, func() {
+		cancel()
+		s.mu.Lock()
+		delete(s.running, id)
+		s.mu.Unlock()
+		close(done)
+	}
+}
+
+// stop cancels every job, and every job begun later, and waits for them to end for at most
+// timeout. It reports whether they all ended.
+func (s *jobSet) stop(timeout time.Duration) bool {
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	s.stopped = true
+	jobs := slices.Collect(maps.Values(s.running))
+	s.mu.Unlock()
+	for _, j := range jobs {
+		j.cancel()
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for _, j := range jobs {
+		select {
+		case <-j.done:
+		case <-deadline.C:
+			return false
+		}
+	}
+	return true
 }
 
 // previewLimit is how much of a file the preview reads and shows.

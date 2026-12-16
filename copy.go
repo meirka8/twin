@@ -1,0 +1,1150 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// The copy engine: transferFiles runs a planned copy or move batch (see planBatch).
+//
+// What a batch leaves when it fails or is cancelled partway:
+//
+//   - Every destination file is either what was there before or the whole new file, never
+//     half of one: a file is written to a temporary ".twin-copy-*" file next to it, which is
+//     removed on failure or cancel, and renamed into place only once complete.
+//   - A destination that was free when the batch was planned is created without replacing
+//     anything (RENAME_NOREPLACE, mkdir, symlink): if something appeared there meanwhile,
+//     that file is refused and the newcomer kept. A destination the user chose to overwrite
+//     is replaced only if it is still the file the plan saw. In a directory merged into an
+//     existing one, an entry that is the same file as its source (a hard link, or a
+//     symlink on either side) is refused, as at the top.
+//   - A copy keeps what it completed: the files copied before the failure or the cancel stay,
+//     including those of a directory copied in part, and each file that was not copied is
+//     a line of the error.
+//   - A move on one filesystem is a rename per item, which happens whole or not at all; a
+//     directory merged into an existing one moves entry by entry, so a failure leaves the
+//     entries not moved in the source.
+//   - A move across filesystems copies each item. If any part of an item fails, or the batch
+//     is cancelled during it, what the move created for that item is removed again (only
+//     while it is still what it created) and its source is kept whole. Once the loop is
+//     over, cancelled or not, the destination filesystems are flushed to disk once, and only
+//     then are the sources of the items copied removed: only files that are exactly as they
+//     were copied (identity, change time, size and modification time), whose copy is still
+//     the file the move left at the destination (identity and change time: not removed or
+//     replaced by another program during the batch), and directories that are empty by
+//     then. If the flush fails, the copies are removed and every source kept.
+//
+// How a file is recognised as unchanged (see sourceState.matches). On most filesystems: the
+// same identity (device, inode, birth time), change time, size and modification time.
+// Two exceptions:
+//
+//   - A hard link of a source file removed earlier in the batch: removing that name changed
+//     the shared inode's link count and so its change time. Then the change time is not
+//     compared; identity, size and modification time still are.
+//   - FAT-family and FUSE filesystems (vfat, exfat, and the FUSE drivers that serve exfat
+//     and NTFS: the usual USB stick, on either side of the move; looseFS) make up inode
+//     numbers that change once the kernel forgets the file, and keep a coarse change time.
+//     There only the size and the modification time are compared, the latter within FAT's
+//     2 s: a file replaced by another of the same size and time is taken for the copy.
+//
+// Why each file of a move is fsynced, besides the flush at the end: syncfs(2) reports a
+// write-back error only to a file descriptor opened before the error happened, so on a
+// long batch a failed write-back of an early copy would go unseen, and its source be
+// removed with a corrupt copy left. An fsync of each copy before its temporary file is
+// closed reports that copy's own errors, and fails that item (rolled back, source kept).
+// The flush at the end is still needed for what fsync of a file does not cover: the
+// directory entries made by the renames and mkdirs. It syncs a descriptor of each
+// destination filesystem opened before the first copy into it, so that it sees any
+// write-back error of the batch.
+//   - Nothing Twin did not create in this batch is ever removed.
+
+// progress receives how far a batch has got, from the goroutine that runs it. The job
+// engine reads it while the batch runs, so an implementation must be safe for that.
+//
+// Files are counted as the batch's regular files and symlinks, each once; directories are
+// not counted. A rename on one filesystem counts the files and bytes of everything it
+// moved, so a batch always ends at its totals when everything went through.
+type progress interface {
+	// start gives the batch's totals before anything is transferred.
+	start(totalBytes, totalFiles int64)
+	// current names the entry being transferred, relative to the batch's directory.
+	current(name string)
+	// addBytes adds bytes transferred; negative when a partial or rolled-back copy goes.
+	addBytes(n int64)
+	// addFiles adds files done; negative when a copy is rolled back.
+	addFiles(n int64)
+	// wait is called before every chunk of a copy, so the job engine can pause a batch by
+	// blocking in it. It returns ctx's error once ctx is cancelled.
+	wait(ctx context.Context) error
+}
+
+// noProgress is the progress of a batch that nobody watches.
+type noProgress struct{}
+
+func (noProgress) start(int64, int64)             {}
+func (noProgress) current(string)                 {}
+func (noProgress) addBytes(int64)                 {}
+func (noProgress) addFiles(int64)                 {}
+func (noProgress) wait(ctx context.Context) error { return ctx.Err() }
+
+// progressCounter counts the progress of a batch; another goroutine may read it meanwhile.
+type progressCounter struct {
+	totalBytes, totalFiles atomic.Int64
+	bytes, files           atomic.Int64
+	mu                     sync.Mutex
+	name                   string
+}
+
+func (p *progressCounter) start(totalBytes, totalFiles int64) {
+	p.totalBytes.Store(totalBytes)
+	p.totalFiles.Store(totalFiles)
+}
+func (p *progressCounter) current(name string) {
+	p.mu.Lock()
+	p.name = name
+	p.mu.Unlock()
+}
+func (p *progressCounter) addBytes(n int64)               { p.bytes.Add(n) }
+func (p *progressCounter) addFiles(n int64)               { p.files.Add(n) }
+func (p *progressCounter) wait(ctx context.Context) error { return ctx.Err() }
+
+// copyChunk is how much a copy writes between two looks at its context, so a cancel or a
+// pause takes effect within one chunk.
+const copyChunk = 1 << 20
+
+// transferItem is a file of a batch with what was decided about its destination.
+type transferItem struct {
+	file    file
+	replace bool   // The user chose to overwrite what the plan found at the destination
+	dstID   fileID // What the plan found there; replaced only while it is still that file
+}
+
+// cleanItem is a file of the batch whose destination was free when it was planned.
+func cleanItem(f file) transferItem { return transferItem{file: f} }
+
+// target says what a copy may do with what is at its destination.
+type target struct {
+	// replace lets it replace an existing entry: the user chose to overwrite it, or it is in a
+	// directory the user chose to merge into. Without it, the destination is only created.
+	replace bool
+	id      fileID // If known, what is there is replaced only while it is still this file
+}
+
+// Errors that name the file they are about, without a colon: "b appeared at the
+// destination; nothing was overwritten".
+var (
+	errAppeared    = errors.New("appeared at the destination; nothing was overwritten")
+	errDestChanged = errors.New("at the destination changed since the batch was planned; nothing was overwritten")
+)
+
+var (
+	errSameFile   = errors.New("destination is the same file as the source")
+	errNotRegular = errors.New("not a regular file")
+)
+
+// isCancel reports whether err comes from a cancelled batch.
+func isCancel(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// errIncomplete is returned for a directory some of whose entries failed; each failure is
+// already a line of the batch's errors.
+var errIncomplete = errors.New("not all of it was transferred")
+
+// transferFiles copies or moves items into destDir: the clean ones without replacing
+// anything, the ones chosen for overwriting only if they are still what the plan saw. It
+// first checks that the batch fits in destDir, then keeps going after a failure, and
+// returns one error line per file that was not transferred. Cancelling ctx stops it within
+// a chunk of a file; see the top of this file for what a partial batch leaves.
+func transferFiles(ctx context.Context, items []transferItem, destDir string, move bool, prog progress) error {
+	c := &copier{ctx: ctx, prog: prog}
+	counts, err := checkSpace(ctx, items, destDir, move)
+	if isCancel(err) {
+		c.cancelled(move, 0, len(items))
+		return errors.Join(c.errs...)
+	} else if err != nil {
+		return err
+	}
+	var total treeCount
+	for _, n := range counts {
+		total.bytes += n.bytes
+		total.files += n.files
+	}
+	prog.start(total.bytes, total.files)
+
+	for i, it := range items {
+		if ctx.Err() != nil {
+			c.cancelled(move, i, len(items))
+			break
+		}
+		src := it.file
+		dst := filepath.Join(destDir, src.Name)
+		if err := checkTransfer(src, dst); err != nil {
+			c.errs = append(c.errs, err)
+			continue
+		}
+		t := target{replace: it.replace, id: it.dstID}
+		var err error
+		if move {
+			err = c.moveFile(src.Path, dst, src.Name, t, &counts[i])
+		} else {
+			err = c.copyEntry(src.Path, dst, src.Name, t)
+		}
+		if isCancel(err) {
+			if err != ctx.Err() {
+				c.fail(src.Name, err) // Something went wrong besides
+			}
+			c.cancelled(move, i, len(items))
+			break
+		}
+		switch {
+		case err == nil:
+		case errors.Is(err, errIncomplete):
+			if move {
+				c.errs = append(c.errs, fmt.Errorf("%s: not all of it could be moved; what was not is still in the source", src.Name))
+			}
+		default:
+			c.fail(src.Name, err)
+		}
+	}
+	c.finishMoves()
+	return errors.Join(c.errs...)
+}
+
+// copier runs one batch through the tree: its context and progress, the failures so far,
+// and what moves across filesystems copied, whose sources go once the batch is on disk.
+type copier struct {
+	ctx  context.Context
+	prog progress
+	errs []error // One line per file not transferred, each naming it
+
+	// journal records what the item being moved across filesystems copies, while logging.
+	// moveAcrossDevices sets both for one item at a time: it never nests, since copyEntry
+	// never moves.
+	logging bool
+	journal []copied
+	// pending holds the journals of the items copied across filesystems, and the source
+	// directories of merges, whose sources finishMoves removes.
+	pending [][]copied
+	// flushers are open directories of the destination filesystems of moves across
+	// filesystems, by device, opened before the first copy into each; finishMoves syncs and
+	// closes them.
+	flushers map[uint64]*os.File
+}
+
+// copied is an entry copied while moving an item across filesystems, or (with dst empty)
+// the source directory of a merge, to remove once empty.
+type copied struct {
+	src, dst string
+	name     string // src relative to the batch's directory, for messages
+	dir      bool
+	source   sourceState // A file's or symlink's source as it was copied
+	bytes    int64       // Bytes copied, for a file
+	// dstID is what the copy created at dst, so that a rollback removes only that; zero
+	// when the copy replaced an existing entry (which is never rolled back) or for a merge.
+	dstID fileID
+	// placed is what the copy left at dst, created or replacing: a file's or symlink's
+	// source is removed only while its copy is still that (see sourceState.matches).
+	placed sourceState
+}
+
+// sourceState is a file as a move copied it or left it: a source is removed only while it
+// and its copy are still so.
+type sourceState struct {
+	id     fileID // Including the change time
+	size   int64
+	mtime  time.Time
+	stable bool // The file did not change while it was read (always so for a copy)
+}
+
+// stateOf describes the file at path as it is now; the zero sourceState if it cannot.
+func stateOf(path string) sourceState {
+	st, err := statx(path, false)
+	if err != nil {
+		return sourceState{}
+	}
+	return sourceState{id: statxID(st), size: int64(st.Size), mtime: statxMtime(st), stable: true}
+}
+
+// looseMtime is how far apart two modification times on a looseFS filesystem may be and
+// still be taken for the same: FAT keeps them to 2 s.
+const looseMtime = 2 * time.Second
+
+// matches reports whether the file at path is still s (see the top of the file). loose is
+// for a looseFS filesystem: only size and modification time count. linkGone says another
+// name of the same inode was removed since, which changed its change time.
+func (s sourceState) matches(path string, loose, linkGone bool) bool {
+	now := stateOf(path)
+	if !s.stable || !s.id.known() || !now.id.known() || now.size != s.size {
+		return false
+	}
+	if loose {
+		return now.mtime.Sub(s.mtime).Abs() < looseMtime
+	}
+	if !now.mtime.Equal(s.mtime) {
+		return false
+	}
+	if linkGone {
+		return now.id.same(s.id)
+	}
+	return now.id == s.id
+}
+
+// unchangedAt reports whether the file at path is still exactly s.
+func (s sourceState) unchangedAt(path string) bool { return s.matches(path, false, false) }
+
+// Filesystem types (statfs f_type) whose inode numbers and change times cannot be trusted
+// to tell a file over time: see the top of the file.
+var looseFS = map[int64]bool{
+	0x4d44:     true, // MSDOS_SUPER_MAGIC: vfat, msdos
+	0x2011bab0: true, // EXFAT_SUPER_MAGIC
+	0x65735546: true, // FUSE_SUPER_MAGIC: exfat-fuse, ntfs-3g and others
+}
+
+// fsType returns the type (f_type) of the filesystem holding path. Tests swap it.
+var fsType = func(path string) (int64, error) {
+	var sf unix.Statfs_t
+	if err := ignoringEINTR(func() error { return unix.Statfs(path, &sf) }); err != nil {
+		return 0, err
+	}
+	return int64(sf.Type), nil
+}
+
+// fsKinds remembers, by directory, whether it is on a looseFS filesystem.
+type fsKinds map[string]bool
+
+// loose reports whether dir is on a looseFS filesystem. One it cannot tell is not.
+func (k fsKinds) loose(dir string) bool {
+	if v, ok := k[dir]; ok {
+		return v
+	}
+	t, err := fsType(dir)
+	k[dir] = err == nil && looseFS[t]
+	return k[dir]
+}
+
+// fail records that the file name (relative to the batch's directory) was not transferred.
+func (c *copier) fail(name string, err error) {
+	if errors.Is(err, errAppeared) || errors.Is(err, errDestChanged) {
+		c.errs = append(c.errs, fmt.Errorf("%s %w", name, err))
+		return
+	}
+	c.errs = append(c.errs, fmt.Errorf("%s: %w", name, err))
+}
+
+// cancelled records that the batch was cancelled at its item i of n.
+func (c *copier) cancelled(move bool, i, n int) {
+	what := "copied files are kept"
+	if move {
+		what = "what was moved stays moved, the rest is still in the source"
+	}
+	c.errs = append(c.errs, fmt.Errorf("%s cancelled: %s; %d of %d items not done", transferAction(move), what, n-i, n))
+}
+
+// record adds e to the journal while one is kept; created says the copy made e.dst rather
+// than replacing what was there.
+func (c *copier) record(e copied, created bool) {
+	if !c.logging {
+		return
+	}
+	e.placed = stateOf(e.dst)
+	if created {
+		e.dstID = e.placed.id
+	}
+	c.journal = append(c.journal, e)
+}
+
+// copyEntry copies the file, symlink or directory src to dst. name is src relative to
+// the batch's directory, for error lines and progress.
+func (c *copier) copyEntry(src, dst, name string, t target) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		return c.copySymlink(src, dst, name, t)
+	case info.IsDir():
+		return c.copyDir(src, dst, name, t)
+	default:
+		return c.copyFile(src, dst, name, t)
+	}
+}
+
+// copyFile copies the regular file src to dst, keeping its mode and modification time,
+// in chunks, stopping at the first chunk after ctx is cancelled. It writes a temporary file
+// next to dst and puts it in place whole (see place), so dst is either what it was or the
+// whole new file, and the temporary file is removed on any failure. A replaced dst is a new
+// file: owned by the user, without the old one's ACLs and xattrs; a symlink there is
+// replaced rather than written through, and other hard links of it keep the old content.
+func (c *copier) copyFile(src, dst, name string, t target) (err error) {
+	st, err := statx(src, false)
+	if err != nil {
+		return err
+	}
+	mode := statxMode(st.Mode)
+	if !mode.IsRegular() { // Opening a FIFO would block, a device would never end
+		return errNotRegular
+	}
+	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if info, err := in.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errNotRegular // Replaced since the statx
+	}
+	c.prog.current(name)
+
+	// Not named after dst: a long name plus a suffix could exceed NAME_MAX.
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".twin-copy-*")
+	if err != nil {
+		return err
+	}
+	var written int64
+	defer func() {
+		if err != nil {
+			tmp.Close()
+			c.prog.addBytes(-written)
+			if rmErr := os.Remove(tmp.Name()); rmErr != nil {
+				err = fmt.Errorf("%w; removing the temporary file: %w", err, rmErr)
+			}
+		}
+	}()
+
+	for {
+		if err = c.prog.wait(c.ctx); err != nil {
+			return err
+		}
+		// CopyN of an *os.File lets the kernel copy (copy_file_range, a reflink where the
+		// filesystem has them), a chunk at a time.
+		n, cerr := io.CopyN(tmp, in, copyChunk)
+		written += n
+		c.prog.addBytes(n)
+		if cerr == io.EOF {
+			break
+		}
+		if cerr != nil {
+			err = cerr
+			return err
+		}
+	}
+	after, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err = tmp.Chmod(mode); err != nil {
+		return err
+	}
+	if t.replace || c.logging {
+		// On disk before the old file is let go, so that a crash leaves one of the two; for a
+		// move, before its source goes, and with its own write errors (see the top of the
+		// file). A directory sync after the rename would only make the choice durable, not
+		// safer.
+		if err = syncFile(tmp); err != nil {
+			return err
+		}
+	}
+	if err = tmp.Close(); err != nil { // Delayed write errors surface here
+		return err
+	}
+	if err = os.Chtimes(tmp.Name(), time.Time{}, statxMtime(st)); err != nil {
+		return err
+	}
+	if err = c.ctx.Err(); err != nil {
+		return err
+	}
+	created, err := place(tmp.Name(), dst, t)
+	if err != nil {
+		return err
+	}
+	c.prog.addFiles(1)
+	source := sourceState{
+		id: statxID(st), size: written, mtime: statxMtime(st),
+		stable: after.Size() == written && after.ModTime().Equal(statxMtime(st)),
+	}
+	c.record(copied{src: src, dst: dst, name: name, source: source, bytes: written}, created)
+	return nil
+}
+
+// checkTarget looks at what is at dst before it is replaced as t allows: whether there is
+// anything, and its type. If t.id is known and what is there is no longer that file, the
+// error is errDestChanged.
+func checkTarget(dst string, t target) (exists bool, mode fs.FileMode, err error) {
+	now, err := statx(dst, false)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, 0, nil
+	case err != nil:
+		return false, 0, err
+	case t.id.known() && !stillUnchanged(t.id, statxID(now)):
+		return true, 0, errDestChanged
+	}
+	return true, statxMode(now.Mode), nil
+}
+
+// place renames tmp, which this batch created next to dst, to dst, and reports whether it
+// created dst rather than replacing something. Unless t allows replacing, dst is only
+// created: if something is there, it is kept and the error is errAppeared. When replacing,
+// what is there must still be t.id (see checkTarget); between that check and the rename is
+// the one instant left in which another program's file could be replaced. A dst that is
+// gone by then is created.
+func place(tmp, dst string, t target) (created bool, err error) {
+	if t.replace {
+		exists, _, err := checkTarget(dst, t)
+		if err != nil {
+			return false, err
+		}
+		if exists {
+			return false, os.Rename(tmp, dst)
+		}
+	}
+	return true, renameNoReplace(tmp, dst)
+}
+
+// renameat2 is renameat2(2) on paths. Tests swap it to simulate a filesystem that does not
+// support RENAME_NOREPLACE.
+var renameat2 = func(oldpath, newpath string, flags uint) error {
+	return ignoringEINTR(func() error {
+		return unix.Renameat2(unix.AT_FDCWD, oldpath, unix.AT_FDCWD, newpath, flags)
+	})
+}
+
+// renameNoReplace renames oldpath to newpath only if nothing is at newpath; if something is,
+// it stays and the error is errAppeared. On a filesystem without RENAME_NOREPLACE it
+// reserves newpath first (see renameIntoReservation), never replacing silently.
+func renameNoReplace(oldpath, newpath string) error {
+	err := renameat2(oldpath, newpath, unix.RENAME_NOREPLACE)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
+		err = renameIntoReservation(oldpath, newpath)
+	} else if err != nil {
+		err = &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err}
+	}
+	if errors.Is(err, unix.EEXIST) {
+		return errAppeared
+	}
+	return err
+}
+
+// renameIntoReservation renames oldpath to newpath without replacing anything, where
+// renameat2 cannot: it creates newpath exclusively (an empty file, or an empty directory
+// for a directory), which fails if anything is there, then renames oldpath over this
+// placeholder of its own. If the rename fails, the placeholder is removed, if it is still
+// the one it made. While it runs, another program may see the empty placeholder.
+func renameIntoReservation(oldpath, newpath string) error {
+	info, err := os.Lstat(oldpath)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		err = os.Mkdir(newpath, 0700)
+	} else {
+		var f *os.File
+		if f, err = os.OpenFile(newpath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600); err == nil {
+			err = f.Close()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	reserved := localID(newpath, false)
+	// Not os.Rename, which refuses any existing directory at newpath.
+	if err = ignoringEINTR(func() error { return unix.Rename(oldpath, newpath) }); err != nil {
+		err = &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err}
+	}
+	if err != nil && reserved.known() && localID(newpath, false) == reserved {
+		if rmErr := os.Remove(newpath); rmErr != nil {
+			err = fmt.Errorf("%w; removing the placeholder: %w", err, rmErr)
+		}
+	}
+	return err
+}
+
+// refuseSameFile returns errSameFile if writing the entry src (a symlink if link) over
+// dst, in a directory being merged, would write it over itself: a hard link, a symlink in
+// the source pointing at dst, or one at dst pointing at the source. The top of a batch
+// has the same check in checkTransfer.
+func refuseSameFile(src, dst string, link bool) error {
+	if sameFile(file{Path: src, IsSymlink: link}, dst) {
+		return errSameFile
+	}
+	return nil
+}
+
+// copyDir copies the directory src to dst: into a new directory, which gets the mode and
+// modification time of src, or, when t allows replacing and dst is a directory, merged
+// into it, replacing its entries of the same names. It goes on after an entry fails,
+// records each failure, and returns errIncomplete; the entries copied stay. src is read
+// before anything is created, so an unreadable directory leaves nothing behind.
+func (c *copier) copyDir(src, dst, name string, t target) error {
+	st, err := statx(src, false)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	created, err := makeDir(dst, t)
+	if err != nil {
+		return err
+	}
+	c.record(copied{src: src, dst: dst, name: name, dir: true}, created)
+
+	// Entries of a new directory are created; those of a merge replace what is there.
+	inner := target{replace: !created}
+	incomplete := false
+	for _, entry := range entries {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+		entryName := filepath.Join(name, entry.Name())
+		entrySrc, entryDst := filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())
+		var err error
+		if inner.replace { // Something may be there already
+			err = refuseSameFile(entrySrc, entryDst, entry.Type()&fs.ModeSymlink != 0)
+		}
+		if err == nil {
+			err = c.copyEntry(entrySrc, entryDst, entryName, inner)
+		}
+		switch {
+		case err == nil:
+		case isCancel(err):
+			return err
+		case errors.Is(err, errIncomplete):
+			incomplete = true
+		default:
+			c.fail(entryName, err)
+			incomplete = true
+		}
+	}
+	if created {
+		if err := os.Chmod(dst, statxMode(st.Mode)); err != nil {
+			return err
+		}
+		// Last, since adding the entries above updated the modification time.
+		if err := os.Chtimes(dst, time.Time{}, statxMtime(st)); err != nil {
+			return err
+		}
+	}
+	if incomplete {
+		return errIncomplete
+	}
+	return nil
+}
+
+// makeDir makes the directory dst, owner-writable while it is filled so that a read-only
+// source can be copied, and reports whether it did. When t allows replacing, an existing
+// directory (not a symlink to one, which would merge into wherever it points) that is
+// still t.id is used instead.
+func makeDir(dst string, t target) (created bool, err error) {
+	if t.replace {
+		exists, mode, err := checkTarget(dst, t)
+		if err != nil {
+			return false, err
+		}
+		if exists {
+			if !mode.IsDir() {
+				return false, fmt.Errorf("destination is a %s, not a directory", modeKind(mode))
+			}
+			return false, nil
+		}
+	}
+	if err := os.Mkdir(dst, 0700); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return false, errAppeared
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// modeKind names the type of a file in a message.
+func modeKind(mode fs.FileMode) string {
+	switch {
+	case mode&fs.ModeSymlink != 0:
+		return "symlink"
+	case mode.IsDir():
+		return "directory"
+	case mode.IsRegular():
+		return "file"
+	default:
+		return "special file"
+	}
+}
+
+// copySymlink recreates the symlink src at dst with the same target: created next to dst
+// and put in place by place, so like a file, it replaces dst only when t allows it, and
+// never writes through a link at dst.
+func (c *copier) copySymlink(src, dst, name string, t target) (err error) {
+	st, err := statx(src, false)
+	if err != nil {
+		return err
+	}
+	linkTarget, err := os.Readlink(src)
+	if err != nil {
+		return err
+	}
+	c.prog.current(name)
+	tmp, err := tempSymlink(linkTarget, filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	created, err := place(tmp, dst, t)
+	if err != nil {
+		if rmErr := os.Remove(tmp); rmErr != nil {
+			err = fmt.Errorf("%w; removing the temporary link: %w", err, rmErr)
+		}
+		return err
+	}
+	c.prog.addFiles(1)
+	source := sourceState{id: statxID(st), size: int64(st.Size), mtime: statxMtime(st), stable: true}
+	c.record(copied{src: src, dst: dst, name: name, source: source}, created)
+	return nil
+}
+
+// tempSymlink creates a symlink to linkTarget under a new temporary name in dir.
+func tempSymlink(linkTarget, dir string) (string, error) {
+	for range 100 {
+		path := filepath.Join(dir, ".twin-copy-"+rand.Text()[:12])
+		err := os.Symlink(linkTarget, path)
+		if !errors.Is(err, fs.ErrExist) {
+			return path, err
+		}
+	}
+	return "", fmt.Errorf("%s: no free temporary name", dir)
+}
+
+// moveRename is the rename of a move, replacing what is at newpath or not. Tests swap it
+// to simulate a move across filesystems.
+var moveRename = func(oldpath, newpath string, replace bool) error {
+	if replace {
+		return os.Rename(oldpath, newpath)
+	}
+	return renameNoReplace(oldpath, newpath)
+}
+
+// moveFile moves src to dst, by a rename where it can; count is what src holds, if known
+// (it is measured after the rename otherwise). A directory moved onto an existing
+// directory the user chose to overwrite is merged into it entry by entry. Across
+// filesystems, where rename fails with EXDEV, it copies (see moveAcrossDevices).
+func (c *copier) moveFile(src, dst, name string, t target, count *treeCount) error {
+	c.prog.current(name)
+	if t.replace {
+		exists, _, err := checkTarget(dst, t)
+		if err != nil {
+			return err
+		}
+		t.replace = exists // Gone since the plan: create it, replacing nothing
+	}
+	err := moveRename(src, dst, t.replace)
+	if err == nil {
+		if count == nil {
+			n := treeSize(c.ctx, dst)
+			count = &n
+		}
+		c.prog.addBytes(count.bytes)
+		c.prog.addFiles(count.files)
+		return nil
+	}
+	if errors.Is(err, errAppeared) {
+		return err
+	}
+	srcInfo, statErr := os.Lstat(src)
+	if statErr != nil {
+		return err
+	}
+	dstInfo, statErr := os.Lstat(dst)
+	dstIsDir := statErr == nil && dstInfo.IsDir()
+	// Rename refuses to replace a non-empty directory, and cannot cross filesystems.
+	mergeable := errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) || errors.Is(err, syscall.EXDEV)
+	if t.replace && mergeable && srcInfo.IsDir() && dstIsDir {
+		return c.mergeDir(src, dst, name)
+	}
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	return c.moveAcrossDevices(src, dst, name, t)
+}
+
+// mergeDir moves every entry of the directory src into the existing directory dst,
+// replacing entries of the same names (but never one that is the same file as its source).
+// It goes on after an entry fails; what failed stays in src. Once every entry is moved,
+// src is removed with the sources of the batch (see finishMoves), if it is empty by then.
+func (c *copier) mergeDir(src, dst, name string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	incomplete := false
+	for _, entry := range entries {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+		entryName := filepath.Join(name, entry.Name())
+		entrySrc, entryDst := filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())
+		err := refuseSameFile(entrySrc, entryDst, entry.Type()&fs.ModeSymlink != 0)
+		if err == nil {
+			err = c.moveFile(entrySrc, entryDst, entryName, target{replace: true}, nil)
+		}
+		switch {
+		case err == nil:
+		case isCancel(err):
+			return err
+		case errors.Is(err, errIncomplete):
+			incomplete = true
+		default:
+			c.fail(entryName, err)
+			incomplete = true
+		}
+	}
+	if incomplete {
+		return errIncomplete
+	}
+	c.pending = append(c.pending, []copied{{src: src, dir: true}})
+	return nil
+}
+
+// moveAcrossDevices copies src to dst on another filesystem. If any part of the copy
+// fails, or the batch is cancelled, it removes what it created at dst again and keeps the
+// source whole; otherwise the source is removed at the end of the batch (see finishMoves).
+func (c *copier) moveAcrossDevices(src, dst, name string, t target) error {
+	if err := c.openFlusher(filepath.Dir(dst)); err != nil {
+		return err
+	}
+	c.logging, c.journal = true, nil
+	defer func() { c.logging, c.journal = false, nil }()
+
+	if err := c.copyEntry(src, dst, name, t); err != nil {
+		c.rollback([][]copied{c.journal})
+		return err
+	}
+	c.pending = append(c.pending, c.journal)
+	return nil
+}
+
+// syncFile flushes a file to disk, and syncFS the filesystem of an open directory. Tests
+// swap them to simulate a failure.
+var (
+	syncFile = (*os.File).Sync
+	syncFS   = func(dir *os.File) error {
+		return ignoringEINTR(func() error { return unix.Syncfs(int(dir.Fd())) })
+	}
+)
+
+// openFlusher opens dir, unless a directory of its filesystem is open already, for
+// finishMoves to flush: before anything is copied into it, so that the flush reports every
+// write-back error of the batch there.
+func (c *copier) openFlusher(dir string) error {
+	var st unix.Stat_t
+	if err := ignoringEINTR(func() error { return unix.Stat(dir, &st) }); err != nil {
+		return &fs.PathError{Op: "stat", Path: dir, Err: err}
+	}
+	if _, ok := c.flushers[st.Dev]; ok {
+		return nil
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	if c.flushers == nil {
+		c.flushers = make(map[uint64]*os.File)
+	}
+	c.flushers[st.Dev] = f
+	return nil
+}
+
+// finishMoves ends the moves of the batch across filesystems: it flushes each destination
+// filesystem once, then removes the sources that were copied. If a flush fails, the
+// copies are rolled back instead, and every source kept.
+func (c *copier) finishMoves() {
+	defer func() {
+		for _, f := range c.flushers {
+			f.Close()
+		}
+		c.flushers = nil
+	}()
+	if len(c.pending) == 0 {
+		return
+	}
+	for _, f := range c.flushers {
+		if err := syncFS(f); err != nil {
+			c.errs = append(c.errs, fmt.Errorf("flushing the copies in %s to disk failed (%w); they are removed again and every source is kept", f.Name(), err))
+			c.rollback(c.pending)
+			return
+		}
+	}
+	c.removeSources(c.pending)
+}
+
+// unlocked makes directories owner-writable so that their entries can be removed, and
+// puts back the mode of those that are still there afterwards (restore).
+type unlocked map[string]fs.FileMode // The mode to put back; 0 if there is none to
+
+// open makes dir writable, if it is not.
+func (u unlocked) open(dir string) {
+	if _, ok := u[dir]; ok {
+		return
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0300 == 0300 {
+		u[dir] = 0
+		return
+	}
+	u[dir] = info.Mode()                // Never 0: it has ModeDir
+	_ = os.Chmod(dir, info.Mode()|0300) // Removing its entries reports a failure
+}
+
+// restore puts back the modes of the directories open changed that are still there.
+func (u unlocked) restore() {
+	for dir, mode := range u {
+		if info, err := os.Lstat(dir); mode != 0 && err == nil && info.IsDir() {
+			_ = os.Chmod(dir, mode) // Best effort: the directory is kept either way
+		}
+	}
+}
+
+// rmdir removes the empty directory path, and never anything else that took its place.
+func rmdir(path string) error {
+	if err := ignoringEINTR(func() error { return unix.Rmdir(path) }); err != nil {
+		return &fs.PathError{Op: "rmdir", Path: path, Err: err}
+	}
+	return nil
+}
+
+// rollback removes, newest first, what the journals say a move created at its
+// destination, only while it is still what it created: a file with the same identity and
+// change time (not one another program wrote to since), a directory only if empty. The
+// bytes and files of the copies removed are taken back from the progress. Each failure is
+// a line of the batch's errors.
+func (c *copier) rollback(journals [][]copied) {
+	ours := func(e copied) bool {
+		if !e.dstID.known() {
+			return false // Replaced an existing entry, which is never rolled back
+		}
+		now := localID(e.dst, false)
+		if e.dir {
+			return e.dstID.same(now) // Its change time moved as entries were added
+		}
+		return e.dstID == now
+	}
+	created := make(map[string]bool)
+	for _, j := range journals {
+		for _, e := range j {
+			if e.dir && ours(e) {
+				created[e.dst] = true
+			}
+		}
+	}
+	dirs := make(unlocked)
+	defer dirs.restore()
+	for _, j := range slices.Backward(journals) {
+		for _, e := range slices.Backward(j) {
+			if e.dst == "" || !ours(e) {
+				continue
+			}
+			if parent := filepath.Dir(e.dst); created[parent] {
+				dirs.open(parent) // A read-only directory copied: it must be emptied
+			}
+			var err error
+			if e.dir {
+				err = rmdir(e.dst)
+			} else {
+				err = os.Remove(e.dst)
+			}
+			if err != nil {
+				c.errs = append(c.errs, fmt.Errorf("removing the partial copy: %w", err))
+				continue
+			}
+			if !e.dir {
+				c.prog.addBytes(-e.bytes)
+				c.prog.addFiles(-1)
+			}
+		}
+	}
+}
+
+// removeSources removes the sources the journals say were copied, newest first of each: a
+// file or link only if it is still exactly as it was copied, a directory only if it is
+// empty by then. A read-only source directory is made writable right before its entries
+// go, and gets its mode back if it is kept. Each source kept is a line of the batch's
+// errors; a directory kept only because something in it was is not another line.
+func (c *copier) removeSources(journals [][]copied) {
+	journaled := make(map[string]bool)
+	for _, j := range journals {
+		for _, e := range j {
+			if e.dir {
+				journaled[e.src] = true
+			}
+		}
+	}
+	dirs := make(unlocked)
+	defer dirs.restore()
+	holdsKept := make(map[string]bool) // Directories with an entry that is kept
+	keep := func(e copied, err error) {
+		holdsKept[filepath.Dir(e.src)] = true
+		if e.dir && holdsKept[e.src] && errors.Is(err, unix.ENOTEMPTY) {
+			return // What is in it was reported
+		}
+		c.errs = append(c.errs, err)
+	}
+	kinds := make(fsKinds)
+	removed := make(map[[2]uint64]bool) // Device and inode of the sources removed
+	for _, j := range journals {
+		for _, e := range slices.Backward(j) {
+			if parent := filepath.Dir(e.src); journaled[parent] {
+				dirs.open(parent)
+			}
+			if e.dir {
+				if err := rmdir(e.src); err != nil {
+					keep(e, fmt.Errorf("could not remove the source directory: %w", err))
+				}
+				continue
+			}
+			if !e.placed.matches(e.dst, kinds.loose(filepath.Dir(e.dst)), false) {
+				keep(e, fmt.Errorf("%s: the copy at the destination changed or is gone; the source was kept", e.name))
+				continue
+			}
+			inode := [2]uint64{e.source.id.dev, e.source.id.ino}
+			if !e.source.matches(e.src, kinds.loose(filepath.Dir(e.src)), removed[inode]) {
+				keep(e, fmt.Errorf("%s changed while it was moved; it is kept, and %s may be the older version", e.src, e.dst))
+				continue
+			}
+			if err := os.Remove(e.src); err != nil {
+				keep(e, fmt.Errorf("copied to %s, but could not remove the source: %w", e.dst, err))
+				continue
+			}
+			removed[inode] = true
+		}
+	}
+}
+
+// statfs is statfs(2); tests swap it to simulate a full destination.
+var statfs = func(path string, buf *unix.Statfs_t) error {
+	return ignoringEINTR(func() error { return unix.Statfs(path, buf) })
+}
+
+// treeCount is what a tree holds: the bytes of its regular files, and the number of its
+// regular files and symlinks.
+type treeCount struct {
+	bytes, files int64
+}
+
+// checkSpace measures each item and returns an error if the batch does not fit in the
+// free space of destDir. Items a move renames on their own filesystem take no space and
+// are not counted for it. A file being overwritten is counted in full, since its new copy
+// is written before the old one goes. A filesystem that reports no size is not checked.
+func checkSpace(ctx context.Context, items []transferItem, destDir string, move bool) ([]treeCount, error) {
+	var dirStat unix.Stat_t
+	if err := ignoringEINTR(func() error { return unix.Stat(destDir, &dirStat) }); err != nil {
+		return nil, fmt.Errorf("%s: %w", transferAction(move), &fs.PathError{Op: "stat", Path: destDir, Err: err})
+	}
+	counts := make([]treeCount, len(items))
+	var need int64
+	for i, it := range items {
+		counts[i] = treeSize(ctx, it.file.Path)
+		if move {
+			var st unix.Stat_t
+			err := ignoringEINTR(func() error { return unix.Lstat(it.file.Path, &st) })
+			if err == nil && st.Dev == dirStat.Dev {
+				continue
+			}
+		}
+		need += counts[i].bytes
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if need == 0 {
+		return counts, nil
+	}
+	var sf unix.Statfs_t
+	if err := statfs(destDir, &sf); err != nil {
+		return nil, fmt.Errorf("%s: checking the free space in %s: %w", transferAction(move), destDir, err)
+	}
+	if free := freeBytes(&sf); free >= 0 && need > free {
+		return nil, fmt.Errorf("%s: %s does not have room for this: it needs %s, and %s is free; nothing was %s",
+			transferAction(move), destDir, byteCount(need), byteCount(free), transferred(move))
+	}
+	return counts, nil
+}
+
+// freeBytes is the space an unprivileged user may still fill on the filesystem sf
+// describes, or -1 if it does not tell. Free blocks are counted in fragments (f_frsize),
+// which older kernels leave at 0, and then in blocks (f_bsize).
+func freeBytes(sf *unix.Statfs_t) int64 {
+	unit := int64(sf.Frsize)
+	if unit <= 0 {
+		unit = int64(sf.Bsize)
+	}
+	if sf.Blocks == 0 || unit <= 0 {
+		return -1
+	}
+	if sf.Bavail > uint64(math.MaxInt64/unit) {
+		return math.MaxInt64
+	}
+	return int64(sf.Bavail) * unit
+}
+
+// treeSize measures what is at path: the file itself, or what is under the directory,
+// without following symlinks. What cannot be read counts as nothing; the copy reports it.
+func treeSize(ctx context.Context, path string) treeCount {
+	var n treeCount
+	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return nil // Best effort: an unreadable entry fails the copy, which reports it
+		}
+		switch {
+		case d.Type().IsRegular():
+			if info, err := d.Info(); err == nil {
+				n.bytes += info.Size()
+			}
+			n.files++
+		case d.Type()&fs.ModeSymlink != 0:
+			n.files++
+		}
+		return nil
+	})
+	return n
+}
+
+// transferred says what happened to a file of a copy or a move: "copied", "moved".
+func transferred(move bool) string {
+	if move {
+		return "moved"
+	}
+	return "copied"
+}
+
+// byteCount spells n bytes for a message: "512 B", "1.5 MiB".
+func byteCount(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit && exp < 5; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}

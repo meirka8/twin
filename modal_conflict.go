@@ -14,13 +14,13 @@ import (
 type conflictModal struct {
 	conflicts   []fileConflict // Still waiting for a decision; the first is asked about
 	clean       []file         // Files of the batch with no conflict
-	toOverwrite []file         // Conflicting files the user chose to overwrite
+	toOverwrite []fileConflict // Conflicting files the user chose to overwrite
 	src, dst    Source         // Where the files come from, and where they go
 	dest        string         // Destination directory, of dst
 	move        bool
 }
 
-func (c conflictModal) update(_ *model, msg tea.Msg) (modal, tea.Cmd) {
+func (c conflictModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	key, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return c, nil
@@ -40,28 +40,34 @@ func (c conflictModal) update(_ *model, msg tea.Msg) (modal, tea.Cmd) {
 	if len(c.conflicts) > 0 {
 		return c, nil
 	}
-	return nil, c.run()
+	return nil, c.run(m)
 }
 
 // decide answers the next n conflicts: overwrite them, or skip them.
 func (c conflictModal) decide(n int, overwrite bool) conflictModal {
 	if overwrite {
 		c.toOverwrite = slices.Clip(c.toOverwrite) // Appending must not write into an older copy's array
-		for _, conflict := range c.conflicts[:n] {
-			c.toOverwrite = append(c.toOverwrite, conflict.Source)
-		}
+		c.toOverwrite = append(c.toOverwrite, c.conflicts[:n]...)
 	}
 	c.conflicts = c.conflicts[n:]
 	return c
 }
 
-// run returns the command that copies or moves the batch once every conflict is decided.
-func (c conflictModal) run() tea.Cmd {
-	files := append(slices.Clip(c.clean), c.toOverwrite...)
-	if len(files) == 0 {
+// run returns the command that copies or moves the batch once every conflict is decided:
+// the clean files are only created, never replacing what may have appeared since the plan,
+// and the ones to overwrite replace only what the plan saw there.
+func (c conflictModal) run(m *model) tea.Cmd {
+	items := make([]transferItem, 0, len(c.clean)+len(c.toOverwrite))
+	for _, f := range c.clean {
+		items = append(items, cleanItem(f))
+	}
+	for _, conflict := range c.toOverwrite {
+		items = append(items, conflict.overwrite())
+	}
+	if len(items) == 0 {
 		return nil
 	}
-	return transferFilesCmd(c.src, files, c.dst, c.dest, c.move)
+	return transferFilesCmd(m.jobs, c.src, items, c.dst, c.dest, c.move)
 }
 
 func (c conflictModal) paneView(*model, int, int) string { return "" }

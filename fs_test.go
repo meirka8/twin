@@ -111,7 +111,7 @@ func TestTransferFilesRefusesUnsafeTargets(t *testing.T) {
 	writeFiles(t, dir, "keep", "a")
 	a := fileNamed(t, dir, "a")
 
-	if err := transferFiles([]file{a}, dir, false); err == nil {
+	if err := transferAll([]file{a}, dir, false); err == nil {
 		t.Fatal("copying a file onto itself must fail")
 	}
 	if got := readFile(t, a.Path); got != "keep" {
@@ -124,7 +124,7 @@ func TestTransferFilesKeepsGoingAfterError(t *testing.T) {
 	writeFiles(t, src, "data", "a", "b")
 	missing := file{Name: "missing", Path: filepath.Join(src, "missing")}
 
-	err := transferFiles([]file{missing, fileNamed(t, src, "a"), fileNamed(t, src, "b")}, dst, false)
+	err := transferAll([]file{missing, fileNamed(t, src, "a"), fileNamed(t, src, "b")}, dst, false)
 	if err == nil {
 		t.Fatal("expected an error for the missing file")
 	}
@@ -170,7 +170,7 @@ func TestCopySymlinksAsLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := transferFiles([]file{fileNamed(t, src, "top"), fileNamed(t, src, "tree")}, dst, false)
+	err := transferAll([]file{fileNamed(t, src, "top"), fileNamed(t, src, "tree")}, dst, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestTransferRefusesOverwritingSourceUnderAnotherName(t *testing.T) {
 		t.Fatalf("expected both rejected, got %+v", plan)
 	}
 	for _, move := range []bool{false, true} {
-		if err := transferFiles(sources, b, move); err == nil {
+		if err := transferAll(sources, b, move); err == nil {
 			t.Fatal("transferFiles accepted the batch")
 		}
 	}
@@ -209,14 +209,16 @@ func TestTransferRefusesOverwritingSourceUnderAnotherName(t *testing.T) {
 	}
 }
 
-// simulateCrossDevice makes every rename fail as it does between two filesystems.
-// It swaps the package-level rename, so tests that move files must not run in parallel.
+// simulateCrossDevice makes the rename of every move fail as it does between two
+// filesystems. It swaps the package-level moveRename, so tests that move files must not
+// run in parallel.
 func simulateCrossDevice(t *testing.T) {
 	t.Helper()
-	rename = func(oldpath, newpath string) error {
+	old := moveRename
+	moveRename = func(oldpath, newpath string, _ bool) error {
 		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EXDEV}
 	}
-	t.Cleanup(func() { rename = os.Rename })
+	t.Cleanup(func() { moveRename = old })
 }
 
 // mkdirs creates each directory path under root.
@@ -257,7 +259,7 @@ func TestCopyPreservesModeAndModTime(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(d, 0755); _ = os.Chmod(filepath.Join(dst, "dir"), 0755) })
 
-	if err := transferFiles([]file{fileNamed(t, src, "dir")}, dst, false); err != nil {
+	if err := transferAll([]file{fileNamed(t, src, "dir")}, dst, false); err != nil {
 		t.Fatal(err)
 	}
 	for path, mode := range map[string]os.FileMode{"dir": 0555, "dir/f": 0640} {
@@ -276,7 +278,7 @@ func TestCopyOverwriteLeavesNoTemporaryFiles(t *testing.T) {
 	writeFiles(t, src, "new", "f")
 	writeFiles(t, dst, "old", "f")
 
-	if err := transferFiles([]file{fileNamed(t, src, "f")}, dst, false); err != nil {
+	if err := transferAll([]file{fileNamed(t, src, "f")}, dst, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(dst, "f")); got != "new" {
@@ -296,7 +298,7 @@ func TestCopyRefusesSpecialFiles(t *testing.T) {
 
 	// Opening the FIFO for reading would block forever.
 	done := make(chan error, 1)
-	go func() { done <- transferFiles([]file{fileNamed(t, src, "dir")}, dst, false) }()
+	go func() { done <- transferAll([]file{fileNamed(t, src, "dir")}, dst, false) }()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -327,7 +329,7 @@ func testMoveMerges(t *testing.T, crossDevice bool) {
 	writeFiles(t, filepath.Join(src, "dir", "sub"), "new", "deep")
 	writeFiles(t, filepath.Join(dst, "dir"), "old", "kept", "both")
 
-	if err := transferFiles([]file{fileNamed(t, src, "dir")}, dst, true); err != nil {
+	if err := transferAll([]file{fileNamed(t, src, "dir")}, dst, true); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{"moved": "new", "both": "new", "kept": "old", "sub/deep": "new"} {
@@ -354,7 +356,7 @@ func TestMoveAcrossDevices(t *testing.T) {
 	}
 
 	sources := []file{fileNamed(t, src, "f"), fileNamed(t, src, "dir")}
-	if err := transferFiles(sources, dst, true); err != nil {
+	if err := transferAll(sources, dst, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(dst, "f")); got != "new" {
@@ -385,7 +387,7 @@ func TestFailedMoveAcrossDevicesKeepsSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := transferFiles([]file{fileNamed(t, src, "dir")}, dst, true); err == nil {
+	if err := transferAll([]file{fileNamed(t, src, "dir")}, dst, true); err == nil {
 		t.Fatal("expected the unreadable file to fail the move")
 	}
 	if got := readFile(t, filepath.Join(src, "dir", "a")); got != "data" {
@@ -414,7 +416,7 @@ func TestMoveAcrossRealDevices(t *testing.T) {
 	mkdirs(t, src, "dir")
 	writeFiles(t, filepath.Join(src, "dir"), "data", "f")
 
-	if err := transferFiles([]file{fileNamed(t, src, "dir")}, dst, true); err != nil {
+	if err := transferAll([]file{fileNamed(t, src, "dir")}, dst, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(dst, "dir", "f")); got != "data" {
@@ -433,7 +435,7 @@ func TestMoveAcrossDevicesOntoSymlinkDoesNotWriteThroughIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := transferFiles([]file{fileNamed(t, src, "proj")}, dst, true); err == nil {
+	if err := transferAll([]file{fileNamed(t, src, "proj")}, dst, true); err == nil {
 		t.Fatal("expected the move onto a symlink to fail")
 	}
 	if got := readFile(t, filepath.Join(other, "f")); got != "precious" {
@@ -465,7 +467,7 @@ func TestMoveAcrossDevicesWithReadOnlyDirectories(t *testing.T) {
 	t.Cleanup(func() { _ = removeTree(src); _ = removeTree(dst) })
 
 	// The source is removed even though it holds a read-only directory.
-	if err := transferFiles([]file{fileNamed(t, src, "ok")}, dst, true); err != nil {
+	if err := transferAll([]file{fileNamed(t, src, "ok")}, dst, true); err != nil {
 		t.Fatal(err)
 	}
 	assertGone(t, filepath.Join(src, "ok"))
@@ -474,7 +476,7 @@ func TestMoveAcrossDevicesWithReadOnlyDirectories(t *testing.T) {
 	}
 
 	// A failed copy is cleaned up even though it holds a read-only directory.
-	if err := transferFiles([]file{fileNamed(t, src, "bad")}, dst, true); err == nil {
+	if err := transferAll([]file{fileNamed(t, src, "bad")}, dst, true); err == nil {
 		t.Fatal("expected the unreadable file to fail the move")
 	}
 	assertGone(t, filepath.Join(dst, "bad"))
@@ -486,7 +488,7 @@ func TestCopyLongFileName(t *testing.T) {
 	writeFiles(t, src, "data", name)
 	writeFiles(t, dst, "old", name)
 
-	if err := transferFiles([]file{fileNamed(t, src, name)}, dst, false); err != nil {
+	if err := transferAll([]file{fileNamed(t, src, name)}, dst, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(dst, name)); got != "data" {
@@ -618,7 +620,7 @@ func TestTransferChecksTheFileIsStillTheOneListed(t *testing.T) {
 	if plan := planBatch([]file{a, b}, dst); len(plan.rejected) != 1 || len(plan.clean) != 1 {
 		t.Fatalf("plan %+v", plan)
 	}
-	err := transferFiles([]file{a, b}, dst, false)
+	err := transferAll([]file{a, b}, dst, false)
 	if err == nil || err.Error() != "a changed since it was listed; reload (or re-enter the directory) and try again" {
 		t.Fatalf("error %v", err)
 	}
