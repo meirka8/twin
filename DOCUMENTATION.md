@@ -221,6 +221,7 @@ action as in the last column.
 | `Shift+F2` | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
 | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
 | | `F2` | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
+| `Ctrl+O` | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
@@ -1036,6 +1037,23 @@ that is taken, also by a broken symlink or by a file that appears while the prom
 refused. There is no Alt alias, because some terminals (the Linux console) do not send Shift+F4.
 Bind it with `new_file = ["..."]` in `[keys]`, or use the command palette.
 
+### Shell
+
+Ctrl+O runs your shell in the active pane's folder, in Twin's terminal: Twin is suspended until
+you exit the shell, then it reads both panes again. The shell is `[shell] program` of the
+config, else `$SHELL`, else `/bin/sh`.
+
+- It starts only while the folder is still the one the pane lists; a folder replaced since is
+  refused, and Ctrl+R reads it again.
+- On the trash or on search results, which are not folders on disk, it starts in the local
+  folder the pane came from, and the status bar says so when Twin returns. Any other source is
+  refused.
+- Its environment is Twin's without `CDPATH`, with `PWD` set to the folder and
+  `TWIN_SHELL_LEVEL` one more than Twin's (1 in a shell of a Twin started from a plain
+  terminal). A Twin started with `TWIN_SHELL_LEVEL` set says once that it runs inside a Twin
+  shell: exit that shell to get back to the Twin below rather than starting another.
+- The shell's exit status (that of the last command in it) goes to the error log only.
+
 ### User menu
 
 F2 opens a menu of shell commands from the `[[menu]]` entries of the config (see
@@ -1432,6 +1450,9 @@ images = "none"                  # Pictures show a line, not the picture
 [history]
 zoxide = true                    # Recent also draws on zoxide's directories
 
+[shell]
+program = "/usr/bin/fish"        # Ctrl+O runs fish rather than $SHELL
+
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
 
@@ -1508,6 +1529,10 @@ verify = false                   # Read each copied file back and compare its sh
   directories into Recent along with Twin's own visits. They are never saved in `state.json`, and
   Twin never writes to zoxide. Turning it off drops them; turning it on again reads zoxide again.
   Any other value is an error.
+- `[shell] program` is the shell Ctrl+O runs: an absolute path, or a name looked up in `PATH`
+  when it runs. It is one program, without arguments. Left out, it is `$SHELL`, else `/bin/sh`.
+  An empty value, a relative path such as `bin/sh` or a name with blanks is an error. See
+  [Shell](#shell).
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.

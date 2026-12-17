@@ -168,6 +168,7 @@ type model struct {
 	width, height int    // Size of the terminal; see resize
 	laidBars      []int  // The bar heights the panes were last sized for; see relayout
 	home          string // The user's home, which pane headers write as "~"; "" in tests
+	shellLevel    int    // TWIN_SHELL_LEVEL at start: the Twin shells this Twin runs in; see shell.go
 
 	// gitCache holds the git status of each repository the panes show (see pane_git.go);
 	// gitErrs are the roots whose failure the log has already, so that it is not reported
@@ -265,6 +266,7 @@ func initialModel() model {
 
 	m := newModel(cwd, startDir(st.RightDir, cwd))
 	m.env = readTerminalEnv(os.Getenv)
+	m.shellLevel = shellLevelOf(os.Getenv)
 	m.statePath = stateFile
 	m.stateUnread = unread
 	m.home, _ = os.UserHomeDir() // Without one, headers write paths in full
@@ -383,6 +385,9 @@ func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd(), tea.RequestBackgroundColor}
 	if err := m.startErr; err != nil {
 		cmds = append(cmds, func() tea.Msg { return startErrorMsg{err: err} })
+	}
+	if level := m.shellLevel; level > 0 {
+		cmds = append(cmds, func() tea.Msg { return shellNestedMsg{level: level} })
 	}
 	if m.configPath != "" {
 		cmds = append(cmds, watchConfigCmd(m.configPath, m.configStamp))
