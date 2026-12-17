@@ -16,8 +16,8 @@
 │                 with its default     ││                                      │
 │                 application          ││                                      │
 │ Esc             Clear the quick      ││                                      │
-│                 search               ││                                      │
-│ Backspace       Delete the last      ││                                      │
+│                 search, else the     ││                                      │
+│                 filter               ││                                      │
 │ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close  ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26

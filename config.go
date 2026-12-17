@@ -32,6 +32,8 @@ type config struct {
 	Jobs jobsConfig `toml:"jobs"`
 	// Copy sets what a copy keeps and checks; see copy.go.
 	Copy copyConfig `toml:"copy"`
+	// Panes sets how the panes sort and whether they show hidden files; see sort.go.
+	Panes panesConfig `toml:"panes"`
 }
 
 // copyConfig is the [copy] section. A job takes it when it is made, so a change applies to
@@ -139,7 +141,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil
@@ -147,11 +149,13 @@ func loadConfig(path string) (config, []action, error) {
 
 // setConfig makes c the config, with the actions it gives keys to (from loadConfig).
 // A new [view] mode sets both panes' mode; a config that leaves it as it was keeps the
-// modes Alt+T gave them.
+// modes Alt+T gave them. So with [panes]: its order and hidden files, as Ctrl+F3 to
+// Ctrl+F6 and Alt+. set them.
 func (m *model) setConfig(c config, actions []action) {
 	if mode := c.View.listingMode(); mode != m.cfg.View.listingMode() {
 		m.leftPane.mode, m.rightPane.mode = mode, mode
 	}
+	m.applyPanes(m.cfg.Panes, c.Panes)
 	m.cfg = c
 	m.jobs.setLimit(c.Jobs.concurrency())
 	m.setActions(actions)

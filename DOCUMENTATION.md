@@ -92,7 +92,9 @@ The pane's top and bottom border carry a header and a footer, so the entries get
 local pane; the git branch (or the short commit when HEAD is detached) with `↑ahead ↓behind`
 of its upstream and `●changed`, the number of paths in the repository that are changed, untracked or conflicted; and, at the
 right, `NNG free`, the space an unprivileged user can still write on the directory's filesystem
-(the unit follows the size: K, M, G or T). The active pane's path is bold in the accent colour,
+(the unit follows the size: K, M, G or T). When the pane is not sorted by name from A to Z, the
+sort shows at the right, before the free space: an arrow and the key, `↑name`, `↓time` (`+`
+and `-` in ASCII mode); see [Sorting](#sorting). It stays when the free space goes. The active pane's path is bold in the accent colour,
 the inactive one's in the subtle colour.
 
 As the pane narrows, the header gives way in this order:
@@ -106,8 +108,10 @@ As the pane narrows, the header gives way in this order:
 6. The path is cut further; below about 6 cells it fills the border.
 
 **Footer.** `N selected · size` when entries are selected (the size counts files only, not the
-contents of folders), and `N items` at the right (the `..` entry is not counted). On a narrow pane
-the item count goes first, then the size.
+contents of folders), and `N items` at the right (the `..` entry is not counted). While the
+[filter](#filter) or the hidden-files toggle hides entries it reads `N of M items`, and
+`+N hidden` follows the selection when selected entries are hidden. On a narrow pane the item
+count goes first, then the size.
 
 **Git.** Git runs only on local directories, and only when `[view] git` is not `false`. It runs
 nothing the repository configures: a repository's own filters, fsmonitor and transports are
@@ -173,6 +177,12 @@ action as in the last column.
 | `Alt+L` | | Error log | `error_log` |
 | `Alt+T` | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
 | `Ctrl+R` | | Read the active pane's directory and its git status again | `reread` |
+| `Ctrl+F3` | | Sort the active pane by name; again to reverse | `sort_name` |
+| `Ctrl+F4` | | Sort the active pane by extension; again to reverse | `sort_ext` |
+| `Ctrl+F5` | | Sort the active pane by modification time, newest first; again to reverse | `sort_time` |
+| `Ctrl+F6` | | Sort the active pane by size, biggest first; again to reverse | `sort_size` |
+| `Alt+.` | | Show or hide the hidden files (dotfiles) in the active pane | `toggle_hidden` |
+| `Ctrl+F` | | Filter the active pane: show only the names that contain the text, or match a pattern like *.go; Esc clears it | `filter` |
 <!-- end of shortcuts -->
 
 ### Command palette
@@ -217,6 +227,53 @@ ignoring case; if there is none, to the first entry that contains the query's ch
 order (`cmg` finds `commands.go`). Backspace deletes the last character of the query. Esc,
 ↑/↓, PgUp/PgDn and Enter clear the query.
 
+### Sorting
+
+Each pane has its own order. Ctrl+F3 sorts the active pane by name, Ctrl+F4 by extension,
+Ctrl+F5 by modification time and Ctrl+F6 by size. The same key again reverses the order. The
+first press gives the key's usual direction: name and extension from A to Z, time with the
+newest first, size with the biggest first. Folders come before files, and under a size sort
+they count as smaller than any file, so they stay together. `..` is always first.
+
+Names are compared in natural order: `file2` comes before `file10`, case does not matter, and
+this holds in any script. Only the ASCII digits 0 to 9 count as numbers. A pane that is not
+sorted by name from A to Z shows its sort in the [header](#pane-header-and-footer). On a very
+large directory the header changes at once and the entries follow when the sort is done.
+
+A terminal that does not send Ctrl with F-keys (the Linux console) can use the
+[command palette](#command-palette): "Sort by name", "Sort by extension", "Sort by time" and
+"Sort by size". The initial order and the other options are set in
+[`[panes]`](#configuration).
+
+### Hidden files
+
+Alt+. shows or hides the hidden files (names that start with a dot) of the active pane. They
+are shown by default. While some are hidden, the footer reads `N of M items`.
+
+### Filter
+
+Ctrl+F opens a filter line (`⌕`, or `/` in ASCII mode) in the status bar. What you type is
+either a part of the name, or a glob pattern when it has `*`, `?` or `[`, which then has to
+match the whole name (`*.go`). Case does not matter. The pane shows only the matching
+entries, folders too, except `..`. The cursor jumps to the first match as you type; Up, Down,
+PgUp and PgDn move it in the pane while you type. A paste becomes one line.
+
+Enter or Ctrl+F closes the line and keeps the filter; Esc clears it. With the line closed, Esc
+in the pane clears the quick search first, then the filter. Going to another directory clears
+the filter; a reload of the same directory keeps it.
+
+The filter differs from the [quick search](#quick-search), which only moves the cursor and
+leaves every entry in view.
+
+#### Selection and hidden entries
+
+A selected entry that the filter or the hidden-files toggle hides stays selected and is never
+acted on. When the operation has other selected entries to act on, Copy, Move, Trash and
+Delete permanently take only those, and say `N selected items hidden by the filter left out,
+still selected`. When every selected entry is hidden, the operation refuses rather than act
+on the entry under the cursor. When an operation creates or restores an entry that the
+filter or the hidden files hide, the status bar says `NAME is there, hidden by …`.
+
 ## Refreshing the panes
 
 A pane showing a local directory reads it again when the directory changes: a file that is
@@ -240,7 +297,8 @@ limit to raise. Panes then refresh only on Ctrl+R and after Twin's own operation
 ### Which files an operation acts on
 
 Copy, Move, Trash, Delete permanently and Copy Path act on the selected entries of the active pane, or on the entry
-under the cursor when nothing is selected. Select with Insert. The `..` entry cannot be selected
+under the cursor when nothing is selected. Selected entries that the filter or the hidden files
+hide are left out (see [Selection and hidden entries](#selection-and-hidden-entries)). Select with Insert. The `..` entry cannot be selected
 and is never copied, moved or deleted. Starting a copy or move, or confirming a delete or a trash, clears
 the selection.
 
@@ -590,7 +648,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view, the jobs and the copy options. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view, the panes, the jobs and the copy options. Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -604,6 +662,10 @@ mode = "brief"                   # Both panes start in Brief mode
 columns = ["size", "age"]        # Full mode shows only these, in this order
 icons = "none"                   # Names without icons
 watch = false                    # Panes refresh only on Ctrl+R
+
+[panes]
+sort = "time"                    # Panes start sorted by time, newest first
+show_hidden = false              # Panes start without hidden files
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -650,6 +712,12 @@ verify = false                   # Read each copied file back and compare its sh
   `KITTY_WINDOW_ID`, `WEZTERM_PANE` and `GHOSTTY_RESOURCES_DIR`, so a tmux or screen session
   started inside one of them counts too. `nerd` always shows icons. `none` never does: names
   stand alone, the ASCII mode. Any other value is an error.
+- `[panes]` sets how the panes start and applies as soon as the file is saved. `sort` is
+  `"name"` (the default), `"ext"`, `"time"` or `"size"`; `reverse` (`false`) turns the
+  order around; `dirs_first` (`true`) lists folders before files; `natural` (`true`) compares
+  digits as numbers; `show_hidden` (`true`) shows hidden files. A pane keeps the order or the
+  hidden-files choice you gave it with a key until the config changes that setting. Any other
+  value is an error.
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
@@ -839,7 +907,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
   from the rest of it, and may refuse a btrfs subvolume as another filesystem.
-- The config file sets the keys, the theme, the view, the jobs and the copy options so far.
+- The config file sets the keys, the theme, the view, the panes, the jobs and the copy options so far.
+- A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
+  starts from `[panes]`.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
   `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the

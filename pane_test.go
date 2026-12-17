@@ -32,7 +32,7 @@ func TestListDirPutsParentAndDirectoriesFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, listed, err := listDir(localFS{}, dir)
+	files, listed, err := listDir(localFS{}, dir, defaultSort)
 	if err != nil || !listed {
 		t.Fatal(listed, err)
 	}
@@ -42,13 +42,13 @@ func TestListDirPutsParentAndDirectoriesFirst(t *testing.T) {
 	if !files[0].IsParent || files[0].Path != filepath.Dir(dir) || files[1].IsParent {
 		t.Fatalf("only '..' must be the parent: %+v", files[:2])
 	}
-	if root, _, _ := listDir(localFS{}, "/"); len(root) > 0 && root[0].IsParent {
+	if root, _, _ := listDir(localFS{}, "/", defaultSort); len(root) > 0 && root[0].IsParent {
 		t.Fatal("'/' has no parent")
 	}
 }
 
 func TestListDirErrorKeepsParent(t *testing.T) {
-	files, listed, err := listDir(localFS{}, filepath.Join(t.TempDir(), "missing"))
+	files, listed, err := listDir(localFS{}, filepath.Join(t.TempDir(), "missing"), defaultSort)
 	if err == nil || listed {
 		t.Fatalf("expected a failed listing, got listed %v, error %v", listed, err)
 	}
@@ -60,7 +60,7 @@ func TestListDirErrorKeepsParent(t *testing.T) {
 func TestTargetsNeverIncludeParent(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, "x", "a")
-	files, _, _ := listDir(localFS{}, dir)
+	files, _, _ := listDir(localFS{}, dir, defaultSort)
 
 	p := pane{source: localFS{}, path: dir, files: files, selected: map[string]fileID{}}
 	if got := p.targets(); len(got) != 0 {

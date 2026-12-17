@@ -26,7 +26,7 @@ var paneKeyHelp = map[string]string{
 	"home":      "First entry",
 	"end":       "Last entry",
 	"enter":     "Enter the directory, or open the file with its default application",
-	"esc":       "Clear the quick search",
+	"esc":       "Clear the quick search, else the filter",
 	"backspace": "Delete the last character of the quick search",
 }
 

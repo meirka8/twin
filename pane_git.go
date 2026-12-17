@@ -28,7 +28,7 @@ func (m *model) gitCmd(p *pane, refresh bool) tea.Cmd {
 		return nil
 	}
 	var names []string
-	for _, f := range p.files {
+	for _, f := range p.all { // Hidden ones too, for when they are shown
 		if !f.IsParent {
 			names = append(names, f.Name)
 		}
