@@ -144,6 +144,17 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	screen("multi-rename, bad pattern", bad)
 	screen("multi-rename, Enter refused", send(t, bad, press(tea.KeyEnter)))
 
+	// A prompt draws what is typed or pasted into it through safeText, and keeps the value.
+	// Each name alone, so that the field never scrolls the hostile part out of view.
+	for _, name := range hostileNames {
+		prompt := send(t, runAction(t, m, "mkdir"), tea.PasteMsg{Content: name})
+		screen("mkdir prompt with "+name+" pasted", prompt)
+	}
+	prompt := send(t, runAction(t, m, "mkdir"), tea.PasteMsg{Content: "rlo\u202etxt.exe"})
+	if in, ok := top(prompt).(inputModal); !ok || in.input.Value() != "rlo\u202etxt.exe" {
+		t.Errorf("the prompt does not keep the pasted value as it is")
+	}
+
 	screen("panes", m)
 	for _, name := range hostileNames {
 		m := cursorTo(t, m, name)
