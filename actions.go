@@ -67,7 +67,7 @@ func defaultActions() []action {
 		{name: "empty_trash", title: "Empty Trash", help: "Delete everything in the trash for good, after asking", group: groupFiles, run: (*model).emptyTrash},
 		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", group: groupFiles, keys: []string{"alt+p"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).copyPath},
 		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", group: groupFiles, keys: []string{"insert"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).toggleSelection},
-		{name: "select_size", title: "Select and Size", help: "Select or deselect the entry under the cursor, then move down; a folder selected has its size counted", group: groupFiles, keys: []string{"space"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).selectSize},
+		{name: "folder_size", title: "Folder Size", help: "Count the size of the folder under the cursor, or count it again", group: groupFiles, keys: []string{"space"}, enabled: onCountable, needs: "a local folder under the cursor (not a symlink)", run: (*model).folderSize},
 		{name: "size_all", title: "Size All Folders", help: "Count the size of every folder shown: files once however many hard links they have, symlinks not followed, other filesystems not entered", group: groupFiles, run: (*model).sizeAll},
 		{name: "select_group", title: "Select Group", help: "Select the files shown that match a pattern like *.go (folders: end it with /)", group: groupFiles, keys: []string{"+"}, run: (*model).selectGroup},
 		{name: "unselect_group", title: "Unselect Group", help: "Deselect the files shown that match a pattern like *.go (folders: end it with /)", group: groupFiles, keys: []string{"-"}, run: (*model).unselectGroup},
@@ -195,6 +195,9 @@ func (m *model) runKey(key tea.KeyPressMsg) (_ tea.Cmd, ok bool) {
 	if !ok || (m.activePane().search.Value() != "" && (typesText(k) || slices.Contains(searchKeys, k))) {
 		return nil, false
 	}
+	// A bound key ends a Shift range even when its action is disabled and does nothing,
+	// as every key but Shift+Up/Down does.
+	m.activePane().ranging = rangeNone
 	return a.do(m), true
 }
 
@@ -208,6 +211,14 @@ func onEntry(m *model) bool {
 func onFile(m *model) bool {
 	f, ok := m.activePane().cursorFile()
 	return ok && !f.IsDir
+}
+
+// onCountable: the cursor is on a folder whose size Space can count, a local one that is
+// not a symlink and not "..".
+func onCountable(m *model) bool {
+	p := m.activePane()
+	f, ok := p.cursorFile()
+	return ok && f.IsDir && !f.IsSymlink && !f.IsParent && isLocal(p.source)
 }
 
 func onDirectory(m *model) bool {

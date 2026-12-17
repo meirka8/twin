@@ -17,9 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Directory sizes, as Space shows them in mc and Total Commander: Space selects the entry
-// under the cursor and, on a folder, counts how much is in it; Size All Folders counts
-// every folder the pane shows. The count is a read-only walk tied to the pane, not a job:
+// Directory sizes: Space counts the folder under the cursor (it selects nothing; Insert
+// does); Size All Folders counts every folder the pane shows. The count is a read-only walk tied to the pane, not a job:
 // it writes nothing, so there is nothing to undo or to leave half done, and it ends when
 // the pane goes to another directory, or Twin quits.
 //
@@ -480,17 +479,12 @@ func saturatingAdd(a, b int64) int64 {
 
 // The run functions of the actions.
 
-// selectSize is Space: it selects or deselects the entry under the cursor and moves down,
-// as Insert does, and counts the size of a folder it selects, again if it was counted
-// before. A folder it deselects keeps its size, and its walk under way goes on. Only local
-// folders are counted; a symlink to one is only selected.
-func (m *model) selectSize() tea.Cmd {
+// folderSize is Space: it counts the size of the folder under the cursor, again if it was
+// counted before, and leaves the cursor and the selection alone (Insert selects). Only local
+// folders are counted, never a symlink to one (onCountable).
+func (m *model) folderSize() tea.Cmd {
 	p := m.activePane()
 	f, _ := p.cursorFile()
-	p.toggleSelection()
-	if _, on := p.selected[f.Path]; !on || f.IsParent {
-		return nil
-	}
 	_, cmd := p.sizeDirs([]file{f}, true)
 	return cmd
 }

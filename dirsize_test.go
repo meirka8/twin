@@ -207,44 +207,45 @@ func sizeTree(t *testing.T) string {
 
 var space = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 
-func TestSpaceSelectsAndSizesAFolder(t *testing.T) {
+var insert = press(tea.KeyInsert)
+
+func TestSpaceSizesAFolderAndSelectsNothing(t *testing.T) {
 	dir := sizeTree(t)
 	m := newTestModel(t, dir, t.TempDir())
 	m = cursorTo(t, m, "alpha")
 	m = send(t, m, space)
-	if got := selectedNames(m.leftPane); got != "alpha" {
-		t.Fatalf("selected %q, want alpha", got)
+	if len(m.leftPane.selected) != 0 {
+		t.Fatalf("Space selected %v", m.leftPane.selected)
 	}
-	if f, _ := m.leftPane.cursorFile(); f.Name != "beta" {
-		t.Fatalf("cursor on %s, want it moved down to beta", f.Name)
+	if f, _ := m.leftPane.cursorFile(); f.Name != "alpha" {
+		t.Fatalf("cursor on %s, want it to stay on alpha", f.Name)
 	}
 	if ds, ok := sizeOf(m, dir, "alpha"); !ok || ds.state != sizeDone || ds.bytes != 4000 || ds.partial {
 		t.Fatalf("alpha: %+v, want 4000 bytes counted", ds)
 	}
+
+	// Insert selects it; the footer has its size.
+	m = send(t, m, insert)
 	if got := borderPlain(m.leftPane.footer(&m.styles, 40)); !strings.HasPrefix(got, "1 selected · 3.9K") {
 		t.Fatalf("footer %q, want the folder's size", got)
 	}
 
-	// Space again deselects; the size stays. On a file it only selects.
-	m = cursorTo(t, m, "alpha")
-	m = send(t, m, space)
-	if len(m.leftPane.selected) != 0 {
-		t.Fatalf("still selected: %v", m.leftPane.selected)
+	// On a file, a symlink to a folder or "..", Space does nothing.
+	for _, name := range []string{"file", "link", ".."} {
+		m = cursorTo(t, m, name)
+		m = send(t, m, space)
+		if got := selectedNames(m.leftPane); got != "alpha" {
+			t.Fatalf("Space on %s: selected %q, want alpha only", name, got)
+		}
+		if f, _ := m.leftPane.cursorFile(); f.Name != name {
+			t.Fatalf("Space moved the cursor from %s to %s", name, f.Name)
+		}
+		if v := m.leftPane.search.Value(); v != "" {
+			t.Fatalf("Space typed %q", v)
+		}
 	}
-	m = cursorTo(t, m, "file")
-	m = send(t, m, space)
-	if got := selectedNames(m.leftPane); got != "file" {
-		t.Fatalf("selected %q, want file", got)
-	}
-
-	// A symlink to a folder is selected, never followed to be counted.
-	m = cursorTo(t, m, "link")
-	m = send(t, m, space)
 	if _, ok := sizeOf(m, dir, "link"); ok {
 		t.Fatal("the symlink was counted")
-	}
-	if got := selectedNames(m.leftPane); got != "file link" {
-		t.Fatalf("selected %q, want file link", got)
 	}
 }
 
@@ -446,6 +447,7 @@ func TestSizeOfUnreadableFolderIsMarked(t *testing.T) {
 	m := newTestModel(t, dir, t.TempDir())
 	m = cursorTo(t, m, "alpha")
 	m = send(t, m, space)
+	m = send(t, m, insert)
 	ds, _ := sizeOf(m, dir, "alpha")
 	if ds.state != sizeDone || ds.bytes != 3000 || !ds.partial {
 		t.Fatalf("alpha %+v, want 3000 bytes counted, partial", ds)
@@ -512,6 +514,7 @@ func TestGoldenDirSize(t *testing.T) {
 					}
 					return false
 				})
+				m = send(t, m, insert)
 				m = runAction(t, m, "size_all")
 				for n := 0; ; n++ {
 					next, cmd := m.Update(msg)
@@ -525,6 +528,7 @@ func TestGoldenDirSize(t *testing.T) {
 				}
 			} else {
 				m = send(t, m, space)
+				m = send(t, m, insert)
 				m = paletteOpen(t, m, "size all")
 				m = send(t, m, press(tea.KeyEnter))
 				m = cursorTo(t, m, "gamma")
@@ -699,7 +703,7 @@ func TestSpaceRestartsAFolderBeingCounted(t *testing.T) {
 	m = runAction(t, m, "size_all") // alpha starts, its command left unrun; beta waits
 	first := m.leftPane.sizing.seq
 	m = cursorTo(t, m, "beta")
-	m = sendDropping(t, m, space, isSize) // beta is selected: it goes first
+	m = sendDropping(t, m, space, isSize) // beta goes first
 	if q := m.leftPane.sizing.queue; len(q) == 0 || q[0] != filepath.Join(dir, "beta") {
 		t.Fatalf("queue %v, want beta first", q)
 	}
@@ -719,8 +723,9 @@ func TestFooterMarksAFolderNotCounted(t *testing.T) {
 	m := newTestModel(t, dir, t.TempDir())
 	m = cursorTo(t, m, "alpha")
 	m = send(t, m, space)
+	m = send(t, m, insert)
 	m = cursorTo(t, m, "beta")
-	m = send(t, m, press(tea.KeyInsert)) // Selected, never counted
+	m = send(t, m, insert) // Selected, never counted
 	if got := borderPlain(m.leftPane.footer(&m.styles, 40)); !strings.HasPrefix(got, "2 selected · ≥3.9K") {
 		t.Fatalf("footer %q, want a lower bound", got)
 	}
@@ -791,10 +796,12 @@ func TestSizeWalkEntersNoFolderTwice(t *testing.T) {
 	}
 }
 
-func TestSpaceDeselectsAFolderBeingCountedAndTheWalkGoesOn(t *testing.T) {
+func TestDeselectingAFolderBeingCountedLetsTheWalkGoOn(t *testing.T) {
 	slicedSizes(t)
 	dir := sizeTree(t)
 	m := newTestModel(t, dir, t.TempDir())
+	m = cursorTo(t, m, "alpha")
+	m = send(t, m, insert)
 	m = cursorTo(t, m, "alpha")
 	var held tea.Msg
 	m = sendDropping(t, m, space, func(msg tea.Msg) bool {
@@ -805,8 +812,7 @@ func TestSpaceDeselectsAFolderBeingCountedAndTheWalkGoesOn(t *testing.T) {
 		return false
 	})
 	seq := m.leftPane.sizing.seq
-	m = cursorTo(t, m, "alpha")
-	m = send(t, m, space) // Deselects alpha
+	m = send(t, m, insert) // Deselects alpha
 	if len(m.leftPane.selected) != 0 {
 		t.Fatalf("alpha still selected: %v", m.leftPane.selected)
 	}
@@ -823,7 +829,7 @@ func TestFooterCountsASymlinkToAFolderAsItself(t *testing.T) {
 	dir := sizeTree(t)
 	m := newTestModel(t, dir, t.TempDir())
 	m = cursorTo(t, m, "link")
-	m = send(t, m, space)
+	m = send(t, m, insert)
 	want := formatBytes(int64(len(filepath.Join(dir, "alpha"))))
 	if got := borderPlain(m.leftPane.footer(&m.styles, 60)); !strings.HasPrefix(got, "1 selected · "+want+" ") {
 		t.Fatalf("footer %q, want the link's own size %s, exact", got, want)
@@ -837,5 +843,34 @@ func TestSizeAllInTheTrashSaysLocalOnly(t *testing.T) {
 	m = runAction(t, m, "size_all")
 	if got := m.errLog[len(m.errLog)-1].text; got != "Size All Folders works on the local filesystem only" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSpaceInTheTrashCountsNothing(t *testing.T) {
+	dir := sizeTree(t)
+	m := newTestModel(t, dir, t.TempDir())
+	m = cursorTo(t, m, "alpha")
+	m.leftPane.source = trashSource{}
+	if onCountable(&m) {
+		t.Fatal("Space is enabled on a folder in the trash")
+	}
+	m = send(t, m, space)
+	if len(m.leftPane.sizing.sizes) != 0 {
+		t.Fatalf("sizes %v", m.leftPane.sizing.sizes)
+	}
+	f, _ := m.leftPane.cursorFile()
+	if got := sizeText(f, 0, &m.leftPane, "space", false); got != "not counted" {
+		t.Fatalf("info says %q in the trash", got)
+	}
+}
+
+func TestOldSelectSizeKeyNameIsExplained(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[keys]\nselect_size = [\"ctrl+x\"]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, actions, err := loadConfig(path)
+	if actions != nil || err == nil || !strings.Contains(err.Error(), `no action is called "select_size" any more; it is now "folder_size"`) {
+		t.Errorf("error %v", err)
 	}
 }
