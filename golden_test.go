@@ -495,6 +495,7 @@ func TestRenderFitsTheTerminal(t *testing.T) {
 		"palette":   {press(tea.KeyF9), key('c')},
 		"help":      {press(tea.KeyF1), press(tea.KeyEnd)},
 		"brief":     {alt('t'), press(tea.KeyEnd)},
+		"jobs":      {alt('j')},
 	}
 	for _, size := range [][2]int{{80, 24}, {85, 24}, {40, 12}, {20, 5}, {20, 4}, {20, 3}, {1, 1}} {
 		for name, keys := range states {
@@ -506,6 +507,13 @@ func TestRenderFitsTheTerminal(t *testing.T) {
 			screen := m.render()
 			if w, h := lipgloss.Width(screen), lipgloss.Height(screen); w > size[0] || h > size[1] {
 				t.Errorf("%s on %dx%d: the screen is %dx%d", name, size[0], size[1], w, h)
+			}
+			// With the job strip, of a line per job or a summary line.
+			for set, jobs := range jobSets {
+				screen := withJobs(m, jobs...).render()
+				if w, h := lipgloss.Width(screen), lipgloss.Height(screen); w > size[0] || h > size[1] {
+					t.Errorf("%s with %s jobs on %dx%d: the screen is %dx%d", name, set, size[0], size[1], w, h)
+				}
 			}
 		}
 	}

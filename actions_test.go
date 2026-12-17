@@ -142,7 +142,7 @@ func TestDisabledActionsDoNothing(t *testing.T) {
 
 func TestTheKeyThatOpenedAModalClosesIt(t *testing.T) {
 	m := newTestModel(t, t.TempDir(), t.TempDir())
-	for _, k := range []tea.KeyPressMsg{alt('f'), alt('l'), press(tea.KeyF1), press(tea.KeyF9), {Code: 'p', Mod: tea.ModCtrl}} {
+	for _, k := range []tea.KeyPressMsg{alt('f'), alt('l'), alt('j'), press(tea.KeyF1), press(tea.KeyF9), {Code: 'p', Mod: tea.ModCtrl}} {
 		m = send(t, m, k)
 		if top(m) == nil {
 			t.Fatalf("%s opened nothing", k)

@@ -52,18 +52,57 @@ func newLayout(width, height int, bars ...int) layout {
 // rest being in its border.
 const minPaneHeight = 2
 
-// barHeights are the heights of the bars shown below the panes, top to bottom: the status
-// bar, then the key bar. A terminal too short for both and the panes drops the key bar
-// first, then the status bar.
-func (m *model) barHeights() []int {
+// screenBars are the bars shown below the panes, top to bottom: the job strip (its lines;
+// fewer than its jobs means one summary line), the status bar and the key bar (its
+// height). 0 and false are a bar left out.
+type screenBars struct {
+	strip  int
+	status bool
+	keys   int
+}
+
+// bars works out the bars that fit. A terminal too short for all of them and the panes
+// drops the key bar first, then the job strip, then the status bar; before the key bar
+// goes, a strip of a line per job that would leave the panes less than minPaneWithStrip
+// rows makes do with a summary line, as one of more than maxStripJobs jobs always does.
+func (m *model) bars() screenBars {
+	var b screenBars
 	room := m.height - paneBorder - minPaneHeight
-	if bar := m.keyBarView(); bar != "" && room >= statusBarHeight+lipgloss.Height(bar) {
-		return []int{statusBarHeight, lipgloss.Height(bar)}
+	if room < statusBarHeight {
+		return b
 	}
-	if room >= statusBarHeight {
-		return []int{statusBarHeight}
+	b.status, room = true, room-statusBarHeight
+	keys := 0
+	if bar := m.keyBarView(); bar != "" {
+		keys = lipgloss.Height(bar)
 	}
-	return nil
+	if n := len(m.stripJobs()); n > 0 && room >= 1 {
+		b.strip = 1
+		if n <= maxStripJobs && room >= n && m.height-paneBorder-statusBarHeight-keys-n >= minPaneWithStrip {
+			b.strip = n
+		}
+		room -= b.strip
+	}
+	if keys > 0 && room >= keys {
+		b.keys = keys
+	}
+	return b
+}
+
+// barHeights are the heights of the bars shown below the panes, top to bottom (see bars).
+func (m *model) barHeights() []int {
+	b := m.bars()
+	var heights []int
+	if b.strip > 0 {
+		heights = append(heights, b.strip)
+	}
+	if b.status {
+		heights = append(heights, statusBarHeight)
+	}
+	if b.keys > 0 {
+		heights = append(heights, b.keys)
+	}
+	return heights
 }
 
 // resize lays the screen out for a terminal of width×height cells.
@@ -75,7 +114,8 @@ func (m *model) resize(width, height int) {
 // relayout sizes the panes for the terminal and the bars shown now. Anything that changes
 // a bar's height calls it.
 func (m *model) relayout() {
-	l := newLayout(m.width, m.height, m.barHeights()...)
+	m.laidBars = m.barHeights()
+	l := newLayout(m.width, m.height, m.laidBars...)
 	m.leftPane.width, m.rightPane.width = l.leftWidth, l.rightWidth
 	m.leftPane.height, m.rightPane.height = l.paneHeight, l.paneHeight
 	m.leftPane.followCursor() // A shrink must not leave the cursor out of view
@@ -90,11 +130,15 @@ func (m model) render() string {
 		return "Exiting Twin Manager. Goodbye!\n"
 	}
 	parts := []string{m.panesView()}
-	if bars := len(m.barHeights()); bars > 0 {
+	b := m.bars()
+	if b.strip > 0 {
+		parts = append(parts, m.jobStripView(b.strip))
+	}
+	if b.status {
 		parts = append(parts, m.statusBarView())
-		if bars > 1 {
-			parts = append(parts, m.keyBarView())
-		}
+	}
+	if b.keys > 0 {
+		parts = append(parts, m.keyBarView())
 	}
 	screen := lipgloss.JoinVertical(lipgloss.Left, parts...)
 	return lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(screen)
@@ -143,11 +187,6 @@ func (m model) statusBarView() string {
 	var search string
 	if q := activePane.search.Value(); q != "" {
 		search = m.styles.searchChip.Render("Search: " + safeText(q))
-	}
-	// Until the job strip (3.4), the status bar shows how the jobs are going.
-	if jobs := jobsStatus(m.jobs.list()); jobs != "" {
-		width := max(m.width/2-m.styles.searchChip.GetHorizontalFrameSize(), 1)
-		search = m.styles.searchChip.Render(ansi.Truncate(safeText(jobs), width, "…")) + search
 	}
 
 	f, ok := activePane.cursorFile()

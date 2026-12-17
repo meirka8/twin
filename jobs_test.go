@@ -519,25 +519,6 @@ func TestThroughputAndETA(t *testing.T) {
 	}
 }
 
-func TestJobsStatus(t *testing.T) {
-	running := jobInfo{kind: jobCopy, state: jobRunning, dest: "/mnt/usb", totalFiles: 3, bytes: 58, totalBytes: 100, throughput: 42 << 20, eta: 3 * time.Second, etaKnown: true}
-	for _, c := range []struct {
-		infos []jobInfo
-		want  string
-	}{
-		{nil, ""},
-		{[]jobInfo{{state: jobDone}}, ""},
-		{[]jobInfo{running}, "copy 0/3 → usb 58% 42M/s 3s left"},
-		{[]jobInfo{{kind: jobDelete, state: jobQueued, totalFiles: 0}, running}, "copy 0/3 → usb 58% 42M/s 3s left +1"},
-		{[]jobInfo{{kind: jobMove, state: jobPaused, dest: "/d", totalFiles: 1, files: 0, totalBytes: 10, bytes: 5}}, "move 0/1 → d paused 50%"},
-		{[]jobInfo{{kind: jobDelete, state: jobRunning, totalFiles: 4, files: 1}}, "delete 1/4 25%"},
-	} {
-		if got := jobsStatus(c.infos); got != c.want {
-			t.Errorf("jobsStatus(%+v) = %q, want %q", c.infos, got, c.want)
-		}
-	}
-}
-
 func TestQuitAsksWhileJobsRun(t *testing.T) {
 	dir := t.TempDir()
 	m := newTestModel(t, dir, dir)
@@ -765,39 +746,9 @@ func TestCopyJobErrorsAreLoggedOneEach(t *testing.T) {
 // through Update, until no command is left; and waits for the goroutines to end.
 func drive(t *testing.T, m model, cmd tea.Cmd) model {
 	t.Helper()
-	msgs := make(chan tea.Msg)
-	var wg sync.WaitGroup
-	pending := 0
-	start := func(c tea.Cmd) {
-		if c == nil {
-			return
-		}
-		pending++
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			msgs <- c()
-		}()
-	}
-	start(cmd)
-	for pending > 0 {
-		msg := <-msgs
-		pending--
-		if batch, ok := msg.(tea.BatchMsg); ok {
-			for _, c := range batch {
-				start(c)
-			}
-			continue
-		}
-		if msg == nil {
-			continue
-		}
-		next, c := m.Update(msg)
-		m = next.(model)
-		start(c)
-	}
-	wg.Wait()
-	return m
+	r := newJobRunner(t, m)
+	r.start(cmd)
+	return r.finish()
 }
 
 // Once every job is over, nothing of the jobs is left running: the jobs' commands and the

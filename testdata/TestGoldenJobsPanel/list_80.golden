@@ -1,0 +1,24 @@
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│ Jobs · 5 active · 2 finished         ││ ..                                   │
+│ ⟳ Copy 3 items to /mnt/usb/backup    ││ 2025                          -   2d │
+│   running    ━━━━───  58%  580M/1.0G ││ notes.txt                    10   2d │
+│   3/10 files  42 MB/s  10s left  14… ││                                      │
+│ ‖ Move notes.txt to…ome/user/archive ││                                      │
+│   paused     ━━━╸───  50%  5.0M/10M  ││                                      │
+│   0/1 files  1m00s elapsed           ││                                      │
+│ ○ Delete 4 items in /home/user/tmp   ││                                      │
+│   queued     waits for its turn      ││                                      │
+│                                      ││                                      │
+│ ‖ Copy big.iso to /mnt/usb           ││                                      │
+│   held       waits until resumed     ││                                      │
+│                                      ││                                      │
+│ ⟳ Delete 2 items in /home/user/old   ││                                      │
+│   running    ━━─────  25%            ││                                      │
+│   1/4 files  2s elapsed              ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│ [p]ause [c]ancel [⏎]errors [x]clear  ││                                      │
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
+ ⟳ 5 jobs · 2 running, 1 paused, 1 held…  ━━━━╸───   57%   42 MB/s  10s left
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Trash    9Palette  10Quit

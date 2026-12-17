@@ -166,6 +166,7 @@ action as in the last column.
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
 | `Alt+O` | | Open the directory under the cursor in the other pane | `open_in_other` |
+| `Alt+J` | | Jobs panel: progress; pause, resume or cancel a job, read its errors | `jobs` |
 | `Alt+L` | | Error log | `error_log` |
 | `Alt+T` | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
 | `Ctrl+R` | | Read the active pane's directory and its git status again | `reread` |
@@ -419,10 +420,16 @@ send F20 for it, which Twin cannot tell from F20. Shift+Delete works everywhere.
 
 Copy, move, trash and delete run as background jobs, so Twin stays usable while they work.
 
-- **Progress.** The status bar shows the first job that is not over, for example
-  `copy 3/10 → dir 58% 42 MB/s`: the kind, files done of the total, the destination's name, the
-  share done and the throughput, and `+N` for the other jobs. A job strip and a jobs panel with
-  pause and cancel are not there yet.
+- **Progress.** The job strip sits between the panes and the status bar, with one line for
+  each job that is running, paused, queued or held, for example
+  `⟳ copy 3/10 → /mnt/usb  ━━━━━━━╸───  58%  42 MB/s  12s left`: the state's glyph, the kind,
+  files done of the total, the destination (a trash job has none), a bar, the percentage, the
+  throughput and the time left. A job that has just ended stays for 4 seconds, `✓` for done and
+  `⊘` for cancelled; one that failed stays for 8 seconds and reads `N errors — Alt+J`. With more
+  than 3 jobs, or on a terminal too short for a line each, the strip is one summary line for all
+  of them. With no job it is not there. On a short terminal the key bar goes before the strip,
+  and the strip before the status bar. On `TERM=linux` and `TERM=dumb` the glyphs are ASCII.
+  The [jobs panel](#jobs-panel-altj) has the details and the keys.
 - **Order.** Jobs start in the order they were added, at most `[jobs] concurrency` at a time
   (see [Configuration](#configuration)). A job that touches a path an earlier unfinished job
   touches waits for it: the same path, a path inside it, or one that contains it. Paths are
@@ -432,6 +439,32 @@ Copy, move, trash and delete run as background jobs, so Twin stays usable while 
 - **Quitting.** Quit (Alt+Q, F10, Ctrl+C) with jobs active asks `N jobs running, M queued: quit
   and cancel them?`. Yes cancels them all and waits up to 5 seconds for their cleanup. SIGHUP and
   SIGTERM cancel without asking and wait the same time.
+
+### Jobs panel (Alt+J)
+
+Alt+J opens the jobs panel in place of the active pane. It lists the jobs that are not over, in
+the order they were added, then the finished ones, newest first, and follows them as they
+progress. Each job takes three lines: its title; its state, a bar, the percentage and the bytes
+done of the total (a queued job says `waits for its turn`, a held one `waits until resumed`); and
+its files done of the total, the throughput, the time left, the time taken, the number of errors
+and the entry it works on. The time taken includes the time paused.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓` or `k` `j` | Move the cursor |
+| `PgUp` `PgDn` | Move by a page |
+| `Home` `End` | First or last job |
+| `p` or `Space` | Pause or resume the job; hold a queued job, or release a held one |
+| `c` or `Delete` | Cancel the job |
+| `Enter` | Show the errors of the job |
+| `x` | Clear the finished jobs from the list |
+| `Esc`, `q` or `Alt+J` | Close |
+
+Cancelling a running or paused job asks `y`/`n` first. A job that is still waiting is cancelled
+at once, since it has touched nothing. A held job does not start until it is released.
+
+Enter replaces the list with the job's errors, which scroll with the keys above; Esc, Enter or
+Backspace go back to the list.
 
 ### New folder
 
@@ -706,8 +739,7 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
 - There is no undo and no trash browser yet: a trashed file is restored by hand from `Trash/files`, with its `.trashinfo` in `Trash/info`.
-- Jobs show one line of progress in the status bar; they cannot be paused or cancelled except by
-  quitting until the jobs panel arrives.
+- The time taken of a job in the jobs panel includes the time it was paused.
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
   from the rest of it, and may refuse a btrfs subvolume as another filesystem.

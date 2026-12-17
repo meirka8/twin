@@ -57,6 +57,7 @@ func defaultActions() []action {
 		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", group: groupPlaces, keys: []string{"alt+a"}, run: (*model).addFavorite},
 		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", group: groupPanes, keys: []string{"alt+i"}, run: (*model).syncPanes},
 		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", group: groupPanes, keys: []string{"alt+o"}, enabled: onDirectory, needs: "a directory under the cursor", run: (*model).openInOther},
+		{name: "jobs", title: "Jobs", help: "Jobs panel: progress; pause, resume or cancel a job, read its errors", group: groupTwin, keys: []string{"alt+j"}, run: opens(jobsModal{})},
 		{name: "error_log", title: "Log", help: "Error log", group: groupTwin, keys: []string{"alt+l"}, run: opens(logModal{})},
 		{name: "listing_mode", title: "Brief/Full", help: "Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns)", group: groupPanes, keys: []string{"alt+t"}, run: (*model).toggleListingMode},
 		{name: "reread", title: "Reread", help: "Read the active pane's directory and its git status again", group: groupPanes, keys: []string{"ctrl+r"}, run: (*model).reread},
