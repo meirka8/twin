@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/gabriel-vasile/mimetype"
 )
 
 // Quick view (Ctrl+Q) and info (Ctrl+L), as in Total Commander: a display mode of the
@@ -26,8 +23,10 @@ import (
 // the cursor is on another entry (or the same one changed: another size or time after a
 // reload) and asks for a read panelDelay later, so that holding a key down reads only where
 // the cursor stops. Each request is numbered (seq) and a result of another is dropped, so a
-// slow read of an entry the cursor left never replaces the one it is on. Quick view reads
-// through the pane's Source (any source can be read), at most previewLimit bytes; info gives
+// slow read of an entry the cursor left never replaces the one it is on. Quick view is the
+// preview pipeline's panel slot (preview.go): it reads through the pane's Source (any source
+// can be read), at most previewLimit bytes; moving on cancels the read under way, and an
+// entry the preview cache has shows at once, without the delay. Info gives
 // the details of the local filesystem (local and localBacked sources, such as the trash) and
 // what the listing says on any other source. What the model knows already (a folder's
 // counted size, the git mark) is drawn from the model, so it follows the count as it goes.
@@ -86,6 +85,7 @@ func (m *model) panelOn() bool { return m.panel.mode != panelOff }
 // toggle is never taken for one asked for after it (see panelReadMsg.apply).
 func (m *model) togglePanel(mode panelMode) tea.Cmd {
 	seq := m.panel.seq + 1
+	m.previews.cancel(slotPanel)
 	if m.panel.mode == mode {
 		m.panel = sidePanel{seq: seq}
 		return nil
@@ -105,7 +105,8 @@ func (m *model) panelWant() panelKey {
 }
 
 // syncPanel runs after every message (see Update): when the cursor is on something else
-// than the panel shows or asked for, it numbers a new request and starts its delay
+// than the panel shows or asked for, it numbers a new request, cancels the preview under
+// way, and shows a preview the cache has at once, or else starts the delay of the read
 // (panelDueMsg). It also wraps quick view's text again for a new width.
 func (m *model) syncPanel() tea.Cmd {
 	pn := &m.panel
@@ -121,8 +122,17 @@ func (m *model) syncPanel() tea.Cmd {
 	}
 	pn.want = want
 	pn.seq++ // A read under way is for an entry the cursor left
+	m.previews.cancel(slotPanel)
 	if want == pn.key {
 		return nil // Back on the entry shown
+	}
+	if want.mode == panelQuick && want.ok {
+		f, _ := m.activePane().cursorFile()
+		req := m.quickRequest(f)
+		if doc, ok := m.previews.lookup(req); ok {
+			m.showQuick(f, doc)
+			return m.previews.start(slotPanel, pn.seq, req) // Checks the file is still the one cached, in a command
+		}
 	}
 	seq := pn.seq
 	return tea.Tick(panelDelay, func(time.Time) tea.Msg { return panelDueMsg{seq: seq} })
@@ -154,12 +164,56 @@ func (msg panelDueMsg) apply(m *model) tea.Cmd {
 	if pn.mode == panelOff || msg.seq != pn.seq {
 		return nil // The cursor moved on, or the panel is off
 	}
-	p := m.activePane()
-	f, _ := p.cursorFile()
-	return panelReadCmd(pn.seq, pn.want, f, p.sort)
+	f, _ := m.activePane().cursorFile()
+	if pn.mode == panelQuick && pn.want.ok {
+		return m.previews.start(slotPanel, pn.seq, m.quickRequest(f))
+	}
+	return panelReadCmd(pn.seq, pn.want, f)
 }
 
-// panelReadMsg is what panelReadCmd read for request seq.
+// quickRequest is the preview request of quick view for f, under the active cursor.
+func (m *model) quickRequest(f file) previewRequest {
+	p := m.activePane()
+	st := m.styles
+	req := previewRequest{source: p.source, file: f, width: m.panelTextWidth(), height: m.inactivePane().height,
+		styles: &st, styleGen: m.styleGen}
+	if f.IsDir {
+		req.opts.sort = p.sort
+	}
+	return req
+}
+
+// showQuick shows doc, quick view's document of f, the entry the panel wants (quickLines).
+func (m *model) showQuick(f file, doc previewDoc) {
+	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(quickLines(doc, f), "\n")})
+}
+
+// applyPanel shows quick view's document, if it is still the one the panel asked for last
+// (its seq moves with every other request), and then asks for the next stage, if any. A
+// file that could not be read shows why, a broken link where it points; a previewer's
+// failure (kept) shows what stands in for it and is told.
+func (msg previewDoneMsg) applyPanel(m *model) tea.Cmd {
+	pn := &m.panel
+	if pn.mode != panelQuick || msg.seq != pn.seq || !pn.want.ok || msg.file.Path != pn.want.path {
+		return nil
+	}
+	switch {
+	case msg.kept:
+		m.showQuick(msg.file, msg.doc)
+		return m.reportError(fmt.Errorf("could not preview: %w", msg.err))
+	case msg.err != nil && msg.doc.kind == brokenLinkKind:
+		m.showQuick(msg.file, msg.doc)
+		return nil
+	case msg.err != nil:
+		m.showRead(panelReadMsg{key: pn.want, file: msg.file, quick: safeText("No preview: " + strings.ReplaceAll(msg.err.Error(), "\n", "; "))})
+		return nil
+	}
+	m.showQuick(msg.file, msg.doc)
+	return msg.next
+}
+
+// panelReadMsg is what panelReadCmd read for request seq: info, or nothing under the
+// cursor. Quick view's documents come from the preview runner (previewDoneMsg).
 type panelReadMsg struct {
 	seq   int
 	key   panelKey
@@ -176,51 +230,30 @@ func (msg panelReadMsg) apply(m *model) tea.Cmd {
 	if pn.mode == panelOff || msg.seq != pn.seq || msg.key != pn.want {
 		return nil
 	}
+	m.showRead(msg)
+	return nil
+}
+
+// showRead shows what msg holds, read for what the panel wants.
+func (m *model) showRead(msg panelReadMsg) {
+	pn := &m.panel
 	if msg.key.path != pn.key.path || msg.key.source != pn.key.source || msg.key.mode != pn.key.mode {
 		pn.scrollY = 0
 	}
 	pn.key, pn.file, pn.quick, pn.info, pn.lines = msg.key, msg.file, msg.quick, msg.info, nil
 	*pn = pn.wrapped(m.panelTextWidth())
-	return nil
 }
 
-// panelReadCmd reads what the panel shows of f, listed in src, for request seq: its text or
-// a folder's summary in quick view, its details in info.
-func panelReadCmd(seq int, k panelKey, f file, spec sortSpec) tea.Cmd {
+// panelReadCmd reads what the panel shows of f for request seq when quick view does not
+// preview it: its details in info, nothing when there is no entry.
+func panelReadCmd(seq int, k panelKey, f file) tea.Cmd {
 	return func() tea.Msg {
 		msg := panelReadMsg{seq: seq, key: k, file: f}
-		switch {
-		case !k.ok:
-		case k.mode == panelQuick:
-			msg.quick = quickText(k.source, f, spec)
-		case k.mode == panelInfo:
+		if k.ok && k.mode == panelInfo {
 			msg.info = readInfo(k.source, f)
 		}
 		return msg
 	}
-}
-
-// quickText is quick view's text of f, listed in src: a folder's summary and names, a text
-// file's start, or a line on what a file is when it is not text. Made safe to draw.
-func quickText(src Source, f file, spec sortSpec) string {
-	switch {
-	case f.BrokenLink:
-		return safeText("Broken link → " + f.LinkTarget)
-	case f.IsDir:
-		return folderSummary(src, f.Path, spec)
-	}
-	content, more, err := readHead(src, f.Path, previewLimit)
-	switch {
-	case err != nil:
-		return safeText("No preview: " + strings.ReplaceAll(err.Error(), "\n", "; "))
-	case len(content) == 0:
-		return "(empty file)"
-	case !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0: // Binary, as far as read
-		return safeText(fmt.Sprintf("Binary file, %s, %s", mimetype.Detect(content).String(), formatBytes(f.Size)))
-	case more:
-		return safePreview(fmt.Sprintf("--- The first %d KB of %s ---\n%s", previewLimit/1024, formatBytes(f.Size), content))
-	}
-	return safePreview(string(content))
 }
 
 // folderSummary is quick view's text of the folder dir of src: how many folders and files it

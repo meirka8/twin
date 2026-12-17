@@ -114,13 +114,7 @@ func TestPanelFollowsTheCursor(t *testing.T) {
 func TestPanelDropsAStaleRead(t *testing.T) {
 	m := send(t, cursorTo(t, fixtureModel(t), "go.mod"), ctrlQ)
 	var late []tea.Msg
-	hold := func(msg tea.Msg) bool {
-		if r, ok := msg.(panelReadMsg); ok {
-			late = append(late, r)
-			return true
-		}
-		return false
-	}
+	hold := holdReads(&late)
 	m = sendDropping(t, cursorTo(t, m, "notes.txt"), press(tea.KeyRight), hold) // Moves nothing in Full mode: the cursor was set
 	if len(late) != 1 {
 		t.Fatalf("%d reads held, want 1", len(late))
@@ -134,9 +128,10 @@ func TestPanelDropsAStaleRead(t *testing.T) {
 		t.Fatalf("the stale read was shown:\n%s", got)
 	}
 
-	// A move and a read on their way: the read of the first entry is dropped.
+	// A move and a read on their way: the read of the first entry is dropped. (Not
+	// notes.txt again: its read, dropped above, is cached, and would show at once.)
 	late = nil
-	m = sendDropping(t, cursorTo(t, m, "notes.txt"), press(tea.KeyRight), hold)
+	m = sendDropping(t, cursorTo(t, m, "日本語のファイル.txt"), press(tea.KeyRight), hold)
 	m = send(t, cursorTo(t, m, "שלום עולם.txt"), press(tea.KeyRight))
 	m = cursorTo(t, m, "Привет мир.md")
 	m = send(t, m, press(tea.KeyRight))
@@ -427,8 +422,9 @@ func TestPanelInTheTrash(t *testing.T) {
 // holdReads is a drop for sendDropping that keeps the panel's reads in *held.
 func holdReads(held *[]tea.Msg) func(tea.Msg) bool {
 	return func(msg tea.Msg) bool {
-		if r, ok := msg.(panelReadMsg); ok {
-			*held = append(*held, r)
+		switch msg.(type) {
+		case panelReadMsg, previewDoneMsg:
+			*held = append(*held, msg)
 			return true
 		}
 		return false
@@ -450,8 +446,10 @@ func TestPanelDropsAReadOfAnEarlierToggle(t *testing.T) {
 		t.Fatalf("the read of the earlier toggle was shown:\n%s", got)
 	}
 
-	// Ctrl+Q, then Ctrl+L with the quick view's read on its way.
+	// Ctrl+Q, then Ctrl+L with the quick view's read on its way. An empty cache, so that
+	// go.mod is read, not shown at once.
 	held = nil
+	m.previews = newPreviewRunner()
 	m = sendDropping(t, send(t, m, ctrlQ), ctrlQ, holdReads(&held))
 	m = send(t, m, ctrlL)
 	m = send(t, m, held[0])

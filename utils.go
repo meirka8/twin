@@ -75,6 +75,137 @@ func safePreview(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+// maxSGR is the longest parameter string sgrOnly keeps in one SGR sequence; a longer one is
+// no colour a renderer writes.
+const maxSGR = 128
+
+// sgrOnly makes a line of a renderer's output (chroma, glamour) safe to draw: it keeps the
+// SGR sequences (ESC [ parameters m, the parameters digits, ";" and ":"), which only set
+// colours and attributes, and the characters safeText keeps; a tab becomes four spaces, as
+// in safePreview. Everything else goes, without a stand-in: every other escape sequence
+// (other CSI, such as cursor moves and private modes; OSC, hyperlinks and the clipboard
+// among them; DCS, APC, PM, SOS; two-byte escapes), the rest of a sequence cut short, C0 and
+// C1 controls, DEL, invalid UTF-8 and the bidirectional and line-breaking characters
+// unsafeRune names. A string sequence with no end runs to the end of s and goes whole.
+func sgrOnly(s string) string {
+	if isSafe(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b {
+			end, keep := escapeAt(s, i)
+			if keep {
+				b.WriteString(s[i:end])
+			}
+			i = end
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == '\t':
+			b.WriteString("    ")
+		case unsafeRune(r, size):
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// escapeAt scans the escape sequence at s[i], an ESC: end is where it ends, as a terminal
+// would take it, and keep says it is an SGR sgrOnly keeps. A sequence cut short by a byte
+// that cannot be in it ends before that byte.
+func escapeAt(s string, i int) (end int, keep bool) {
+	j := i + 1
+	if j == len(s) {
+		return j, false
+	}
+	switch c := s[j]; {
+	case c == '[': // CSI: parameters, intermediates, a final byte
+		k := j + 1
+		for k < len(s) && s[k] >= 0x30 && s[k] <= 0x3f {
+			k++
+		}
+		params := s[j+1 : k]
+		inter := k
+		for k < len(s) && s[k] >= 0x20 && s[k] <= 0x2f {
+			k++
+		}
+		if k == len(s) || s[k] < 0x40 || s[k] > 0x7e {
+			return k, false
+		}
+		sgr := s[k] == 'm' && k == inter && len(params) <= maxSGR &&
+			strings.Trim(params, "0123456789;:") == ""
+		return k + 1, sgr
+	case c == ']' || c == 'P' || c == '_' || c == '^' || c == 'X': // A string, up to BEL or ST
+		for k := j + 1; k < len(s); k++ {
+			switch {
+			case s[k] == 0x07:
+				return k + 1, false
+			case s[k] == 0x1b: // ESC \ is ST; any other ESC starts the next sequence
+				if k+1 < len(s) && s[k+1] == '\\' {
+					return k + 2, false
+				}
+				return k, false
+			case s[k] == 0xc2 && k+1 < len(s) && s[k+1] == 0x9c: // ST as U+009C
+				return k + 2, false
+			}
+		}
+		return len(s), false
+	case c >= 0x20 && c <= 0x2f: // Intermediates, then a final byte: ESC ( B
+		k := j
+		for k < len(s) && s[k] >= 0x20 && s[k] <= 0x2f {
+			k++
+		}
+		if k < len(s) && s[k] >= 0x30 && s[k] <= 0x7e {
+			k++
+		}
+		return k, false
+	case c >= 0x30 && c <= 0x7e: // Two bytes: ESC 7, ESC c
+		return j + 1, false
+	}
+	return j, false // ESC before a control or a byte of another character: the ESC alone
+}
+
+// stripControls readies a file's text for a renderer (chroma, glamour) that writes escape
+// sequences of its own: it drops ESC, the C0 controls but tab and line feed, DEL, the C1
+// controls and invalid UTF-8, so that nothing in the file reaches the renderer's output as
+// a sequence. The output still goes through sgrOnly (see preview.go).
+func stripControls(s string) string {
+	clean := func(r rune, size int) bool {
+		switch {
+		case r == '\t', r == '\n':
+			return true
+		case r == utf8.RuneError && size <= 1, r < 0x20, r >= 0x7f && r <= 0x9f:
+			return false
+		}
+		return true
+	}
+	i := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !clean(r, size) {
+			break
+		}
+		i += size
+	}
+	if i == len(s) {
+		return s
+	}
+	var b strings.Builder
+	b.WriteString(s[:i])
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if clean(r, size) {
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
 // isSafe reports whether s has nothing safeText would change.
 func isSafe(s string) bool {
 	for i := 0; i < len(s); {
@@ -88,8 +219,8 @@ func isSafe(s string) bool {
 }
 
 // unsafeRune reports whether r, decoded from size bytes, is a control character, a
-// bidirectional override, isolate or mark, a line or paragraph separator, or an invalid
-// byte.
+// bidirectional override, isolate or mark, a line or paragraph separator, Kitty's image
+// placeholder, a prepended concatenation mark, or an invalid byte.
 func unsafeRune(r rune, size int) bool {
 	switch {
 	case r == utf8.RuneError && size <= 1:
@@ -102,6 +233,10 @@ func unsafeRune(r rune, size int) bool {
 		return true
 	case r == 0x2028, r == 0x2029: // Line and paragraph separators, which some terminals break on
 		return true
+	case r == 0x10eeee: // Kitty's image placeholder: draws an image placed earlier
+		return true
+	case r >= 0x0600 && r <= 0x0605, r == 0x06dd, r == 0x070f, r == 0x08e2, r == 0x110bd, r == 0x110cd:
+		return true // Prepended concatenation marks, which join onto the next character
 	}
 	return false
 }

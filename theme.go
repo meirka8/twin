@@ -347,6 +347,7 @@ func (v themeVariants) mode(mode string, lightBG bool) palette {
 func (m *model) restyle() {
 	p, plain, dropped := m.cfg.Theme.pick(m.profile, m.lightBG)
 	m.styles = newStyles(p, plain)
+	m.styleGen++
 	if m.cfg.Theme.LSColors && !plain {
 		m.styles.ls = parseLSColors(m.env.lsColors)
 	}

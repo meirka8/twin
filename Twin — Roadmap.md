@@ -195,14 +195,16 @@ Phase 4 is about as much work as Phases 1 to 3 together; it is split into fiftee
 
 Exit: a week of daily use without opening mc.
 
-### Phase 5 — Rich preview (v0.6)
+### Phase 5 — Rich preview (v0.7)
 
 - [ ] Syntax highlighting (chroma), Markdown (glamour), pretty JSON/YAML, hex view for binaries.
 - [ ] Images via Kitty graphics / Sixel with half-block fallback; PDF via `pdftotext`; archive listings; media metadata.
 - [ ] Directory preview: tree + size breakdown; git diff for modified files.
-- [ ] Streamed, cached, cancellable previews so scrolling a big dir stays instant.
+- [ ] Streamed, cached, cancellable previews so scrolling a big dir stays instant. *(Partly done in 5.1, see first PRs 45: the pipeline, cache and cancellation exist and quick view and F3 use them; the richer previewers of the items above are still to come)*
 
-### Phase 6 — Shell integration (v0.7)
+`v0.6.0` was the release after the Phase 4 UAT (Space counts sizes, folder branches), so the phases after it shift by one: Phase 5 ships as v0.7, Phase 6 as v0.8, Phase 7 as v0.9, Phase 8 as 1.0.
+
+### Phase 6 — Shell integration (v0.8)
 
 - [ ] mc-style command line with path completion and history (atuin import optional). Settle first where typing goes: today it goes to quick search, and a command line competes for the same keys.
 - [ ] Ctrl+O drops to `$SHELL` in the active pane's dir; on return, both panes resync.
@@ -210,7 +212,7 @@ Exit: a week of daily use without opening mc.
 - [ ] cd-on-exit shell wrapper (`tw` function for bash/zsh/fish) so quitting leaves you in the last directory.
 - [ ] Optional zellij/tmux awareness: open a file or a shell in a new multiplexer pane instead of suspending Twin.
 
-### Phase 7 — Virtual filesystems (v0.8)
+### Phase 7 — Virtual filesystems (v0.9)
 
 - [ ] Archives as directories (zip, tar.\*, 7z): browse, extract with F5, create with a pack dialog.
 - [ ] SFTP/SSH panel (mc shell link), honouring `~/.ssh/config` hosts.
@@ -223,6 +225,25 @@ Exit: a week of daily use without opening mc.
 - [ ] Packaging on top of the Phase 1 release workflow: AUR, Homebrew, Nix, .deb/.rpm.
 - [ ] README demos recorded with `vhs`; docs site generated from the actions registry.
 - [ ] Performance pass: 100k-entry directory under 100 ms to first paint.
+
+## Plan for Phase 5
+
+Settled by the architect. Same columns as below. Defaults adopted: half-blocks for images with Sixel deferred; quick view of a modified file shows its content and `d` shows the diff; external programs (`pdftotext`, `ffprobe`) are on by default (`[preview] programs`); Markdown is rendered and `r` shows it raw. Ships as `v0.7.0`.
+
+| # | Branch | Goal | Engineer | SA |
+| --- | --- | --- | --- | --- |
+| 5.1 | `preview-pipeline` | The pipeline under F3 and quick view: registry, `detectKind`, streamed stages, paging, a shared cancellable cache *(✅ done, see first PRs 45)* | core | no |
+| 5.2 | `preview-text` | Syntax highlighting (chroma v2), Markdown (glamour v2), pretty JSON/YAML; `sgrOnly` on their output; `[preview] syntax`, `markdown`; `r` and `w` keys | tui | no |
+| 5.3 | `preview-hex` | Hex view of binaries; `h` key | tui | no |
+| 5.4 | `preview-dir` | Directory preview: tree and size breakdown | core | no |
+| 5.5 | `preview-git-diff` | Git diff of a modified file, `d` key | core | yes |
+| 5.6 | `preview-halfblock` | Images in half blocks; `[preview] images` | tui | no |
+| 5.7 | `preview-kitty` | Kitty graphics, after 5.6; spike the placeholder width first | tui | yes |
+| 5.8 | `preview-tools` | PDF through `pdftotext`, media through `ffprobe`, with the file as fd 3 | core | yes |
+| 5.9 | `preview-archives` | Archive listings (mholt/archives) | core | yes |
+| 5.10 | `phase5-docs` | DOCUMENTATION.md, CLAUDE.md, README, tag | docs | no |
+
+**Order.** 5.1 first; then 5.2, 5.3, 5.4, 5.5, 5.6, 5.8 and 5.9 are independent and can run in parallel; 5.7 after 5.6; 5.10 last.
 
 ## Plan for Phases 1–4
 
@@ -288,7 +309,7 @@ Settled by the architect, 2026-12-16. Each branch is one PR. Engineer: tui = `tu
 
 **Conflicts.** `update.go` is frozen after 1.1. The shortcut table in DOCUMENTATION.md is never merged by hand: take main's and rerun `-update`. Conflicts in `actions.go`, `model.go` and `config.go` keep both sides. Work that touches `view.go` or the layout (2.6, 2.7, 3.4, 4.8, 4.15) is serialised. Run `go mod tidy` after a rebase. CLAUDE.md and this roadmap change only through `docs-keeper`.
 
-**Tags.** `v0.2.0` after 1.1 to 1.4, `v0.3.0` after 2.7, `v0.4.0` after 3.9 and 3.10 (both done, so it is unblocked), `v0.5.0` after 4.15, each pushed once CI on `main` is green.
+**Tags.** `v0.2.0` after 1.1 to 1.4, `v0.3.0` after 2.7, `v0.4.0` after 3.9 and 3.10 (both done, so it is unblocked), `v0.5.0` after 4.15, each pushed once CI on `main` is green. `v0.6.0` followed the UAT of v0.5.0 (Space counts sizes, folder branches); `v0.7.0` is Phase 5.
 
 **Design choices that cut across branches.** Optional interfaces on a source: `spaceReporter` (free space) and `localBacked` (its paths are real OS paths, as in search results and the trash; such a source may feed copy, view, edit and trash, and is never a destination). A message type lives in its feature's file; `msg.go` keeps the shared ones. Quick view and the info panel are a display mode of the inactive pane. Tabs keep the inactive tabs' saved pane values per side, and `leftPane`/`rightPane` stay the current tab. Tests: plain-text goldens (`ansi.Strip` of `m.render()` on an in-memory source), a few `teatest` end-to-end flows, and one ANSI golden per theme. Hidden files are shown by default (4.2).
 
@@ -391,3 +412,4 @@ Phases 0 to 4 run in order; preview, shell and virtual filesystems can be built 
 42. ✅ **Done** (branch `find-panelize`, plan item 4.12). `find.go`: `findSpec` and `runFind` run `fd`/`fdfind` for names and `rg` for content when installed (`lookTool`, `startTool`, argv only, NUL-separated output), else `walkFind` on the `fdwalk.go` helpers; symlinks are never followed, ignore files are not honoured, a binary file never matches content, results stop at `findMaxResults`. `findOutput.take` re-checks what the programs print and `folderResolver` opens each result's folder without following a symlink. `search_source.go`: `*searchSource` is a `localBacked` and `nestedSource` whose listing describes every result afresh and drops moved ones; results stream in as `findBatchMsg`; a search stops when no pane holds it. `file.Shown` shows a result's path. Copy out, F3, F4 and trash work; `planBatch` and `transferBatchAt` refuse duplicate destination names; `trashFoundJob` is one job with one undo through `trashDoneMsg.parts`. `modal_find.go` is the dialog. `editFileCmd` takes the file and refuses one changed since listed. Left open: the results are not kept after leaving the panel, and Back does not return to them.
 43. ✅ **Done** (branch `mouse`, plan item 4.15). `mouse.go`: `[view] mouse` (on by default, applied live) makes `View` ask for cell-motion mouse events. `hitTest` is pure and uses the numbers the view draws by: the pane boxes, the bars, the header's spans (`borderText.placement`, `spanAt`; spans carry `part` and `tab`) and the key bar's keys (`keyBarHints`). A click on an entry activates its pane and moves the cursor; Ctrl+click or right click toggles the selection; Shift+click selects from the cursor; a double click (400 ms, same cell, timed by `keyClock`) is Enter, and a quick second click on anything but an entry is ignored. Clicks on a tab number, a folder of the path (not in a `nestedSource`), the order mark (reverses the order), a key-bar key (only if enabled), the job strip and the panel work too. The wheel scrolls 3 rows (a column in Brief) of the pane under the pointer without activating it. Dialogs opt in with the `clicker` and `scroller` interfaces (favorites, history, palette, jobs, sync plan, user menu); questions never do, so no click answers one. Differs from the plan: no sort by column click, since Full mode has no header row. Left open: horizontal wheel, back and forward buttons, drag-select.
 44. ✅ **Done** (branch `folder-branches`, a follow-up to Phase 4 after the UAT of v0.5.0). `folder_head.go`: `folderHeadSource`, an optional `Source` interface, and `localFS.FolderHeads`, which reads the `HEAD` of each listed subfolder that is a repository's top without starting git or reading its configuration: statx checks with `AT_NO_AUTOMOUNT`, `O_PATH|O_NOFOLLOW` opens, a `gitdir:` file resolved by hand through mounts of local types only (`readMountKinds` in `mount.go`), at most 300 folders in about 250 ms. `folder_branches.go`: `[view] folder_branches` (off by default, applied live); `headsCmd` reads after each listing, one in flight per pane, and `folderHeadsMsg` is dropped if the directory changed; `branchLabel` fits the glyph and ref (or ` [ref]`) into the cells the name leaves free, cut in the middle and left out under 2 cells of ref. Goldens in `testdata/TestGoldenFolderBranches`. Left open: a branch switched inside a subfolder needs Ctrl+R or entering it again; no key or palette action.
+45. ✅ **Done** (branch `preview-pipeline`, plan item 5.1). `preview.go`: the one pipeline under F3 and quick view. Previewers register a kind, extensions and MIME types in `init` (`registerPreviewer`, `registerExts`, `registerMIMEs`; a duplicate panics) and `detectKind` picks the kind from the entry, its name and the head. A previewer returns a `previewStage`, which may carry a `next` func for a richer stage that the runner runs as another command; `previewDoc.pager` serves a long document a page at a time to the viewer, and `previewDoc.image` is kept out of `sgrOnly`. `previewRunner` has a viewer slot and a panel slot, one request each, cancelled by the next, and a 32 MiB LRU cache keyed by the listing, the style generation, the options and, for a size-dependent kind, the text area; a document is cached only if every read was of the file listed, and a hit is re-checked in a command. F3 always reads afresh and a hit only fills it first; quick view shows a hit at once. `sgrOnly` and `stripControls` (`utils.go`) are the filter for rich renderers, and `unsafeRune` also drops U+10EEEE and prepended concatenation marks. `previewFileCmd`, `previewReadyMsg` and `quickText` are gone; `readLimited` takes a context. No previewer beyond text, binary, empty, folder and broken link yet; they come in 5.2 to 5.9. Left open: nothing in the pipeline; the user-visible change is only that the viewer and quick view share a cache.

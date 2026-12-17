@@ -15,7 +15,8 @@ import (
 //	│ Twin notes                                    │
 //	└─ → ~/backup ──────────────────────────────────┘
 //
-// Pure drawing: what it shows was read in a command (panelReadMsg) or is in the model.
+// Pure drawing: what it shows was read in a command (previewDoneMsg, panelReadMsg) or is in
+// the model.
 
 // minInfoValue is the fewest cells an info value gets beside its label; a narrower panel
 // puts the value on the lines under its label.

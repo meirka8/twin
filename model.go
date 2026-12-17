@@ -178,9 +178,12 @@ type model struct {
 	// lastClick is the last click of the mouse, to tell a double click (see mouse.go).
 	lastClick clickMemo
 
-	styles  styles               // Built from the config's theme for this terminal; see restyle
-	profile colorprofile.Profile // Colours the terminal has; Unknown counts as true colour
-	lightBG bool                 // The terminal said its background is light; dark until then
+	styles styles // Built from the config's theme for this terminal; see restyle
+	// styleGen counts the restyles, so that the preview cache never hands out a document
+	// styled for another theme (see preview.go).
+	styleGen int
+	profile  colorprofile.Profile // Colours the terminal has; Unknown counts as true colour
+	lightBG  bool                 // The terminal said its background is light; dark until then
 	// colorsDropped: the log says already that this config's [theme.colors] are not used.
 	colorsDropped bool
 
@@ -222,6 +225,10 @@ type model struct {
 	lastPaneID int
 	// panel is the quick view or the info shown in place of the inactive pane; see panel.go.
 	panel sidePanel
+	// previews runs the viewer's and quick view's previews and caches them (see preview.go),
+	// shared between the model's copies like gitCache; viewSeq numbers the viewer's requests.
+	previews *previewRunner
+	viewSeq  int
 
 	// searches are the finds under way (see search_source.go), cancelled when Twin quits;
 	// findSpec is the last one started, which the find dialog offers again.
@@ -289,6 +296,7 @@ func newModel(left, right string) model {
 		now:       time.Now,
 		keyClock:  time.Now,
 		gitCache:  newGitCache(),
+		previews:  newPreviewRunner(),
 		jobs:      newJobManager(defaultJobConcurrency),
 		watchTick: tea.Tick,
 	}

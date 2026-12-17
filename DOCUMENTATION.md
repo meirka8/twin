@@ -1169,6 +1169,8 @@ Quick view shows the start of the file under the cursor, read through the same r
 line saying so. A file that is not text shows its MIME type and size, an empty file says so, and
 a folder shows how many folders and files it holds, the size of its files, and then its names in
 the pane's order, folders ending in `/`. FIFOs, sockets and device files are never opened.
+Quick view and the file preview share a cache of what they read, so a file looked at in one
+shows at once in the other; a file that changed on disk is read again.
 
 Info shows the name, path, type, size (with the exact bytes), mode (as `ls` writes it and in
 octal), owner and group with their ids, the modified, accessed, changed and born times, the

@@ -281,11 +281,10 @@ func (m *model) switchPane() tea.Cmd {
 	return nil
 }
 
+// preview opens the viewer (F3) on the file under the cursor; see viewFile.
 func (m *model) preview() tea.Cmd {
-	p := m.activePane()
-	f, _ := p.cursorFile()
-	m.openModal(previewModal{source: p.source, path: f.Path})
-	return previewFileCmd(p.source, f.Path)
+	f, _ := m.activePane().cursorFile()
+	return m.viewFile(f)
 }
 
 // transfer copies or moves the targets of the active pane to the other one.

@@ -704,7 +704,7 @@ func TestFindResultAfterItsFolderWasSwapped(t *testing.T) {
 	assertLog(t, edited, "Edit: ")
 
 	viewed := send(t, m, press(tea.KeyF3))
-	if pv, ok := top(viewed).(previewModal); ok && strings.Contains(pv.content, "SECRET") {
+	if pv, ok := top(viewed).(previewModal); ok && strings.Contains(strings.Join(pv.content, "\n"), "SECRET") {
 		t.Fatalf("viewed the file outside: %q", pv.content)
 	}
 	r, err := m.leftPane.source.Open(m.leftPane.files[m.leftPane.cursor].Path)
