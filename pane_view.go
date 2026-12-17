@@ -40,6 +40,9 @@ type viewConfig struct {
 	// Mouse has the terminal report the mouse to Twin: false leaves it to the terminal, to
 	// select text. nil is true. See mouse.go.
 	Mouse *bool `toml:"mouse"`
+	// FolderBranches shows the branch of a folder that is the top of a git repository after
+	// its name. nil is false. See folder_branches.go.
+	FolderBranches *bool `toml:"folder_branches"`
 }
 
 // check validates the section. Every mistake is reported.
@@ -266,7 +269,8 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing
 	_, selected := p.selected[f.Path]
 	cursor := i == p.cursor
 	name := " " + nameCell(f, nameWidth, l.icons)
-	pad := strings.Repeat(" ", max(1+nameWidth-ansi.StringWidth(name), 0))
+	branch := p.branchOf(f, 1+nameWidth-ansi.StringWidth(name), l.icons) // In the cells the name leaves
+	pad := strings.Repeat(" ", max(1+nameWidth-ansi.StringWidth(name)-ansi.StringWidth(branch), 0))
 
 	var cells []string // Each with the space before it
 	var cellStyles []lipgloss.Style
@@ -282,9 +286,10 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing
 
 	var row string
 	if cursor { // A bar across the pane, the columns in the bar's own text colour
-		row = st.entry(f, selected, true, p.active).Render(name+pad) + st.onCursor[activeIndex(p.active)][kindFile].Render(strings.Join(cells, "")+" ")
+		row = branchOnCursor(st.entry(f, selected, true, p.active), name, branch, pad, st.onCursor[activeIndex(p.active)][kindFile]) +
+			st.onCursor[activeIndex(p.active)][kindFile].Render(strings.Join(cells, "")+" ")
 	} else {
-		row = st.entry(f, selected, false, p.active).Render(name) + pad
+		row = st.entry(f, selected, false, p.active).Render(name) + styled(st.folderBranch, branch) + pad
 		for j, cell := range cells {
 			row += " " + cellStyles[j].Render(cell[1:])
 		}
@@ -338,13 +343,32 @@ func (p pane) briefRow(r int, st *styles, l listing) string {
 		f := p.files[i]
 		_, selected := p.selected[f.Path]
 		name := " " + nameCell(f, width-rowFrame, l.icons)
+		branch := p.branchOf(f, width-1-ansi.StringWidth(name), l.icons) // In the cells the name leaves
+		pad := strings.Repeat(" ", max(width-ansi.StringWidth(name)-ansi.StringWidth(branch), 0))
 		if i == p.cursor { // The bar spans the column
-			row.WriteString(st.entry(f, selected, true, p.active).Render(padRight(name, width)))
+			row.WriteString(branchOnCursor(st.entry(f, selected, true, p.active), name, branch, pad, st.onCursor[activeIndex(p.active)][kindFile]))
 		} else {
-			row.WriteString(st.entry(f, selected, false, p.active).Render(name) + strings.Repeat(" ", max(width-ansi.StringWidth(name), 0)))
+			row.WriteString(st.entry(f, selected, false, p.active).Render(name) + styled(st.folderBranch, branch) + pad)
 		}
 	}
 	return row.String()
+}
+
+// branchOnCursor is the name and its padding on the cursor row in the entry's style, with
+// the branch label between them in bar, the bar's style of a column.
+func branchOnCursor(entry lipgloss.Style, name, branch, pad string, bar lipgloss.Style) string {
+	if branch == "" {
+		return entry.Render(name + pad)
+	}
+	return entry.Render(name) + bar.Render(branch) + entry.Render(pad)
+}
+
+// styled is s rendered in style, or "" for "": a style may draw codes around nothing.
+func styled(style lipgloss.Style, s string) string {
+	if s == "" {
+		return ""
+	}
+	return style.Render(s)
 }
 
 // activeIndex is the index of the cursor styles of an active pane, or an inactive one.

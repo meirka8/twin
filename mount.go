@@ -3,6 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -60,4 +63,79 @@ func otherMount(name string, parent, child mountKey) error {
 		return nil
 	}
 	return fmt.Errorf("%s %w", name, errMountPoint)
+}
+
+// mountInfoEntry is a line of mountInfoFile: the mount's id, its device (devOK when the
+// line gives one), its mount point and its type.
+type mountInfoEntry struct {
+	id, dev     uint64
+	devOK       bool
+	point, kind string
+}
+
+// parseMountInfoLine reads a line of mountInfoFile: the id (first field), the device
+// (major:minor, third), the mount point (fifth) and the type (the first field after "-").
+// ok is false for a line it cannot read.
+func parseMountInfoLine(line string) (e mountInfoEntry, ok bool) {
+	fields := strings.Fields(line)
+	if len(fields) < 5 {
+		return e, false
+	}
+	id, err := strconv.ParseUint(fields[0], 10, 64)
+	if err != nil {
+		return e, false
+	}
+	e.id, e.point = id, unescapeMount(fields[4])
+	if major, minor, found := strings.Cut(fields[2], ":"); found {
+		ma, err1 := strconv.ParseUint(major, 10, 32)
+		mi, err2 := strconv.ParseUint(minor, 10, 32)
+		if err1 == nil && err2 == nil {
+			e.dev, e.devOK = unix.Mkdev(uint32(ma), uint32(mi)), true
+		}
+	}
+	for i, f := range fields[5:] {
+		if f == "-" && 5+i+1 < len(fields) {
+			e.kind = fields[5+i+1]
+			return e, true
+		}
+	}
+	return e, false
+}
+
+// mountKinds are the types of the mounts of mountInfoFile, by mount id and by device (for a
+// kernel without STATX_MNT_ID).
+type mountKinds struct {
+	byID, byDev map[uint64]string
+}
+
+// of returns the type of the mount key, by its id where it has one, else by its device; ok
+// is false for a mount the list does not have.
+func (k mountKinds) of(key mountKey) (kind string, ok bool) {
+	if key.hasID {
+		kind, ok = k.byID[key.id]
+	} else {
+		kind, ok = k.byDev[key.dev]
+	}
+	return kind, ok
+}
+
+// readMountKinds reads mountInfoFile into mountKinds; empty when it cannot be read. Tests
+// replace it.
+var readMountKinds = func() mountKinds {
+	k := mountKinds{byID: map[uint64]string{}, byDev: map[uint64]string{}}
+	content, err := os.ReadFile(mountInfoFile)
+	if err != nil {
+		return k
+	}
+	for line := range strings.Lines(string(content)) {
+		e, ok := parseMountInfoLine(line)
+		if !ok {
+			continue
+		}
+		k.byID[e.id] = e.kind
+		if e.devOK {
+			k.byDev[e.dev] = e.kind
+		}
+	}
+	return k
 }

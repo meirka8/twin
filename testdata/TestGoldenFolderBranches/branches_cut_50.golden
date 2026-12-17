@@ -1,0 +1,12 @@
+┌─ /code ───────────────┐┌─ /elsewhere ──────────┐
+│ ..                    ││ ..                    │
+│ plain               - ││ inner [dev]         - │
+│ repository [a…d]    - ││ other               - │
+│ twin [main]         - ││                       │
+│ website [fea…me]    - ││                       │
+│ todo.txt            0 ││                       │
+│                       ││                       │
+│                       ││                       │
+└───────────── 5 items ─┘└───────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14…
+1Help2Menu3View4Edit5Copy6Move7MkDi8Tras9Pale10Qui

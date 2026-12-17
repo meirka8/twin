@@ -129,6 +129,7 @@ func (p pane) duplicate(id int) pane {
 	d.width, d.height, d.active, d.mode = p.width, p.height, p.active, p.mode
 	d.sort, d.hideHidden, d.dirID, d.back, d.history = p.sort, p.hideHidden, p.dirID, p.back, p.history
 	d.git, d.gitMarks, d.gitRoot, d.gitAsked = p.git, p.gitMarks, p.gitRoot, p.gitAsked
+	d.heads = p.heads // Replaced whole, never changed: the map can be shared
 	d.free, d.freeKnown, d.complete = p.free, p.freeKnown, p.complete
 	d.sizing.sizes = maps.Clone(p.sizing.sizes) // The sizes counted, not a count under way
 	maps.DeleteFunc(d.sizing.sizes, func(_ string, ds dirSize) bool {
@@ -214,6 +215,9 @@ func (m *model) newTab() tea.Cmd {
 	cmd := m.showTab(s, len(saved), false)
 	if p := m.sidePane(s); p.shownSeq < 0 { // Nothing to copy yet: the tab reads its own
 		cmd = tea.Batch(cmd, p.reloadCmd(""))
+	} else {
+		// Its own heads: the original's may still be on their way, to a tab now hidden.
+		cmd = tea.Batch(cmd, m.headsCmd(p))
 	}
 	return cmd
 }

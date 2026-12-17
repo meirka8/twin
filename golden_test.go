@@ -750,3 +750,51 @@ func TestGoldenKeyBarANSI(t *testing.T) {
 		})
 	}
 }
+
+// withBranches turns [view] folder_branches on, as the config does, and reads the heads.
+func withBranches(t *testing.T, m model) model {
+	t.Helper()
+	on := true
+	m.cfg.View.FolderBranches = &on
+	cmd := m.setFolderBranches(false)
+	if cmd == nil {
+		t.Fatal("no probe of the folders' heads")
+	}
+	return send(t, m, cmd())
+}
+
+// The branches of the folders that are tops of repositories, after their names: in Full
+// mode with and without icons, in Brief mode, cut where the name leaves little room, and
+// left out where it leaves less (website's is cut, repository's left out at 30).
+func TestGoldenFolderBranches(t *testing.T) {
+	icons := func(t *testing.T, m model) model { return withBranches(t, withIcons(t, m)) }
+	for _, tt := range []struct {
+		name          string
+		width, height int
+		keys          []tea.Msg
+		setup         func(t *testing.T, m model) model
+	}{
+		{name: "branches_full_80", width: 80, height: 12, setup: withBranches},
+		{name: "branches_icons_80", width: 80, height: 12, setup: icons},
+		{name: "branches_brief_80", width: 80, height: 12, keys: []tea.Msg{alt('t')}, setup: withBranches},
+		{name: "branches_icons_brief_80", width: 80, height: 12, keys: []tea.Msg{alt('t')}, setup: icons},
+		{name: "branches_cut_50", width: 50, height: 12, setup: withBranches},
+		{name: "branches_drop_30", width: 30, height: 12, setup: withBranches},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := tt.setup(t, goldenModel(t, tt.width, tt.height, branchesFS(), "/code", "/elsewhere"))
+			for _, msg := range tt.keys {
+				m = send(t, m, msg)
+			}
+			golden.RequireEqual(t, frame(m))
+		})
+	}
+}
+
+// The cursor on a folder with a branch: the name keeps its kind's colour on the bar, the
+// label takes the bar's colour of a column; off the cursor, the label is dimmed.
+func TestGoldenFolderBranchesANSI(t *testing.T) {
+	m := withBranches(t, goldenModel(t, 80, 12, branchesFS(), "/code", "/elsewhere"))
+	m = cursorTo(t, m, "twin")
+	golden.RequireEqual(t, m.render()+"\n")
+}

@@ -68,7 +68,16 @@ type pane struct {
 	// set even when there was no status to show (git missing, a failure), so that moving
 	// inside such a repository does not run git again (see gitCmd).
 	gitRoot string
-	free    int64 // Bytes free on the directory's filesystem; see freeKnown
+	// heads are the HEADs of the listed folders that are tops of repositories, by path, and
+	// headsSeq the listing they are for; see folder_branches.go.
+	heads    map[string]folderHead
+	headsSeq int
+	// headsBusy: a FolderHeads of this pane is on its way (at most one is); headsAgain: a
+	// listing came meanwhile, whose heads are read when it returns. See headsCmd.
+	headsBusy, headsAgain bool
+	headsFor              string // headsKey of the listing the heads shown are of; see listedHeadsCmd
+
+	free int64 // Bytes free on the directory's filesystem; see freeKnown
 	// itemCount is how many entries the pane shows, and totalCount how many the listing
 	// has, ".." left out of both, for the footer.
 	itemCount, totalCount int
@@ -188,7 +197,7 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 		}
 		if shown && shownTab {
 			p.stale = false
-			cmds = append(cmds, m.gitCmd(p, reload && !msg.keepGit))
+			cmds = append(cmds, m.gitCmd(p, reload && !msg.keepGit), m.listedHeadsCmd(p, msg.keepGit))
 			installed = true
 			if note := p.hiddenFocus(msg.focusPath); note != "" {
 				cmds = append(cmds, m.notify(note)) // A new folder, say, that the filter hides
@@ -337,6 +346,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		p.selectionLost = len(p.selected) > 0
 		p.selected = make(map[string]fileID)
 		p.git, p.gitRoot, p.gitMarks = nil, "", nil
+		p.heads = nil
 		p.cursor, p.viewportY, focus = 0, 0, ""
 		p.filter.Reset()
 		p.filter.Blur() // Its modal closes; see closeStaleFilters
@@ -353,6 +363,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 			p.git, p.gitRoot = nil, ""
 		}
 		p.gitMarks = nil
+		p.heads = nil // The folders of another directory
 		if _, nested := msg.source.(nestedSource); nested && isLocal(p.source) {
 			p.back = p.path // Where leaving it comes back to
 		}

@@ -118,16 +118,9 @@ func mountByID(id uint64) (point, kind string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	want := strconv.FormatUint(id, 10)
 	for line := range strings.Lines(string(content)) {
-		fields := strings.Fields(line)
-		if len(fields) < 5 || fields[0] != want {
-			continue
-		}
-		for i, f := range fields[5:] {
-			if f == "-" && 5+i+1 < len(fields) {
-				return unescapeMount(fields[4]), fields[5+i+1], true
-			}
+		if e, ok := parseMountInfoLine(line); ok && e.id == id {
+			return e.point, e.kind, true
 		}
 	}
 	return "", "", false

@@ -233,6 +233,20 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		screen("tab strip with "+name, tabbed)
 	}
 
+	// A folder's branch ([view] folder_branches) is drawn after its name, with and without
+	// icons, in both modes, on the cursor and off it.
+	heads := branchesFS()
+	heads.heads["/code/twin"] = folderHead{ref: "\x1b[2J\u202e"}
+	heads.heads["/code/website"] = folderHead{ref: hostileNames[0]}
+	branched := withBranches(t, goldenModel(t, 120, 12, heads, "/code", "/elsewhere"))
+	if !strings.Contains(ansi.Strip(branched.render()), "twin [?[2J?]") {
+		t.Errorf("no hostile branch drawn:\n%s", ansi.Strip(branched.render()))
+	}
+	screen("folder branches", branched)
+	screen("folder branch on the cursor", cursorTo(t, branched, "twin"))
+	screen("folder branches, brief", send(t, branched, alt('t')))
+	screen("folder branches with icons", withIcons(t, branched))
+
 	// The user menu names what it acts on, and so does its question; its entries' titles
 	// come from the config. None of it runs: the question is never answered.
 	stubExec(t, func(*exec.Cmd) error { t.Error("a command ran"); return nil })

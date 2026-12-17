@@ -147,6 +147,27 @@ A folder shows the strongest mark of anything below it, with conflicted the stro
 modified, staged and untracked. The column only appears inside a repository, and it is the last
 to drop when the pane narrows. `[view] columns` can leave it out.
 
+### Folder branches
+
+With `[view] folder_branches = true` (off by default), a subfolder that is the top of a git
+repository or a linked worktree shows its checked-out branch after its name: the branch glyph and
+the name with Nerd Font icons, ` [name]` without. A detached HEAD shows its first 7 hex digits,
+which is what a submodule usually has; a bare repository shows nothing. There is no key or palette
+action for it, and a change of the setting applies as soon as the file is saved.
+
+The branch only takes the cells the full name leaves free in its column, in Full and Brief mode.
+It is cut in the middle to fit and left out unless at least 2 cells of the name show, so it never
+cuts the name or pushes a column. Selecting and sorting are not affected.
+
+Twin reads the file `HEAD` of the repository directly and starts no git process; it never reads
+the repository's configuration. It does so only for local directories, only for folders on local
+filesystem types (not FUSE, NFS, CIFS or autofs), and a `.git` file that leads onto one of those
+gives nothing. At most 300 folders are looked at, within about 250 ms, for each listing; the rest
+show no branch. The text of a branch name is shown with control characters made inert.
+
+The watcher does not see a branch switched inside a subfolder. Ctrl+R (`reread`) or entering the
+folder again shows the new one.
+
 ## Keys
 
 ### Shortcuts
@@ -1285,6 +1306,7 @@ mode = "brief"                   # Both panes start in Brief mode
 columns = ["size", "age"]        # Full mode shows only these, in this order
 icons = "none"                   # Names without icons
 watch = false                    # Panes refresh only on Ctrl+R
+folder_branches = true           # Folders that are git repositories show their branch
 mouse = true                     # Twin takes the mouse (false leaves it to the terminal)
 
 [panes]
@@ -1339,6 +1361,9 @@ verify = false                   # Read each copied file back and compare its sh
 - `[view] watch` is `true` (the default) or `false`. `false` stops watching the panes'
   directories; `true` starts again. It applies as soon as the file is saved. See
   [Refreshing the panes](#refreshing-the-panes).
+- `[view] folder_branches` is `true` or `false` (the default). `true` shows the checked-out branch
+  after the name of each subfolder that is a git repository. It applies as soon as the file is
+  saved. See [Folder branches](#folder-branches).
 - `[view] mouse` is `true` (the default) or `false`. `false` leaves the mouse to the terminal, so
   it can select text. It applies as soon as the file is saved. See [Mouse](#mouse).
 - `[view] icons` is `"auto"` (the default), `"nerd"` or `"none"`. Icons are Nerd Font glyphs, so
@@ -1676,6 +1701,7 @@ the list showing.
 | `pane_view.go` | Drawing a pane: Full and Brief rows, columns, name truncation |
 | `pane_header.go`, `pane_git.go` | The header and footer in the pane's border; the git status of a pane and its column |
 | `git.go` | Reading `git status` safely, cached per repository |
+| `folder_head.go`, `folder_branches.go` | Reading the `HEAD` of listed subfolders that are repositories, and showing it after their names |
 | `owner.go` | The owner's and group's names for the status line and the info panel |
 | `panel.go`, `panel_info.go`, `panel_view.go` | Quick view and info: the panel in place of the inactive pane, what it reads and how it is drawn |
 | `source.go` | Where a pane's entries come from, and the local filesystem |

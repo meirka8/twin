@@ -42,7 +42,7 @@ shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `TestGoldenStartupANSI`), and
 `e2e_test.go` runs short flows in a real program through `teatest` (`probe` records the
 model's state so a flow can wait for each step) and compares the last frame. The panes are
-on `fixtureFS` (`memSource` of `sources_test.go` with modes and times), an in-memory source with fixed paths, modes and times, or, for what works
+on `fixtureFS` (`memSource` of `sources_test.go` with modes and times), an in-memory source with fixed paths, modes and times (its `heads` map gives folder branches), or, for what works
 on the local filesystem only, under `longTempDir`, whose path is too long for a pane header
 to show more than its fixed tail; the tests run in UTC. So a frame never depends on the
 machine. `go test ./... -update` rewrites the golden files (and the shortcut table: both
@@ -79,7 +79,8 @@ responsibility rather than by feature:
   own, toggled by Alt+T. `file.BrokenLink` marks a link that is broken or loops. A listing also
   carries what the header and status line show, read in the command (`listCmd`): `file.Owner`,
   `file.LinkTarget` and the free space (`free`, `freeKnown`, through `spaceReporter`); `itemCount`
-  is the entries without `..`. The git fields are `git` (the `*gitStatus` of the repository, nil
+  is the entries without `..`. `heads` (by path), `headsSeq`, `headsFor`, `headsBusy` and
+  `headsAgain` are the folder branches of `folder_branches.go`; a new directory clears `heads`. The git fields are `git` (the `*gitStatus` of the repository, nil
   outside one), `gitMarks` (by name), `gitRoot` and `gitSeq`. The model has `gitCache`, `gitErrs`
   (roots whose failure is logged already) and `home` (what a header writes as `~`; empty in tests).
 - `pane_header.go` — the pane's top and bottom border: `pane.header` (breadcrumb, git branch,
@@ -93,6 +94,24 @@ responsibility rather than by feature:
   `gitCache` for the status inside a command and `gitLoadedMsg` installs it (marks, branch);
   nothing else calls git. `m.setGit` starts or stops it when `[view] git` changes. A failure is
   logged once per root.
+- `folder_head.go` — folder branches' reader (the header comment has the rules).
+  `folderHeadSource` is an optional `Source` interface (`FolderHeads(ctx, dir, dirID, folders)`
+  → `map[path]folderHead`); `localFS.FolderHeads` reads the file `HEAD` of each listed subfolder
+  that is a repository's top: no git process, no git config, never an error. Each folder is
+  looked at by `headStatx` (`AT_SYMLINK_NOFOLLOW|AT_NO_AUTOMOUNT|AT_STATX_DONT_SYNC`) and left
+  alone unless a directory on the listed folder's mount and not a mount root, opened `O_PATH`
+  through `headOpenDir`; a `gitdir:` file is resolved by hand (`headWalk.resolve`, one
+  component at a time, symlink hops bounded), each mount entered must be allowed
+  (`readMountKinds` from `mount.go`, `headFSNames`; types in `headFSTypes`); `readSmallAt`
+  opens `HEAD` `O_PATH|O_NOFOLLOW` and rereads it through `/proc/self/fd`. `folderHeadLimit`
+  (300) and `folderHeadBudget` (250 ms) are variables tests change.
+- `folder_branches.go` — `[view] folder_branches` (`viewConfig.folderBranchesOn`). `headsCmd`
+  reads a pane's heads in a command after a listing (`listedHeadsCmd` from `directoryLoadedMsg`),
+  one in flight per pane (`headsBusy`, `headsAgain`); `headsFor` / `headsKey` make a watch burst
+  skip a read when the folders are the same. `folderHeadsMsg` is dropped unless pane, source,
+  directory, `dirID` (`sameDir`) and seq still match. `setFolderBranches` follows a config
+  change. `branchLabel` fits the glyph or ` [ref]` and the ref to the free cells (`minBranchRef`
+  = 2) and draws through `safeText`.
 - `owner.go` — `ownerName(uid)` looks the user up once per uid (`lookupUser`, which tests stub);
   `ownerOf(info)` for a `fs.FileInfo`; `groupName(gid)` through `lookupGroup`, which tests stub too. Run in a command, never in `View`.
 - `panel.go` — quick view (Ctrl+Q) and info (Ctrl+L): `m.panel`, a `sidePanel`, a display mode of
@@ -135,7 +154,8 @@ responsibility rather than by feature:
   not be read): the pane shows them and reports it; no entries means the directory was not read.
   An error wrapped in `listNote` is one the listing stands with, even with no entries.
   Optional interfaces: `statSource` (the time of `..`), `dirIdentifier` (`DirID`, to
-  recognise a directory under another path) and `spaceReporter` (`FreeSpace`, for the header;
+  recognise a directory under another path), `folderHeadSource` (`FolderHeads`, the branches
+  of folder_branches.go) and `spaceReporter` (`FreeSpace`, for the header;
   `localFS` uses `diskFree`, which tests stub). Everything that changes files or hands them to another program
   (copy, move, delete, mkdir, xdg-open, favorites) runs only on `localFS`, so a path of another
   source never reaches `os`: the shortcut refuses with `localOnly` for the user's sake, and the
@@ -564,7 +584,7 @@ responsibility rather than by feature:
 - `styles.go` — `newStyles(palette, plain)` builds the `styles` struct; there are no style
   globals, views take `m.styles` (`pane.view(st *styles)`). Sizes (borders, padding) are the
   same in every theme (`layoutStyles`); `plainStyles` is the colourless set. The key bar, help and palette use `hintKey`, `hintLabel`,
-  `disabled`, `panel`, `heading`, `secondary`, `note` and `infoToast`; `inactiveCursor()` is the
+  `disabled`, `panel`, `heading`, `secondary`, `note` and `infoToast`; `st.folderBranch` is the branch after a folder's name; `inactiveCursor()` is the
   cursor row of a command the palette cannot run. `st.entry` styles a
   row; the cursor row has a style per entry kind, in the active and the inactive pane, chosen
   by `contrast` (WCAG luminance) against the cursor's background. With `[theme] ls_colors`,
@@ -586,7 +606,7 @@ responsibility rather than by feature:
   inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /
   `marks` / `dirMark` turn it into per-entry marks. Browsed repositories are untrusted: read
   the "Trust" comment before changing how git is run — repo-scope filters are pinned, no
-  fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status.
+  fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
 - `utils.go` — small pure helpers (`fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
 

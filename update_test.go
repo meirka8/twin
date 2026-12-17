@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2011,4 +2013,188 @@ func TestLostSelectionNeedsTheCursorToMove(t *testing.T) {
 			t.Error("a quick-search jump to b.o did not end the lost selection")
 		}
 	})
+}
+
+// branchesFS is a tree of folders, two of them tops of repositories, for the folders'
+// branches ([view] folder_branches).
+func branchesFS() *fixtureFS {
+	s := newFixtureFS(map[string]string{
+		"/code/twin/go.mod":         "",
+		"/code/website/index.html":  "",
+		"/code/repository/README":   "",
+		"/code/plain/notes.txt":     "",
+		"/code/todo.txt":            "",
+		"/elsewhere/inner/x":        "",
+		"/elsewhere/inner/y":        "",
+		"/elsewhere/other/file.txt": "",
+	})
+	s.heads = map[string]folderHead{
+		"/code/twin":       {ref: "main"},
+		"/code/website":    {ref: "feature/a-very-long-branch-name"},
+		"/code/repository": {ref: "a1b2c3d", detached: true},
+		"/elsewhere/inner": {ref: "dev"},
+	}
+	return s
+}
+
+// branchesModel is a model on src with both panes on dir and [view] folder_branches set
+// to on before the first listing.
+func branchesModel(t *testing.T, src Source, dir string, on bool) model {
+	t.Helper()
+	m := newModel(dir, dir)
+	m.now = goldenNow
+	m.cfg.View.FolderBranches = &on
+	m.leftPane = newPane(0, src, dir)
+	m.leftPane.active = true
+	m.rightPane = newPane(1, src, dir)
+	m = send(t, m, tea.WindowSizeMsg{Width: 84, Height: 20})
+	return send(t, m, m.Init()())
+}
+
+// noHeadsFS is a Source that cannot tell the folders' heads.
+type noHeadsFS struct{ mem *memSource }
+
+func (s noHeadsFS) List(dir string) ([]file, error)      { return s.mem.List(dir) }
+func (s noHeadsFS) Parent(dir string) (string, bool)     { return s.mem.Parent(dir) }
+func (s noHeadsFS) Open(p string) (io.ReadCloser, error) { return s.mem.Open(p) }
+
+// The heads come with a listing, only for the folders that have one, and stay through a
+// reload of the same folder.
+func TestFolderHeadsInstalledAfterAListing(t *testing.T) {
+	m := branchesModel(t, branchesFS(), "/code", true)
+	want := map[string]folderHead{"/code/twin": {ref: "main"}, "/code/website": {ref: "feature/a-very-long-branch-name"}, "/code/repository": {ref: "a1b2c3d", detached: true}}
+	for _, p := range m.panes() {
+		if !maps.Equal(p.heads, want) {
+			t.Errorf("pane %d heads %v, want %v", p.id, p.heads, want)
+		}
+	}
+	if !strings.Contains(frame(m), "twin [main]") {
+		t.Errorf("no branch after the folder's name:\n%s", frame(m))
+	}
+	// A reload keeps them until its own come: nothing flickers.
+	reload := m.leftPane.reloadCmd("")
+	next, _ := m.Update(reload())
+	if got := next.(model).leftPane.heads; !maps.Equal(got, want) {
+		t.Errorf("heads during a reload %v", got)
+	}
+}
+
+// A result of an older listing, or of a folder the pane left, is dropped.
+func TestFolderHeadsStaleDropped(t *testing.T) {
+	src := branchesFS()
+	m := branchesModel(t, src, "/code", true)
+	m = send(t, m, m.leftPane.reloadCmd("")())
+	seq := m.leftPane.headsSeq
+	if seq < 1 {
+		t.Fatalf("headsSeq %d after a reload", seq)
+	}
+	stale := map[string]folderHead{"/code/twin": {ref: "old"}}
+	m = send(t, m, folderHeadsMsg{paneID: 0, seq: seq - 1, source: src, dir: "/code", heads: stale})
+	if m.leftPane.heads["/code/twin"].ref != "main" {
+		t.Errorf("an older listing's heads were installed: %v", m.leftPane.heads)
+	}
+	// The pane goes elsewhere; the heads of /code never come back to it.
+	m = sendDropping(t, m, m.leftPane.loadDirectoryCmd(src, "/elsewhere", "")(), func(msg tea.Msg) bool {
+		_, ok := msg.(folderHeadsMsg)
+		return ok
+	})
+	if m.leftPane.path != "/elsewhere" || m.leftPane.heads != nil {
+		t.Fatalf("after moving: path %s, heads %v", m.leftPane.path, m.leftPane.heads)
+	}
+	m = send(t, m, folderHeadsMsg{paneID: 0, seq: m.leftPane.shownSeq, source: src, dir: "/code", heads: stale})
+	if m.leftPane.heads != nil {
+		t.Errorf("the heads of a folder the pane left were installed: %v", m.leftPane.heads)
+	}
+	m = send(t, m, m.leftPane.reloadCmd("")())
+	if want := map[string]folderHead{"/elsewhere/inner": {ref: "dev"}}; !maps.Equal(m.leftPane.heads, want) {
+		t.Errorf("heads of /elsewhere %v, want %v", m.leftPane.heads, want)
+	}
+}
+
+// With the setting off, or on a source that cannot tell, nothing is asked.
+func TestFolderHeadsNotProbed(t *testing.T) {
+	m := branchesModel(t, branchesFS(), "/code", false)
+	if m.leftPane.heads != nil || m.headsCmd(&m.leftPane) != nil {
+		t.Errorf("setting off: heads %v, or a probe", m.leftPane.heads)
+	}
+	if strings.Contains(frame(m), "[main]") {
+		t.Errorf("a branch is drawn with the setting off:\n%s", frame(m))
+	}
+	plain := branchesModel(t, noHeadsFS{mem: branchesFS().memSource}, "/code", true)
+	if plain.leftPane.heads != nil || plain.headsCmd(&plain.leftPane) != nil {
+		t.Errorf("source without heads: heads %v, or a probe", plain.leftPane.heads)
+	}
+}
+
+// Turning the setting on in the config reads the heads of the panes shown; off forgets
+// them, in hidden tabs too.
+func TestFolderBranchesFollowTheConfig(t *testing.T) {
+	m := branchesModel(t, branchesFS(), "/code", false)
+	m = send(t, m, ctrl('t')) // A second tab on the left; the first one is hidden
+	on, off := true, false
+	m = applyConfig(t, m, config{View: viewConfig{FolderBranches: &on}})
+	for _, p := range m.panes() {
+		if p.heads["/code/twin"].ref != "main" {
+			t.Errorf("on: pane %d heads %v", p.id, p.heads)
+		}
+	}
+	m = send(t, m, ctrl('t')) // A third: the second one, with heads, is hidden now
+	hidden := m.hiddenTabs()
+	if len(hidden) != 2 || hidden[1].heads == nil {
+		t.Fatalf("hidden tabs %d, the last one's heads %v", len(hidden), hidden[len(hidden)-1].heads)
+	}
+	m = applyConfig(t, m, config{View: viewConfig{FolderBranches: &off}})
+	shown := m.panes()
+	for _, p := range append(shown[:], m.hiddenTabs()...) {
+		if p.heads != nil {
+			t.Errorf("off: pane %d still has heads %v", p.id, p.heads)
+		}
+	}
+	src := m.leftPane.source
+	m = send(t, m, folderHeadsMsg{paneID: m.leftPane.id, seq: m.leftPane.shownSeq, source: src, dir: "/code", heads: map[string]folderHead{"/code/twin": {ref: "late"}}})
+	if m.leftPane.heads != nil {
+		t.Errorf("a result arriving after off was installed: %v", m.leftPane.heads)
+	}
+}
+
+func TestBranchLabel(t *testing.T) {
+	for _, c := range []struct {
+		ref   string
+		room  int
+		icons bool
+		want  string
+	}{
+		{"main", 20, false, " [main]"},
+		{"main", 20, true, " \ue0a0 main"},
+		{"main", 7, false, " [main]"},
+		{"main", 6, false, " [m…n]"},
+		{"feature/long", 8, true, " \ue0a0 fea…g"},
+		{"main", 5, false, ""}, // " [m…]" says little: left out
+		{"main", 4, false, ""},
+		{"x", 4, false, " [x]"}, // Not cut: shown in whole
+		{"main", 3, false, ""},
+		{"main", 3, true, ""},
+		{"", 20, false, ""},
+		{"日本語ブランチ", 8, false, " [日…チ]"},
+		{"x\x1b[2J\u202e", 20, false, " [x?[2J?]"},
+	} {
+		got := branchLabel(folderHead{ref: c.ref}, c.room, c.icons)
+		if got != c.want {
+			t.Errorf("branchLabel(%q, %d, %v) = %q, want %q", c.ref, c.room, c.icons, got, c.want)
+		}
+		if w := ansi.StringWidth(got); w > c.room {
+			t.Errorf("branchLabel(%q, %d) is %d cells", c.ref, c.room, w)
+		}
+	}
+}
+
+// [view] folder_branches is read from the config; unset, it is off.
+func TestFolderBranchesConfig(t *testing.T) {
+	cfg, err := readConfig(writeConfig(t, "[view]\nfolder_branches = true\n"))
+	if err != nil || !cfg.View.folderBranchesOn() {
+		t.Errorf("folder_branches = true: on %v, err %v", cfg.View.folderBranchesOn(), err)
+	}
+	if (viewConfig{}).folderBranchesOn() {
+		t.Error("folder_branches unset reads as on")
+	}
 }

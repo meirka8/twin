@@ -33,6 +33,9 @@ type styles struct {
 	perms lipgloss.Style // Permissions
 	// The git column: a mark by gitMark (gitClean has none).
 	gitMarks [gitMarkCount]lipgloss.Style
+	// A folder's branch after its name (see folder_branches.go): the header's branch colour,
+	// dimmed.
+	folderBranch lipgloss.Style
 
 	// A pane's border lines (see pane_header.go): the path, [0] in the inactive pane and
 	// [1] in the active one; the branch, its distance from the upstream and the count of
@@ -161,6 +164,7 @@ func newStyles(p palette, plain bool) styles {
 		s.gitMarks[mark] = lipgloss.NewStyle().Foreground(c)
 	}
 	s.gitMarks[gitConflicted] = s.gitMarks[gitConflicted].Bold(true)
+	s.folderBranch = s.folderBranch.Foreground(p.Info).Faint(true)
 
 	s.headerPath[0] = s.headerPath[0].Foreground(p.Subtle)
 	s.headerPath[1] = s.headerPath[1].Foreground(p.Accent).Bold(true)

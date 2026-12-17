@@ -1,0 +1,12 @@
+┌─ /code ──────────────────────────────┐┌─ /elsewhere ─────────────────────────┐
+│  ..             │                   ││  ..                                 │
+│  plain          │                   ││  inner  dev                 -   2d │
+│  repository     │                   ││  other                       -   2d │
+│  twin  main    │                   ││                                      │
+│  website  fe…e │                   ││                                      │
+│  todo.txt       │                   ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 5 items ─┘└──────────────────────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit
