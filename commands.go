@@ -52,14 +52,18 @@ type folderCreatedMsg struct {
 	source     Source // Where the folder was created
 	dirID      fileID // Identity of the directory it was created in
 	folderPath string
+	folderID   fileID // Identity of the folder made, for undo; zero if unknown
 }
 
-// apply reloads every pane on the directory the folder was created in, whichever pane is
-// active by then; the pane that asked for it gets the cursor on the new folder, if it is
-// still there.
+// apply puts the new folder on the undo stack and reloads every pane on the directory the
+// folder was created in, whichever pane is active by then; the pane that asked for it gets
+// the cursor on the new folder, if it is still there.
 func (msg folderCreatedMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		return m.reportError(msg.err)
+	}
+	if msg.folderID.known() && localOnly("MkDir", msg.source) == nil {
+		m.undo.push(mkdirUndo(msg.folderPath, msg.folderID))
 	}
 	var cmds []tea.Cmd
 	for _, p := range m.panesShowing(msg.source, filepath.Dir(msg.folderPath), msg.dirID) {
@@ -89,6 +93,11 @@ func createFolderCmd(paneID int, src Source, dir, name string) tea.Cmd {
 		}
 		if err := os.Mkdir(path, 0755); err != nil {
 			msg.err = fmt.Errorf("create folder: %w", err)
+		} else {
+			// What undo may remove. Read right after the mkdir: another program would have to
+			// replace the folder in between for this to be another one, and undo removes only
+			// an empty folder.
+			msg.folderID = localID(path, false)
 		}
 		msg.dirID = localID(dir, true)
 		return msg
@@ -207,12 +216,21 @@ func planTransferCmd(src Source, files []file, dst Source, destDir string, move 
 }
 
 type fileOperationMsg struct { // For copy/move
-	err error
+	err  error
+	move bool
+	// placed are the items that went through whole, with where each was and is now (see
+	// transferBatch); a move's go on the undo stack.
+	placed []placedItem
+	merged int // Directories merged into existing ones, which undo cannot take apart
 }
 
-// apply reloads both panes, even after a failure: part of the batch may have gone through.
-// A pane inside a directory that was moved away goes up to the nearest one that is left.
+// apply puts a move's items on the undo stack and reloads both panes, even after a failure:
+// part of the batch may have gone through. A pane inside a directory that was moved away
+// goes up to the nearest one that is left.
 func (msg fileOperationMsg) apply(m *model) tea.Cmd {
+	if msg.move && len(msg.placed) > 0 {
+		m.undo.push(moveUndo(msg.placed, msg.merged))
+	}
 	cmd := m.reportError(msg.err)
 	return tea.Batch(cmd, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))
 }

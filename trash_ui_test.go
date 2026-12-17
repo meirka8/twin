@@ -73,8 +73,8 @@ func TestTrashKeysTrashWithoutAsking(t *testing.T) {
 			if names(m.leftPane.files) != ".. b" || cursorName(t, m.leftPane) != "b" {
 				t.Errorf("pane %q, cursor on %s", names(m.leftPane.files), cursorName(t, m.leftPane))
 			}
-			if len(m.lastTrash) != 1 || m.lastTrash[0].originalPath != filepath.Join(dir, "a") {
-				t.Errorf("last trash %+v", m.lastTrash)
+			if got := lastTrashed(m); len(got) != 1 || got[0].originalPath != filepath.Join(dir, "a") {
+				t.Errorf("last trash %+v", got)
 			}
 			if in := m.jobs.list(); len(in) != 1 || in[0].kind != jobTrash || in[0].state != jobDone {
 				t.Errorf("jobs %+v", in)
@@ -144,8 +144,8 @@ func TestTrashAsksOnlyForALargeBatch(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 || len(m.leftPane.selected) != 0 || len(m.errLog) != 0 {
 		t.Fatalf("%d left, selection %d, log %+v", len(entries), len(m.leftPane.selected), m.errLog)
 	}
-	if len(m.lastTrash) != trashAskAbove+1 {
-		t.Errorf("last trash holds %d", len(m.lastTrash))
+	if got := lastTrashed(m); len(got) != trashAskAbove+1 {
+		t.Errorf("last trash holds %d", len(got))
 	}
 }
 
@@ -832,13 +832,13 @@ func TestTrashKeyAcrossRealDevices(t *testing.T) {
 	}
 	writeFiles(t, dir, "data", "f")
 	m := send(t, cursorTo(t, newTestModel(t, dir, dir), "f"), trashKey)
-	if len(m.lastTrash) != 1 {
+	if len(lastTrashed(m)) != 1 {
 		if c, ok := top(m).(confirmModal); ok {
 			t.Skipf("%s has no usable trash: %s", topDir, c.prompt)
 		}
 		t.Fatalf("log %+v", m.errLog)
 	}
-	it := m.lastTrash[0]
+	it := lastTrashed(m)[0]
 	t.Cleanup(func() { _ = os.Remove(it.filesPath()); _ = os.Remove(it.infoPath()) })
 	if it.trashDir != own || readFile(t, it.filesPath()) != "data" {
 		t.Errorf("trashed to %+v, want %s", it, own)
