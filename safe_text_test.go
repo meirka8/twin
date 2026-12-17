@@ -154,6 +154,33 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		screen("info of "+name, send(t, m, ctrlL))
 		screen("delete prompt for "+name, send(t, m, delKey))
 		screen("conflict prompt for "+name, send(t, m, alt('c')))
+		one := m
+		one.leftPane.selected = map[string]fileID{} // The cursor's file alone: a selection could hold the link
+		two := one                                  // The cursor's file and another one, selected
+		two.leftPane.selected = map[string]fileID{}
+		other := false
+		for _, f := range two.leftPane.files {
+			if !f.IsParent && !f.IsSymlink && (f.Name == name || !other) {
+				two.leftPane.selected[f.Path] = f.ID
+				other = other || f.Name != name
+			}
+		}
+		for _, d := range []struct {
+			what   string
+			m      model
+			opened func(modal) bool
+		}{
+			{"permissions dialog", runAction(t, one, "chmod"), func(md modal) bool { _, ok := md.(chmodModal); return ok }},
+			{"owner dialog", runAction(t, one, "chown"), func(md modal) bool { _, ok := md.(chownModal); return ok }},
+			{"symlink prompt", runAction(t, one, "symlink"), func(md modal) bool { _, ok := md.(inputModal); return ok }},
+			{"hard link question", runAction(t, two, "hardlink"),
+				func(md modal) bool { _, ok := md.(confirmModal); return ok }},
+		} {
+			if !d.opened(top(d.m)) {
+				t.Fatalf("%s for %q: %T opened, log %q", d.what, name, top(d.m), logText(d.m))
+			}
+			screen(d.what+" for "+name, d.m)
+		}
 		mod := m
 		mod.reportError(errors.New("open " + filepath.Join(src, name) + ": permission denied"))
 		screen("toast about "+name, mod)

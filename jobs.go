@@ -69,6 +69,9 @@ const (
 	jobTrash
 	jobRestore // Out of the trash
 	jobCount   // Counts what an operation would act on, before it asks: Empty Trash
+	jobChmod   // Permissions (attrs.go)
+	jobChown   // Owner (attrs.go)
+	jobLink    // Symlinks or hard links (links.go)
 )
 
 func (k jobKind) String() string {
@@ -83,6 +86,12 @@ func (k jobKind) String() string {
 		return "restore"
 	case jobCount:
 		return "count"
+	case jobChmod:
+		return "chmod"
+	case jobChown:
+		return "chown"
+	case jobLink:
+		return "link"
 	default:
 		return "delete"
 	}

@@ -526,6 +526,53 @@ func TestGoldenLocal(t *testing.T) {
 		})
 	}
 
+	// Permissions and Owner (palette only): on a file, on two files of different modes,
+	// recursive on a folder with the files' grid shown, and in a tiny terminal.
+	for _, tt := range []struct {
+		name, action  string
+		width, height int
+		select_       []string // Selected, else the cursor on the first
+		keys          []tea.Msg
+	}{
+		{name: "chmod_dialog", action: "chmod", width: 80, height: 24, select_: []string{"a.txt"}},
+		{name: "chmod_dialog_mixed", action: "chmod", width: 80, height: 24, select_: []string{"a.txt", "run.sh"}},
+		{name: "chmod_dialog_recursive", action: "chmod", width: 80, height: 24, select_: []string{"photos"}, keys: []tea.Msg{key('r'), press(tea.KeyTab)}},
+		{name: "chmod_dialog_tiny", action: "chmod", width: 20, height: 5, select_: []string{"a.txt"}},
+		{name: "chown_dialog", action: "chown", width: 80, height: 24, select_: []string{"photos"}},
+		{name: "chown_dialog_tiny", action: "chown", width: 20, height: 5, select_: []string{"photos"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := longTempDir(t)
+			mkdirs(t, base, "src/photos", "dst")
+			srcDir := filepath.Join(base, "src")
+			writeFiles(t, srcDir, "text", "a.txt", "run.sh")
+			fixLocal(t, base)
+			if err := os.Chmod(filepath.Join(srcDir, "run.sh"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			m := newTestModel(t, srcDir, filepath.Join(base, "dst"))
+			m.home = filepath.Dir(base)
+			m = send(t, m, tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
+			if len(tt.select_) == 1 {
+				m = cursorTo(t, m, tt.select_[0])
+			} else {
+				for _, name := range tt.select_ {
+					m = send(t, cursorTo(t, m, name), press(tea.KeyInsert))
+				}
+			}
+			m = runAction(t, m, tt.action)
+			for _, msg := range tt.keys {
+				m = send(t, m, msg)
+			}
+			switch top(m).(type) {
+			case chmodModal, chownModal:
+			default:
+				t.Fatalf("no dialog, got %T; log %q", top(m), logText(m))
+			}
+			golden.RequireEqual(t, frame(m))
+		})
+	}
+
 	t.Run("mkdir_prompt", func(t *testing.T) {
 		base := longTempDir(t)
 		mkdirs(t, base, "work/sub")

@@ -5,8 +5,8 @@
 │ Hidden Files                   Alt+. ││                                      │
 │ Empty Trash                          ││                                      │
 │ Unselect Group                     - ││                                      │
-│ Undo                          Ctrl+Z ││                                      │
 │ Select                        Insert ││                                      │
+│ Undo                          Ctrl+Z ││                                      │
 │ Close Tab                     Ctrl+W ││                                      │
 │ Select and Size                Space ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
@@ -14,9 +14,9 @@
 │ Edit                        Alt+E F4 ││                                      │
 │ Brief/Full                     Alt+T ││                                      │
 │ Next Tab           Ctrl+Tab Alt+PgDn ││                                      │
+│ Symlink                              ││                                      │
 │ Size All Folders                     ││                                      │
 │ Info                          Ctrl+L ││                                      │
-│ Quick View                    Ctrl+Q ││                                      │
 │ Delete needs selected files, or a    ││                                      │
 │ file or folder under the cursor.     ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
