@@ -42,6 +42,8 @@ type config struct {
 	History historyConfig `toml:"history"`
 	// Preview sets what the viewer (F3) and quick view do with a file; see preview.go.
 	Preview previewConfig `toml:"preview"`
+	// Shell sets the shell Ctrl+O runs; see shell.go.
+	Shell shellConfig `toml:"shell"`
 }
 
 // previewConfig is the [preview] section.
@@ -182,7 +184,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), c.Preview.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), c.Preview.check(), c.Shell.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil

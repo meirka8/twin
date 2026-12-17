@@ -140,9 +140,10 @@ type programExitedMsg struct {
 	ran    bool
 	paneID int    // The pane to put the cursor on focus, or noPane
 	focus  string // A path, or "" for where the cursor is
-	// shown: the program's exit status was shown in the terminal already (the user menu's
-	// pause), so a failing status goes to the log without a toast.
+	// shown: a failing exit status goes to the log without a toast: it was shown already
+	// (the user menu's pause) or is the status of whatever the user typed last (Shell).
 	shown bool
+	note  string // Shown when Twin returns, if no error is (see runOptions.note)
 }
 
 func (msg programExitedMsg) apply(m *model) tea.Cmd {
@@ -153,6 +154,9 @@ func (msg programExitedMsg) apply(m *model) tea.Cmd {
 		m.logNotice(msg.err.Error())
 	} else {
 		cmds = append(cmds, m.reportError(msg.err))
+	}
+	if msg.note != "" { // An error toast, if any, hides it
+		cmds = append(cmds, m.notify(msg.note))
 	}
 	if msg.ran {
 		for _, p := range m.panes() {
@@ -177,10 +181,12 @@ func runInTerminal(what string, argv []string, dir string, paneID int, focus str
 // runOptions are what runWith may change about how a program runs in Twin's terminal.
 type runOptions struct {
 	env   []string // The program's environment; nil for Twin's
-	shown bool     // It shows its own exit status before it returns (see programExitedMsg.shown)
+	shown bool     // A failing exit status is only logged (see programExitedMsg.shown)
 	// tooBig, if set, is what a failure to start for too long an argument list (E2BIG)
 	// says, after what.
 	tooBig string
+	// note is what the status bar says when Twin returns from a program that ran.
+	note string
 }
 
 // runWith is runInTerminal with opts.
@@ -198,7 +204,7 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 		case err != nil:
 			err = fmt.Errorf("%s: %s: %w", what, argv[0], err)
 		}
-		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus, shown: opts.shown}
+		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus, shown: opts.shown, note: opts.note}
 	})()
 }
 

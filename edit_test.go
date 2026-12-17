@@ -12,10 +12,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// execCall is a program Twin ran in its terminal: its arguments and directory.
+// execCall is a program Twin ran in its terminal: its arguments, directory and
+// environment (nil for Twin's).
 type execCall struct {
 	args []string
 	dir  string
+	env  []string
 }
 
 // stubExec makes the programs Twin runs in its terminal call run instead of taking over
@@ -26,7 +28,7 @@ func stubExec(t *testing.T, run func(c *exec.Cmd) error) *[]execCall {
 	old := execProcess
 	execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
 		return func() tea.Msg {
-			calls = append(calls, execCall{args: slices.Clone(c.Args), dir: c.Dir})
+			calls = append(calls, execCall{args: slices.Clone(c.Args), dir: c.Dir, env: slices.Clone(c.Env)})
 			var err error
 			if run != nil {
 				err = run(c)
