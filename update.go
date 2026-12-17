@@ -89,7 +89,7 @@ func (m model) route(msg tea.Msg) (model, tea.Cmd) {
 		return m, cmd
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
-		return m, nil
+		return m, m.refitViewers()
 	case tea.ColorProfileMsg, tea.BackgroundColorMsg:
 		m.setTerminalColors(msg)
 		return m, nil

@@ -96,16 +96,21 @@ type helpSection struct {
 	entries []helpEntry
 }
 
-// helpSections is the content of the help screen: the pane's keys, then the actions by
-// group. An action with no key is listed too, since the palette runs it; one whose group is
-// not in helpGroups comes under "Other", last.
+// helpSections is the content of the help screen: the pane's keys, the viewer's keys
+// (viewerKeys), then the actions by group. An action with no key is listed too, since the
+// palette runs it; one whose group is not in helpGroups comes under "Other", after the
+// other groups.
 func (m *model) helpSections() []helpSection {
 	nav := helpSection{title: "In a pane"}
 	for _, k := range paneKeys {
 		nav.entries = append(nav.entries, helpEntry{keys: keyLabel(k), text: paneKeyHelp[k]})
 	}
 	nav.entries = append(nav.entries, helpEntry{keys: "Type", text: typingHelp})
-	sections := []helpSection{nav}
+	viewer := helpSection{title: "In the viewer and quick view"}
+	for _, k := range viewerKeys {
+		viewer.entries = append(viewer.entries, helpEntry{keys: k.keys, text: k.help})
+	}
+	sections := []helpSection{nav, viewer}
 
 	groups := append(helpGroups[:len(helpGroups):len(helpGroups)], "Other")
 	for _, g := range groups {
