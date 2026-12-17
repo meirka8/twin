@@ -159,12 +159,8 @@ copy = ["ctrl+k", "Ctrl+k"]`, "listed twice"},
 quit = []`, "quit must keep a key"},
 		{"quit's keys taken", `[keys]
 copy = ["alt+q", "f10", "ctrl+c"]`, "quit must keep a key"},
-		{"quit on a key that types", `[keys]
-quit = ["shift+q"]`, "Q types into the quick search"},
-		{"space", `[keys]
-select = ["space"]`, "space types into the quick search"},
-		{"a keypad key that types", `[keys]
-copy = ["plus"]`, "plus types into the quick search"},
+		{"a range key of the pane", `[keys]
+select = ["shift+down"]`, "shift+down moves around the pane"},
 		{"a key of the pane", `[keys]
 preview = ["Enter"]`, "enter moves around the pane"},
 		{"unknown key name", `[keys]

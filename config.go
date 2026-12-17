@@ -201,7 +201,10 @@ var renamedActions = map[string]string{
 // actions returns the default actions with the keys c gives them. An action c names gets
 // exactly the keys it lists, none for an empty list, and any other action that has one of
 // those keys by default loses it. A mistake anywhere returns an error and no actions, so
-// that the keys never end up half changed.
+// that the keys never end up half changed. The keys of the pane (paneKeys) stay its own. A
+// key that types (typesText), such as + or a letter, may run an action: it does only while
+// the quick search is empty, and types into the search once it has text (see runKey), so a
+// name cannot start with it.
 func (c config) actions() ([]action, error) {
 	actions := defaultActions()
 	var errs []error
@@ -223,8 +226,6 @@ func (c config) actions() ([]action, error) {
 				errs = append(errs, fmt.Errorf("keys.%s: %w", name, err))
 			case slices.Contains(paneKeys, k):
 				errs = append(errs, fmt.Errorf("keys.%s: %s moves around the pane, so it cannot run an action yet", name, k))
-			case typesText(k):
-				errs = append(errs, fmt.Errorf("keys.%s: %s types into the quick search, so it cannot run an action", name, k))
 			case ok && other == name:
 				errs = append(errs, fmt.Errorf("keys.%s: %s is listed twice", name, k))
 			case ok:
@@ -268,6 +269,35 @@ var keyNames = keyNamesOf(
 // keypadText are the names of the keypad keys that type a character, such as "plus": on its
 // own, such a key types into the quick search.
 var keypadText = keyNamesOf(codes(tea.KeyKpEqual, tea.KeyKpSep))
+
+// keypadChars are the characters the keypad keys type. A terminal in application keypad
+// mode sends such a key without its text ("\eOk" for +), and Kitty may too: keypadKey gives
+// it the text, so that keypad + selects and types as + does, and normalizeKey spells a
+// keypad key's name ("plus") as its character, which is how a key press then reads.
+var keypadChars = map[rune]string{
+	tea.KeyKpEqual: "=", tea.KeyKpMultiply: "*", tea.KeyKpPlus: "+", tea.KeyKpComma: ",",
+	tea.KeyKpMinus: "-", tea.KeyKpDecimal: ".", tea.KeyKpDivide: "/",
+	tea.KeyKp0: "0", tea.KeyKp1: "1", tea.KeyKp2: "2", tea.KeyKp3: "3", tea.KeyKp4: "4",
+	tea.KeyKp5: "5", tea.KeyKp6: "6", tea.KeyKp7: "7", tea.KeyKp8: "8", tea.KeyKp9: "9",
+}
+
+// keypadCharOf is keypadChars by the key's name: "plus" is "+".
+var keypadCharOf = func() map[string]string {
+	byName := make(map[string]string)
+	for code, char := range keypadChars {
+		byName[tea.Key{Code: code}.Keystroke()] = char
+	}
+	return byName
+}()
+
+// keypadKey gives a keypad key that came without its text, and without a modifier other
+// than Shift, the character it types.
+func keypadKey(key tea.KeyPressMsg) tea.KeyPressMsg {
+	if char, ok := keypadChars[key.Code]; ok && key.Text == "" && key.Mod&^tea.ModShift == 0 {
+		key.Text = char
+	}
+	return key
+}
 
 // codes returns the key codes from first to last.
 func codes(first, last rune) []rune {
@@ -324,6 +354,9 @@ func normalizeKey(key string) (string, error) {
 		name = strings.ToLower(name)
 		if !keyNames[name] {
 			return "", fmt.Errorf("unknown key %q in %q; the names of keys are listed in DOCUMENTATION.md", name, key)
+		}
+		if char, ok := keypadCharOf[name]; ok && (len(given) == 0 || slices.Equal(given, []string{"shift"})) {
+			return char, nil // A keypad key on its own reads as the character it types
 		}
 	case len(given) > 0 && r > unicode.MaxASCII:
 		return "", fmt.Errorf("%q: Alt and Ctrl shortcuts are read by the key's place on a US layout, so write the Latin letter on that key", key)

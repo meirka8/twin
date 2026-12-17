@@ -428,6 +428,7 @@ func (p *pane) arrange() {
 		p.cursor = max(slices.IndexFunc(p.files, func(f file) bool { return !f.IsParent }), 0)
 	}
 	p.cursor = clampIndex(p.cursor, len(p.files))
+	p.keepSearch(at.Path) // The entry searched for may be hidden now
 	p.viewportY = min(p.viewportY, p.cursor)
 	p.followCursor()
 }

@@ -3,16 +3,16 @@
 │                                      ││ 2025                          -   2d │
 │ Copy                        Alt+C F5 ││ notes.txt                    10   2d │
 │ Copy Path                      Alt+P ││                                      │
+│ Select Same as Other Pane            ││                                      │
+│ Select Group                       + ││                                      │
+│ Unselect Group                     - ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
 │ Open in Other                  Alt+O ││                                      │
 │ Sync Panes                     Alt+I ││                                      │
+│ Invert Selection                   * ││                                      │
 │ Filter                        Ctrl+F ││                                      │
 │ Brief/Full                     Alt+T ││                                      │
-│                                      ││                                      │
-│                                      ││                                      │
-│                                      ││                                      │
-│                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
