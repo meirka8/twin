@@ -160,6 +160,7 @@ action as in the last column.
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
 | `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
 | `Shift+F8` `Shift+Delete` | | Delete permanently, after asking | `delete_permanently` |
+| `Ctrl+Z` | | Undo the last move, trash or new folder, after asking | `undo` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
 | `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
 | `Alt+F` | | Favorites and drives | `favorites` |
@@ -397,7 +398,7 @@ selected again. Because the panel comes up by itself, a key counts only after 0.
 keystroke, and then only 0.2 s after the one before, so typing or a held key never answers it.
 
 Trash jobs into the same trash run one after another, and wait behind any job that touches that
-trash. Undo is not there yet.
+trash. [Undo](#undo) puts trashed items back.
 
 ### Delete permanently
 
@@ -415,6 +416,28 @@ inside a deleted directory goes up to the nearest one that is left.
 
 Shift+F8 needs a terminal that reports Shift with a function key. The Linux console and rxvt
 send F20 for it, which Twin cannot tell from F20. Shift+Delete works everywhere.
+
+### Undo
+
+Ctrl+Z undoes the last move, trash or new folder, after asking, for example `Undo: move 3 items
+back to /x? (y/n)`. Twin keeps the last 50 of these. With nothing to undo it says `Nothing to
+undo`. While a move, trash or undo job is still running it says `Undo waits until this is over:
+TITLE`, since the operation that job will record is not on the stack yet. A copy, a permanent
+delete and an undo itself cannot be undone, and there is no redo.
+
+Undo runs as a [job](#jobs) and checks each item again right before it acts on it:
+
+- What is at the place the operation left must still be the file it put there. An item that was
+  replaced or changed since stays where it is.
+- A moved item goes back only into the folder it came from. If that folder is gone, is a
+  different folder now, or has become a link, the item is not moved back.
+- Nothing at the original place is ever overwritten. If something is there now, the item stays.
+- A new folder is removed only while it is the same folder and empty.
+
+An item that fails a check stays where it is, is a line in the error log, and the others are
+still undone. The prompt says what cannot be put back: files a move overwrote are gone, and
+folders a move merged into existing ones are not undone. Undoing a move across devices is a full
+move job, copied and verified like any other move.
 
 ### Jobs
 
@@ -738,7 +761,7 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
-- There is no undo and no trash browser yet: a trashed file is restored by hand from `Trash/files`, with its `.trashinfo` in `Trash/info`.
+- There is no trash browser yet: a trashed file that Undo no longer offers is restored by hand from `Trash/files`, with its `.trashinfo` in `Trash/info`.
 - The time taken of a job in the jobs panel includes the time it was paused.
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
@@ -796,6 +819,7 @@ the list showing.
 | `jobs.go`, `jobpaths.go` | The job manager: queue, progress, cancel; which paths two jobs share |
 | `delete.go`, `mount.go` | The delete engine; telling mount points apart |
 | `trash.go` | The freedesktop trash: finding the right trash, moving items into it |
+| `undo.go` | The undo stack and the jobs that put a move, a trash or a new folder back |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
 | `state.go` | Saving and reading the state: favorites and the right pane's directory |

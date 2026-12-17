@@ -148,6 +148,9 @@ type jobSpec struct {
 	work func(ctx context.Context, prog progress) (result, error)
 	// skipped is the result of a job cancelled before it started, with err saying so.
 	skipped func(err error) result
+	// undoWait: the job's result pushes an undo entry (a move, a trash), or the job undoes
+	// one. Undo waits until its result is in (see undo.go).
+	undoWait bool
 }
 
 // job is a job in the manager. The fields under jobManager.mu are marked; the counters are
@@ -733,13 +736,20 @@ type jobDoneMsg struct {
 	res result // What the job did, for the panes and the log
 }
 
-// apply reports the job's errors and reloads the panes, through its result.
-func (msg jobDoneMsg) apply(m *model) tea.Cmd { return msg.res.apply(m) }
+// apply reports the job's errors and reloads the panes, through its result, and ends
+// Undo's wait for it, in the same update as its result pushes its undo entry.
+func (msg jobDoneMsg) apply(m *model) tea.Cmd {
+	m.undo.done(msg.id)
+	return msg.res.apply(m)
+}
 
 // startJob adds a job and returns the commands that run it and, if none is out, the
 // subscription to the progress. The job's command comes first.
 func (m *model) startJob(spec jobSpec) tea.Cmd {
-	_, run := m.jobs.add(spec)
+	j, run := m.jobs.add(spec)
+	if spec.undoWait {
+		m.undo.wait(j.id, spec.title)
+	}
 	return tea.Batch(run, m.jobs.listen())
 }
 
@@ -764,16 +774,17 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, m
 		kind = jobMove
 	}
 	return jobSpec{
-		kind:  kind,
-		title: fmt.Sprintf("%s %s to %s", transferAction(move), countItems(files), destDir),
-		dest:  destDir,
-		paths: paths,
+		kind:     kind,
+		title:    fmt.Sprintf("%s %s to %s", transferAction(move), countItems(files), destDir),
+		dest:     destDir,
+		paths:    paths,
+		undoWait: move,
 		work: func(ctx context.Context, prog progress) (result, error) {
 			if err := localOnly(transferAction(move), src, dst); err != nil {
 				return fileOperationMsg{err: err}, err
 			}
-			err := transferFiles(ctx, items, destDir, move, prog)
-			return fileOperationMsg{err: err}, err
+			res, err := transferBatch(ctx, items, destDir, move, prog)
+			return fileOperationMsg{err: err, move: move, placed: res.placed, merged: res.merged}, err
 		},
 		skipped: func(err error) result { return fileOperationMsg{err: err} },
 	}
@@ -811,10 +822,11 @@ func trashJob(src Source, dir string, files []file) jobSpec {
 		paths = append(paths, f.Path)
 	}
 	return jobSpec{
-		kind:  jobTrash,
-		title: fmt.Sprintf("Trash %s in %s", countItems(files), dir),
-		dest:  dir,
-		paths: paths,
+		kind:     jobTrash,
+		title:    fmt.Sprintf("Trash %s in %s", countItems(files), dir),
+		dest:     dir,
+		paths:    paths,
+		undoWait: true,
 		morePaths: func() []string {
 			if localOnly("Trash", src) != nil {
 				return nil // Nothing is trashed: the work refuses
@@ -853,15 +865,15 @@ type trashDoneMsg struct {
 	err        error // One line per other file not trashed, or the cancel
 }
 
-// apply keeps the batch for undo, drops the trashed files from both selections and reloads
+// apply puts the batch on the undo stack, drops the trashed files from both selections and reloads
 // the panes, as a delete does (see fileDeletedMsg.apply), and reports the errors, with a
 // toast. Then the files the trash could not take are logged as notices and, unless the job
 // was cancelled, offered for a permanent delete in one asyncConfirm: confirming deletes
 // exactly those, as a delete job, which checks again that each is still the file listed;
 // dismissing it selects them again where they are shown.
 func (msg trashDoneMsg) apply(m *model) tea.Cmd {
-	if len(msg.trashed) > 0 {
-		m.lastTrash = msg.trashed
+	if len(msg.trashed) > 0 && localOnly("Trash", msg.source) == nil {
+		m.undo.push(trashUndo(msg.trashed))
 	}
 	deleted := make(map[string]struct{}, len(msg.trashed))
 	for _, it := range msg.trashed {

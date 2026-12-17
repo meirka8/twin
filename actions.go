@@ -51,6 +51,7 @@ func defaultActions() []action {
 		{name: "mkdir", title: "MkDir", help: "Create a folder in the active pane", group: groupFiles, keys: []string{"alt+n", "f7"}, run: (*model).newFolder},
 		{name: "trash", title: "Trash", help: fmt.Sprintf("Move to the trash; asks first for more than %d items", trashAskAbove), group: groupFiles, keys: []string{"alt+d", "f8", "delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).trashTargets},
 		{name: "delete_permanently", title: "Delete", help: "Delete permanently, after asking", group: groupFiles, keys: []string{"shift+f8", "shift+delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).deleteTargets},
+		{name: "undo", title: "Undo", help: "Undo the last move, trash or new folder, after asking", group: groupFiles, keys: []string{"ctrl+z"}, run: (*model).undoLast},
 		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", group: groupFiles, keys: []string{"alt+p"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).copyPath},
 		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", group: groupFiles, keys: []string{"insert"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).toggleSelection},
 		{name: "favorites", title: "Favorites", help: "Favorites and drives", group: groupPlaces, keys: []string{"alt+f"}, run: (*model).openFavorites},

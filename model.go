@@ -181,8 +181,6 @@ type model struct {
 	startErr    error     // From reading the config and the state; Init reports it
 
 	jobs *jobManager // Copies, moves, deletes and trashes, queued and running; see jobs.go
-	// lastTrash is what the last trash job to finish put in the trash, for undo.
-	lastTrash []trashedItem
 	// What the job strip and the jobs panel show (see view_jobs.go): the jobs as Update last
 	// saw them, at jobsAt, and the finished jobs the strip shows for a moment (jobFlashes,
 	// by id). syncJobs sets them after every message, so that View draws what the layout
@@ -190,6 +188,8 @@ type model struct {
 	jobList    []jobInfo
 	jobsAt     time.Time
 	jobFlashes []int
+	// undo holds the operations Ctrl+Z can put back, the last one on top; see undo.go.
+	undo undoStack
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,

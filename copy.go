@@ -240,13 +240,52 @@ var errIncomplete = errors.New("not all of it was transferred")
 // returns one error line per file that was not transferred. Cancelling ctx stops it within
 // a chunk of a file; see the top of this file for what a partial batch leaves.
 func transferFiles(ctx context.Context, items []transferItem, destDir string, move bool, prog progress) error {
+	_, err := transferBatch(ctx, items, destDir, move, prog)
+	return err
+}
+
+// placedItem is an item of a batch that went through whole, as the batch left it: where
+// it was, where it is now, and the identity of what the batch put there. Undo moves a
+// moved item back only while what is at dst is still id.
+type placedItem struct {
+	src, dst string
+	// id is what is at dst as the batch left it (its change time included): for a move on
+	// one filesystem the source itself, renamed; across filesystems, and for a copy, the copy.
+	id fileID
+	// replaced: the user chose to overwrite what was at dst. Undoing the item does not bring
+	// that back.
+	replaced bool
+	// srcDir is the identity of the folder src was in, as the move found it (its symlink
+	// followed, if it is one, which srcDirLink says): undo moves the item back only into
+	// that same folder, never into one put at its path since, nor through a link put there.
+	srcDir     fileID
+	srcDirLink bool
+	// pending is the index in copier.pending of the journal of an item moved across
+	// filesystems, which is done only once its sources are removed; -1 for the others.
+	pending int
+}
+
+// batchResult is what a batch did, besides its errors (see transferBatch).
+type batchResult struct {
+	// placed are the items that went through whole, in the order of the batch: for a move,
+	// only the items that are now entirely at their destination and gone from the source
+	// (an item moved across filesystems whose source, or part of it, was kept is not one).
+	placed []placedItem
+	// merged counts the directories of a move merged into existing ones, in whole or in
+	// part: not one item any more but their entries mixed with what was there, so never
+	// in placed.
+	merged int
+}
+
+// transferBatch is transferFiles, and also returns what went through (see batchResult).
+func transferBatch(ctx context.Context, items []transferItem, destDir string, move bool, prog progress) (batchResult, error) {
 	c := &copier{ctx: ctx, prog: prog}
 	counts, err := checkSpace(ctx, items, destDir, move)
 	if isCancel(err) {
 		c.cancelled(move, 0, len(items))
-		return errors.Join(c.errs...)
+		return batchResult{}, errors.Join(c.errs...)
 	} else if err != nil {
-		return err
+		return batchResult{}, err
 	}
 	var total treeCount
 	for _, n := range counts {
@@ -278,10 +317,15 @@ func transferFiles(ctx context.Context, items []transferItem, destDir string, mo
 		}
 		t := target{replace: it.replace, id: it.dstID, ifOlder: it.ifOlder, srcMtime: src.ModTime}
 		var err error
+		c.merged = false
+		pendingBefore := len(c.pending)
 		if move {
 			err = c.moveFile(src.Path, dst, src.Name, t, &counts[i])
 		} else {
 			err = c.copyEntry(src.Path, dst, src.Name, t)
+		}
+		if c.merged {
+			c.mergedCount++
 		}
 		if isCancel(err) {
 			if err != ctx.Err() {
@@ -292,6 +336,7 @@ func transferFiles(ctx context.Context, items []transferItem, destDir string, mo
 		}
 		switch {
 		case err == nil:
+			c.place(src, dst, it.replace, move, pendingBefore)
 		case errors.Is(err, errIncomplete):
 			if move {
 				c.errs = append(c.errs, fmt.Errorf("%s: not all of it could be moved; what was not is still in the source", src.Name))
@@ -301,7 +346,56 @@ func transferFiles(ctx context.Context, items []transferItem, destDir string, mo
 		}
 	}
 	c.finishMoves()
-	return errors.Join(c.errs...)
+	return batchResult{placed: c.placedItems(), merged: c.mergedCount}, errors.Join(c.errs...)
+}
+
+// place records that src went through whole to dst; pendingBefore is how many journals
+// were pending before it. It records nothing for a directory merged into an existing one,
+// nor when what is at dst now is not what the item put there (another program was
+// quicker), which undo would then take for it.
+func (c *copier) place(src file, dst string, replaced, move bool, pendingBefore int) {
+	if c.merged {
+		return
+	}
+	now := localID(dst, false)
+	if !now.known() {
+		return
+	}
+	p := placedItem{src: src.Path, dst: dst, id: now, replaced: replaced, pending: -1}
+	if move {
+		dir := filepath.Dir(src.Path)
+		info, err := os.Lstat(dir)
+		p.srcDirLink = err == nil && info.Mode()&fs.ModeSymlink != 0
+		if p.srcDir = localID(dir, true); !p.srcDir.known() {
+			return // Undo could not tell the folder is the same: it would refuse
+		}
+	}
+	switch {
+	case move && len(c.pending) > pendingBefore: // Copied across filesystems: one journal
+		if j := c.pending[pendingBefore]; len(j) == 0 || !j[0].placed.id.same(now) {
+			return
+		}
+		p.pending = pendingBefore
+	case move: // Renamed: the source's own inode
+		if src.ID.known() && !src.ID.same(now) {
+			return
+		}
+	}
+	c.placed = append(c.placed, p)
+}
+
+// placedItems returns the items recorded by place that are done: those moved across
+// filesystems only if finishMoves removed all of their sources.
+func (c *copier) placedItems() []placedItem {
+	var done []placedItem
+	for _, p := range c.placed {
+		if p.pending >= 0 && (p.pending >= len(c.sourcesGone) || !c.sourcesGone[p.pending]) {
+			continue
+		}
+		p.pending = -1
+		done = append(done, p)
+	}
+	return done
 }
 
 // copier runs one batch through the tree: its context and progress, the failures so far,
@@ -323,6 +417,14 @@ type copier struct {
 	// filesystems, by device, opened before the first copy into each; finishMoves syncs and
 	// closes them.
 	flushers map[uint64]*os.File
+
+	// placed are the items that went through, as place records them; merged says the item
+	// being moved was merged into an existing directory, and sourcesGone, set by
+	// finishMoves, whether each pending journal's sources were all removed.
+	placed      []placedItem
+	merged      bool
+	mergedCount int
+	sourcesGone []bool
 }
 
 // copied is an entry copied while moving an item across filesystems, or (with dst empty)
@@ -905,6 +1007,7 @@ func (c *copier) moveFile(src, dst, name string, t target, count *treeCount) err
 // It goes on after an entry fails; what failed stays in src. Once every entry is moved,
 // src is removed with the sources of the batch (see finishMoves), if it is empty by then.
 func (c *copier) mergeDir(src, dst, name string) error {
+	c.merged = true // Not one item any more, even in part: see transferBatch
 	mount, err := mountOfPath(src)
 	if err != nil {
 		return err
@@ -1026,7 +1129,7 @@ func (c *copier) finishMoves() {
 			return
 		}
 	}
-	c.removeSources(c.pending)
+	c.sourcesGone = c.removeSources(c.pending)
 }
 
 // unlocked makes directories owner-writable so that their entries can be removed, and
@@ -1120,8 +1223,9 @@ func (c *copier) rollback(journals [][]copied) {
 // file or link only if it is still exactly as it was copied, a directory only if it is
 // empty by then. A read-only source directory is made writable right before its entries
 // go, and gets its mode back if it is kept. Each source kept is a line of the batch's
-// errors; a directory kept only because something in it was is not another line.
-func (c *copier) removeSources(journals [][]copied) {
+// errors; a directory kept only because something in it was is not another line. It
+// reports, for each journal, whether every source in it was removed.
+func (c *copier) removeSources(journals [][]copied) (gone []bool) {
 	journaled := make(map[string]bool)
 	for _, j := range journals {
 		for _, e := range j {
@@ -1133,7 +1237,7 @@ func (c *copier) removeSources(journals [][]copied) {
 	dirs := make(unlocked)
 	defer dirs.restore()
 	holdsKept := make(map[string]bool) // Directories with an entry that is kept
-	keep := func(e copied, err error) {
+	report := func(e copied, err error) {
 		holdsKept[filepath.Dir(e.src)] = true
 		if e.dir && holdsKept[e.src] && errors.Is(err, unix.ENOTEMPTY) {
 			return // What is in it was reported
@@ -1142,7 +1246,13 @@ func (c *copier) removeSources(journals [][]copied) {
 	}
 	kinds := make(fsKinds)
 	removed := make(map[[2]uint64]bool) // Device and inode of the sources removed
-	for _, j := range journals {
+	gone = make([]bool, len(journals))
+	for i, j := range journals {
+		allGone := true
+		keep := func(e copied, err error) {
+			allGone = false
+			report(e, err)
+		}
 		for _, e := range slices.Backward(j) {
 			if parent := filepath.Dir(e.src); journaled[parent] {
 				dirs.open(parent)
@@ -1172,7 +1282,9 @@ func (c *copier) removeSources(journals [][]copied) {
 			}
 			removed[inode] = true
 		}
+		gone[i] = allGone
 	}
+	return gone
 }
 
 // statfs is statfs(2); tests swap it to simulate a full destination.

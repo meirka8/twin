@@ -172,7 +172,7 @@ responsibility rather than by feature:
   the check right before an operation and adds the change time when a birth time is missing.
   `checkFolderName` validates a name typed for MkDir.
 - `copy.go` — the copy engine; its header comment states what a failed or cancelled batch
-  leaves. `transferFiles(ctx, items, destDir, move, prog)` runs a planned batch: each file goes
+  leaves. `transferFiles(ctx, items, destDir, move, prog)` runs a planned batch (`transferBatch` is the same and also returns a `batchResult`: `placed`, the `placedItem`s (src, dst, id, replaced, srcDir, srcDirLink) that went through whole, and `merged`, the directories merged into existing ones, which undo cannot take apart): each file goes
   to a `.twin-copy-*` temp file and `place` renames it in; `checkTarget` re-checks the
   destination (free: nothing may have appeared; approved overwrite: still the planned `fileID`,
   also its change time, so an entry added to or removed from a folder refuses it; `ifOlder`: the
@@ -186,6 +186,16 @@ responsibility rather than by feature:
   within 2 s on `looseFS` types: vfat, exfat, FUSE, from `fsType`). `freeBytes` backs the
   free-space check, `ignoringEINTR` wraps syscalls that signals interrupt. A move or
   copy never walks into a mount point inside a source tree (`onMount`, `mount.go`).
+- `undo.go` — Ctrl+Z (the header comment has the rules). `m.undo` is an `undoStack` (replaces
+  `m.lastTrash`): `entries` bounded by `maxUndo` (50), `waits` for `undoWait`. An `undoEntry` is
+  data (`kind` `undoMove`, `undoTrash` or `undoMkdir`, `what`, `caveat` and the items) and
+  `job()` makes the inverse `jobSpec`. An operation pushes its entry from its result's `apply`
+  (`moveUndo` in `fileOperationMsg`, `trashUndo`, `mkdirUndo` in `folderCreatedMsg`); copy,
+  permanent delete and undo push nothing. Rename (4.4) pushes an `undoMove` with its own `what`.
+  `undoLast` asks, pops and runs the job. `moveBack` moves each item back with `transferBatch`
+  (`NOREPLACE`, one batch per source folder); `openOrigin` accepts the folder only if it is the one
+  the items left (`placedItem.srcDir`, `srcDirLink`); `placedFile` checks `placedItem.id`;
+  `removeNewFolder` is an identity check plus `rmdir`.
 - `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`)
   and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
   command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]
@@ -202,10 +212,12 @@ responsibility rather than by feature:
   `jobSpec.morePaths` adds paths that take reading the disk to know: a trash job reports the
   trash directories it may use (`trashPlaces`), so a delete of a trash, or of a folder holding
   one, waits for it, and trash jobs into one trash run one after another. `trashJob` reports
-  `trashDoneMsg`: `trashed` (kept in `m.lastTrash` for undo), and for items whose filesystem has
+  `trashDoneMsg`: `trashed` (pushed on `m.undo` as an `undoTrash` entry), and for items whose filesystem has
   no usable trash `noTrash` / `noTrashWhy` (`*noTrashError`s) / `noTrashErr`. `apply` opens the
   `asyncConfirm` "Delete for good?" for those, never for an ordinary error: only an
   `errNoTrashHere` (`errors.As` to `*noTrashError`) counts as no trash. Kept items are selected again.
+  `jobSpec.undoWait` marks a job that pushes an undo entry (move, trash) or undoes one: `startJob`
+  registers it with `m.undo.wait` and `jobDoneMsg.apply` ends the wait before the result pushes.
 - `jobpaths.go` — `resolveJobPaths` turns a job's paths into `jobPath`s: the real path with the
   directories' symlinks resolved, plus an identity chain (device and inode of the path or its
   nearest existing directory, and of each directory above it), so a bind mount, a hard link or
