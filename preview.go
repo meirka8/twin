@@ -102,6 +102,8 @@ type previewOptions struct {
 	raw, noWrap bool
 	// [preview] syntax = false and markdown = false.
 	noSyntax, noMarkdown bool
+	// noPrograms: [preview] programs is off, so no previewer runs a program (preview_tools.go)
+	noPrograms bool
 }
 
 // previewRequest is what a previewer makes a document of.
@@ -253,7 +255,8 @@ type previewStage struct {
 	doc  previewDoc
 	next func(ctx context.Context) (previewStage, error)
 	// transient marks a last stage that is a fallback for now (a renderer out of time, its
-	// slot busy): shown, never cached, so that the next request tries again.
+	// slot busy) or a note on the machine rather than the file (a program to install, a
+	// setting that is off): shown, never cached, so that the next request tries again.
 	transient bool
 }
 
@@ -308,7 +311,8 @@ func registerExts(kind previewKind, exts ...string) {
 }
 
 // registerMIMEs sends files whose start mimetype detects as one of the types (or a type
-// below one) to kind. Call it from an init function.
+// below one) to kind; "audio/*" names every type of a family, below the types named in full.
+// Call it from an init function.
 func registerMIMEs(kind previewKind, types ...string) {
 	for _, t := range types {
 		if _, taken := kindsByMIME[t]; taken {
@@ -340,10 +344,18 @@ func detectKind(f file, head []byte) previewKind {
 		return k
 	}
 	if len(kindsByMIME) > 0 {
-		for t := mimetype.Detect(head); t != nil; t = t.Parent() {
+		detected := mimetype.Detect(head)
+		for t := detected; t != nil; t = t.Parent() {
 			base, _, _ := strings.Cut(t.String(), ";")
 			if k, ok := kindsByMIME[base]; ok {
 				return k
+			}
+		}
+		for t := detected; t != nil; t = t.Parent() {
+			if family, _, ok := strings.Cut(t.String(), "/"); ok {
+				if k, ok := kindsByMIME[family+"/*"]; ok {
+					return k
+				}
 			}
 		}
 	}

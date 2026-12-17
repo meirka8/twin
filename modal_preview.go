@@ -300,6 +300,7 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 	req.opts.raw, req.opts.noWrap = p.raw, p.noWrap
 	cfg := m.cfg.Preview.options()
 	req.opts.noSyntax, req.opts.noMarkdown = cfg.noSyntax, cfg.noMarkdown
+	req.opts.noPrograms = cfg.noPrograms
 	req = m.folderOptions(m.activePane(), req)
 	p = p.reset()
 	p.seq, p.docWidth = m.viewSeq, width
