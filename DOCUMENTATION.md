@@ -40,8 +40,13 @@ it was in when Twin last quit, or in the current directory if that one is gone (
   and is entered like one. A link that is broken, or loops, is drawn in the `symlink.broken`
   colour (struck through in the mono theme).
 - **Full mode.** The default. Each row shows the name, then the size, the age and the
-  permissions. The size is in K, M or G with 1024 units, fitted to 4 cells, and `-` for a
-  directory. The age is relative (`now`, `5m`, `3h`, `2d`, `3w`, `3mo`, `1y`) and its colour
+  permissions. The size is in K, M or G with 1024 units, fitted to 4 cells. A folder shows `-`
+  until it is counted (see [Folder sizes](#folder-sizes)), `…` while it waits its turn, the count
+  so far, dimmed, while it is counted, `?` if it cannot be opened, and then its size. A mark in
+  front of a size says it is not exact: `≥` when something was not counted (unreadable entries,
+  a folder on another mount or device, or one already on the way down), `≤` when there were more
+  than 262,144 hard-linked files, so some may count twice, and `~` for both. A marked size
+  takes three cells; in ASCII terminals the marks are `>`, `<` and `..`. The age is relative (`now`, `5m`, `3h`, `2d`, `3w`, `3mo`, `1y`) and its colour
   follows the freshness. The permissions are written as in `ls -l`. The columns drop from the
   right as the pane narrows: permissions first, then age, then size. A column of git marks comes
   before the size (see [Git column](#git-column)) and drops last.
@@ -108,8 +113,11 @@ As the pane narrows, the header gives way in this order:
 5. The branch goes.
 6. The path is cut further; below about 6 cells it fills the border.
 
-**Footer.** `N selected · size` when entries are selected (the size counts files only, not the
-contents of folders), and `N items` at the right (the `..` entry is not counted). While the
+**Footer.** `N selected · size` when entries are selected. The size counts the files, and a
+selected folder once it is counted ([Folder sizes](#folder-sizes)). It reads `≥ size` while a
+selected folder is not counted, is waiting, is being counted, failed, or was not counted whole.
+A selected symlink to a folder counts as the link itself, and a file hard-linked into two
+selected folders counts twice. `N items` is at the right (the `..` entry is not counted). While the
 [filter](#filter) or the hidden-files toggle hides entries it reads `N of M items`, and
 `+N hidden` follows the selection when selected entries are hidden. On a narrow pane the item
 count goes first, then the size.
@@ -173,6 +181,8 @@ action as in the last column.
 | | | Delete everything in the trash for good, after asking | `empty_trash` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
 | `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
+| `Space` | | Select or deselect the entry under the cursor, then move down; a folder selected has its size counted | `select_size` |
+| | | Count the size of every folder shown: files once however many hard links they have, symlinks not followed, other filesystems not entered | `size_all` |
 | `+` | | Select the files shown that match a pattern like *.go (folders: end it with /) | `select_group` |
 | `-` | | Deselect the files shown that match a pattern like *.go (folders: end it with /) | `unselect_group` |
 | `*` | | Invert the selection of the files shown; folders keep theirs | `invert_selection` |
@@ -248,8 +258,10 @@ and when the entry it found leaves the listing or the filter hides it.
 
 ### Selecting
 
-Insert selects or deselects the entry under the cursor and moves down. These select many at
-once:
+Insert selects or deselects the entry under the cursor and moves down. Space does the same and
+also counts a folder it selects (see [Folder sizes](#folder-sizes)); Space on a selected folder
+deselects it, and its size stays, or the count goes on. Space acts only while the quick search is
+empty; with text in it, Space types. These select many at once:
 
 - `+` (Select Group) and `-` (Unselect Group) ask for a pattern, starting with `*`. The pattern
   is the [filter's](#filter): a glob such as `*.go`, or a part of the name, in any case. It
@@ -291,6 +303,26 @@ same size, it adds `all newer by exactly 1 hour: a FAT drive across a DST change
 It refuses, and leaves the selections as they were, while a pane is still being read, when a
 directory could not be read in full (press Ctrl+R, then compare again) and when both panes show
 the same directory.
+
+### Folder sizes
+
+Space on a folder selects it and counts what is in it; Size All Folders (palette only) counts
+every folder the pane shows. Only local folders are counted. A symlink to a folder is only
+selected, never counted.
+
+A pane counts one folder at a time and queues the rest. Space on a folder that is waiting, or
+stuck (a hung network or FUSE mount), starts it again first; a stuck call keeps its open folders
+until it returns. The count stops when the pane goes to another directory or Twin quits. A
+reload keeps the size of a folder that has the same identity and modification time; a changed
+folder shows `-` again.
+
+The size is the apparent size, as `du --apparent-size -x` counts it: the size of every file that
+is not a folder, a file with several hard links once, a symlink as itself and never its target.
+The count never enters a folder on another mount or device (a drive, a bind mount, a btrfs
+subvolume), and never follows a symlink. What it could not read, or skipped for that reason, is
+reported in the [error log](#errors) and marks the size as described under
+[Full mode](#the-screen). In the trash, Size All Folders says it works on the local filesystem
+only.
 
 ### Sorting
 

@@ -84,6 +84,10 @@ type rowContext struct {
 	now  time.Time
 	git  gitMark
 	home string // Written as "~", in the trash's origin column
+	// dirSize is the size counted of a folder, if sized; see dirsize.go.
+	dirSize dirSize
+	sized   bool
+	ascii   bool // Glyphs in ASCII: the marks of a folder's size
 }
 
 // columns are the columns Full mode can show after the name, in their default order. When
@@ -264,7 +268,8 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing
 	for _, c := range cols {
 		text, style := "", lipgloss.Style{}
 		if !f.IsParent {
-			text, style = c.cell(f, rowContext{now: l.now, git: p.gitMarks[f.Name], home: l.home}, st)
+			ds, sized := p.sizing.sizes[f.Path]
+			text, style = c.cell(f, rowContext{now: l.now, git: p.gitMarks[f.Name], home: l.home, dirSize: ds, sized: sized, ascii: l.ascii}, st)
 		}
 		cells = append(cells, " "+padLeft(ansi.Truncate(text, c.width, ""), c.width))
 		cellStyles = append(cellStyles, style)
@@ -384,10 +389,10 @@ func gitCell(_ file, row rowContext, st *styles) (string, lipgloss.Style) {
 	return gitMarkText[row.git], st.gitMarks[row.git]
 }
 
-func sizeCell(f file, _ rowContext, st *styles) (string, lipgloss.Style) {
+func sizeCell(f file, row rowContext, st *styles) (string, lipgloss.Style) {
 	switch {
 	case f.IsDir:
-		return "-", st.dim // Until directory sizes are computed
+		return dirSizeCell(row.dirSize, row.sized, row.ascii, st) // "-" until counted
 	case f.ModTime.IsZero():
 		return "", st.dim // Could not be read: the size is not known either
 	}

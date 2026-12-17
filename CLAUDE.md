@@ -239,6 +239,13 @@ responsibility rather than by feature:
   `createTempIn`, `tempSymlinkIn`, `statIn`, `removeIn`, `readlinkIn` and `placeOwn`;
   `copier.writing` (the folders being written, in every mode) refuses a copy into its own source
   (`errFolderAgain`); `transferBatchAt` runs a batch into an open destination.
+- `dirsize.go` — folder sizes (Space, `size_all`; the header comment has the rules).
+  `dirSizing` is the pane's field `p.sizing`: one walk per pane, the other folders queued, each
+  a `dirSize` (`fileID`, modification time, bytes, `sizeState`, `partial`/`over`). The walk goes by
+  descriptor on the `fdwalk.go` helpers and runs in slices as commands (`dirSizeMsg`); each
+  result is checked against the pane's `seq` and path, and a stale one closes its walk.
+  `applyListing` calls `keepSizes` / `dropSizes`, which keep a size only for the same identity
+  and modification time. A pane that is hidden or closed must call `p.sizing.stop()`.
 - `undo.go` — Ctrl+Z (the header comment has the rules). `m.undo` is an `undoStack` (replaces
   `m.lastTrash`): `entries` bounded by `maxUndo` (50), `waits` for `undoWait`. An `undoEntry` is
   data (`kind` `undoMove`, `undoTrash`, `undoMkdir` or `undoRename`, `what`, `caveat` and the items) and

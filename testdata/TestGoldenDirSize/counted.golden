@@ -1,0 +1,28 @@
+┌─ ~/x/src ─────────────────── 41G free ─┐┌─ …xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ─┐
+│ ..                                     ││ ..                                     │
+│ alpha             1.0M   2d drwxr-xr-x ││ src                  -   2d drwxr-xr-x │
+│ beta                50   2d drwxr-xr-x ││                                        │
+│ empty                0   2d drwxr-xr-x ││                                        │
+│ gamma             ≥12K   2d drwxr-xr-x ││                                        │
+│ notes.txt          700   2d -rw-r--r-- ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+│                                        ││                                        │
+└─ 2 selected · ≥1.0M ───────── 5 items ─┘└─────────────────────────────── 1 item ─┘
+ notes.txt | -rw-r--r-- | user | 700 B | 2026-03-14 15:09:26
+1Help     3View     4Edit    5Copy    6Move    7MkDir   8Trash   9Palette 10Quit

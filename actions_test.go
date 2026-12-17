@@ -46,7 +46,7 @@ func TestActionsAreComplete(t *testing.T) {
 }
 
 // paletteOnly are the actions without a default key: they run from the palette.
-var paletteOnly = []string{"empty_trash", "select_extension", "select_same"}
+var paletteOnly = []string{"empty_trash", "select_extension", "select_same", "size_all"}
 
 func TestKeysReachTheirActions(t *testing.T) {
 	dir := t.TempDir()

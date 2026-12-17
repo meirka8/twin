@@ -60,6 +60,8 @@ func defaultActions() []action {
 		{name: "empty_trash", title: "Empty Trash", help: "Delete everything in the trash for good, after asking", group: groupFiles, run: (*model).emptyTrash},
 		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", group: groupFiles, keys: []string{"alt+p"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).copyPath},
 		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", group: groupFiles, keys: []string{"insert"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).toggleSelection},
+		{name: "select_size", title: "Select and Size", help: "Select or deselect the entry under the cursor, then move down; a folder selected has its size counted", group: groupFiles, keys: []string{"space"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).selectSize},
+		{name: "size_all", title: "Size All Folders", help: "Count the size of every folder shown: files once however many hard links they have, symlinks not followed, other filesystems not entered", group: groupFiles, run: (*model).sizeAll},
 		{name: "select_group", title: "Select Group", help: "Select the files shown that match a pattern like *.go (folders: end it with /)", group: groupFiles, keys: []string{"+"}, run: (*model).selectGroup},
 		{name: "unselect_group", title: "Unselect Group", help: "Deselect the files shown that match a pattern like *.go (folders: end it with /)", group: groupFiles, keys: []string{"-"}, run: (*model).unselectGroup},
 		{name: "invert_selection", title: "Invert Selection", help: "Invert the selection of the files shown; folders keep theirs", group: groupFiles, keys: []string{"*"}, run: (*model).invertSelection},
@@ -229,6 +231,7 @@ func (m *model) quit() tea.Cmd {
 func (m *model) quitNow() tea.Cmd {
 	m.quitting = true
 	m.stopWatching() // Its goroutine and the command waiting on it end now
+	m.stopSizing()   // So do the walks counting folder sizes
 	return tea.Quit
 }
 
