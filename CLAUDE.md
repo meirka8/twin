@@ -176,8 +176,20 @@ responsibility rather than by feature:
   screen, generated from `paneKeys` with `paneKeyHelp` and from the actions by `group`),
   `modal_preview.go` (which also holds `previewFileCmd` and `previewReadyMsg`, the preview's own
   command and result).
-- `commands.go` — `tea.Cmd` constructors that perform actual I/O (filesystem ops, `xdg-open`
-  through the `launch` variable, which tests stub, `umount`, clipboard through `writeClipboard`,
+- `edit.go` — F4 and Shift+F4. `editorCommand` gives `$VISUAL`, else `$EDITOR`, else `vi`,
+  split by `splitCommand` (quotes and backslash, never a shell). `runInTerminal` runs a program
+  in Twin's terminal through `execProcess` (`tea.ExecProcess`; tests stub it and the default
+  panics, so a test that forgets to stub it fails) and ends in `programExitedMsg`, which
+  rereads both panes. Paths go to the program absolute and without `--` (`checkAbsolute`).
+  `new_file` creates the file with `O_EXCL`, so nothing is replaced.
+- `open.go` — Enter on a file. `openRule` is one `[[open]]` entry of the config, checked by
+  `checkOpenRules` (errors read `open[N]`); `pickOpener` returns the first rule matching by name
+  and by `detectMIME` (gabriel-vasile/mimetype on the first 3 KiB, read lazily); `argv` puts the
+  path in for `{}`. `launch` (`startDetached`; tests stub it) starts a program in its own
+  session with stdio on `/dev/null` and waits `launchGrace` to report a quick failure, which
+  `explainExit` describes for `xdg-open`. A rule with `terminal = true` goes through
+  `runInTerminal` instead.
+- `commands.go` — `tea.Cmd` constructors that perform actual I/O (filesystem ops, `umount`, clipboard through `writeClipboard`,
   also stubbed in tests) inside a returned
   closure and report results via a message type. Each result
   type sits next to the command that returns it (`fileDeletedMsg` in `commands.go`, the result of a delete job).
@@ -305,7 +317,7 @@ responsibility rather than by feature:
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
 - `config.go` — `config.toml` (sections `[keys]`, `[theme]` and `[panes]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
-  it with BurntSushi/toml, and an unknown setting is an error. `config.actions()` applies its
+  it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`. `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
   could match: names come from `keyNames`, built from Bubble Tea's own, and a keypad name

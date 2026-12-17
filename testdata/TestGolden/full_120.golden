@@ -17,4 +17,4 @@
 │                                                          ││                                                          │
 └─ 1 selected · 512 B ─────────────────────────── 9 items ─┘└───────────────────────────────────────────────── 1 item ─┘
  dangling | lrwxrwxrwx | user | 2026-03-07 17:09:26 | → ../gone
-1Help          3View          5Copy          6Move          7MkDir         8Trash         9Palette       10Quit
+1Help         3View         4Edit        5Copy        6Move        7MkDir       8Trash       9Palette     10Quit

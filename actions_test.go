@@ -185,7 +185,10 @@ func TestKeyBarComesFromTheActions(t *testing.T) {
 	m := newTestModel(t, dir, dir)
 	for _, width := range []int{120, 80, 40} {
 		m = send(t, m, tea.WindowSizeMsg{Width: width, Height: 28})
-		const want = "1Help 3View 5Copy 6Move 7MkDir 8Trash 9Palette 10Quit"
+		want := "1Help 3View 4Edit 5Copy 6Move 7MkDir 8Trash 9Palette 10Quit"
+		if width == 80 {
+			want = "1Help 3View 4Edit 5Copy 6Move 7MkDir 8Trash 9Palette10Quit" // Every cell taken, as in mc
+		}
 		if got := bar(m); width >= 80 && got != want {
 			t.Errorf("key bar on %d columns:\n%s\nwant:\n%s", width, got, want)
 		}
@@ -194,7 +197,7 @@ func TestKeyBarComesFromTheActions(t *testing.T) {
 		}
 	}
 	// On 40 columns every key keeps its number and the start of its label, as in mc.
-	if got, want := ansi.Strip(m.keyBarView()), "1Help3View5Copy6Move7MkDi8Tras9Pale10Qui"; got != want {
+	if got, want := ansi.Strip(m.keyBarView()), "1Help3View4Edit5Cop6Mov7MkD8Tra9Pal10Qui"; got != want {
 		t.Errorf("key bar on 40 columns: %q, want %q", got, want)
 	}
 	// Narrower still, the keys of the first actions stay: Quit, Help, the palette.

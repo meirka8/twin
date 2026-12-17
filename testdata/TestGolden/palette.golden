@@ -5,20 +5,20 @@
 │ Help                              F1 ││                                      │
 │ Switch Pane                      Tab ││                                      │
 │ View                        Alt+V F3 ││                                      │
+│ Edit                        Alt+E F4 ││                                      │
 │ Copy                        Alt+C F5 ││                                      │
 │ Move                        Alt+M F6 ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
+│ New File                    Shift+F4 ││                                      │
 │ Trash                Alt+D F8 Delete ││                                      │
 │ Delete         Shift+F8 Shift+Delete ││                                      │
 │ Undo                          Ctrl+Z ││                                      │
 │ Restore                        Alt+Z ││                                      │
 │ Empty Trash                          ││                                      │
 │ Copy Path                      Alt+P ││                                      │
-│ Select                        Insert ││                                      │
-│ Select Group                       + ││                                      │
 │                                      ││                                      │
 │ Quit; asks first while jobs run      ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
-1Help     3View     5Copy     6Move     7MkDir    8Trash    9Palette  10Quit
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit

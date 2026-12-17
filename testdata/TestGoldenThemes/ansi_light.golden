@@ -21,4 +21,4 @@
 [34m│[m                                      [34m│[m[90m│[m                                      [90m│[m
 [34m└[m[34m─[m [1;35m2 selected[m [34m───────────────[m [30m9 items[m [34m─[m[34m┘[m[90m└[m[90m────────────────────────────[m [30m2 items[m [90m─[m[90m┘[m
 [47m [m[30;47mlocked | drwxr-xr-x | user | 2026-03-14 15:09:26[m[47m [m                              
-[1;34m1[m[30;47mHelp     [m[90m3[m[90mView     [m[1;34m5[m[30;47mCopy     [m[1;34m6[m[30;47mMove     [m[1;34m7[m[30;47mMkDir    [m[1;34m8[m[30;47mTrash    [m[1;34m9[m[30;47mPalette  [m[1;34m10[m[30;47mQuit    [m
+[1;34m1[m[30;47mHelp    [m[90m3[m[90mView    [m[90m4[m[90mEdit    [m[1;34m5[m[30;47mCopy    [m[1;34m6[m[30;47mMove    [m[1;34m7[m[30;47mMkDir   [m[1;34m8[m[30;47mTrash   [m[1;34m9[m[30;47mPalette[m[1;34m10[m[30;47mQuit   [m
