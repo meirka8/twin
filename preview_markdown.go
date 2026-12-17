@@ -28,8 +28,10 @@ import (
 // Rules:
 //
 //   - Two stages, as highlighting (preview_text.go): the file as plain text, then rendered as
-//     next. Plain text stays with the raw option and for a file over markdownLimit (its
-//     start, partial). With [preview] markdown = false the file is highlighted as source.
+//     next. Plain text stays with the raw option. A file over markdownLimit is not rendered:
+//     its source is highlighted under "Not rendered: too large", up to highlightLimit (its
+//     start, partial, as highlighting cuts it: headLines). With [preview] markdown = false
+//     the file is highlighted as source.
 //   - goldmark and glamour cannot be stopped, and some inputs take them minutes (nested
 //     quotes, thousands of headings, whose ids are made unique one by one). So the render
 //     runs in a child process (renderInChild): Twin's own executable again, with
@@ -41,7 +43,7 @@ import (
 //     (markdownTooComplex) is not given to it at all. Where it is not rendered, the source is
 //     shown highlighted under a notice; out of time, that is transient (not cached).
 //   - The text goes through stripControls, and every numeric character reference to a
-//     character stripControls takes out (&#27;, &#x1b, &#000027;) becomes &#xFFFD;
+//     character stripControls draws as "?" (&#27;, &#x1b, &#000027;) becomes &#xFFFD;
 //     (safeReferences), since goldmark and glamour (html.UnescapeString) would turn it back
 //     into that character. The output goes through sgrOnly in the child and again in the
 //     parent, which also drops glamour's OSC 8 hyperlinks: a link shows its text and URL.
@@ -80,23 +82,31 @@ type markdownPreviewer struct{}
 func (markdownPreviewer) traits() previewTraits { return previewTraits{wholeFile: true, bySize: true} }
 
 func (markdownPreviewer) preview(req previewRequest) (previewStage, error) {
-	text, more, err := readPreviewHead(req, markdownLimit)
+	text, more, err := readPreviewHead(req, highlightLimit)
 	if err != nil {
 		return previewStage{}, err
 	}
 	if textOrBinary(text) == binaryKind {
 		return binaryStage(req)
 	}
-	doc := plainDoc(text, more, markdownLimit)
+	if more {
+		text = headLines(text, highlightLimit)
+	}
+	doc := plainDoc(text, more)
 	s := string(text)
 	switch {
-	case more || req.opts.raw:
+	case req.opts.raw:
 		return previewStage{doc: doc}, nil
 	case req.opts.noMarkdown:
 		if !wantHighlight(req) {
 			return previewStage{doc: doc}, nil
 		}
+		if longLine(s) {
+			return previewStage{doc: withNotice(doc, "Not highlighted: a line is too long")}, nil
+		}
 		return highlightStage(req, doc, s), nil
+	case more || len(text) > markdownLimit:
+		return sourceStage(req, doc, s, "Not rendered: too large", false), nil
 	case markdownTooComplex(s):
 		return sourceStage(req, doc, s, "Not rendered: too complex", false), nil
 	}
@@ -133,9 +143,9 @@ func sourceStage(req previewRequest, doc previewDoc, s, notice string, transient
 }
 
 // sourceNow is the last stage of sourceStage: s highlighted (or doc's plain text, when it is
-// not to be or cannot be) under notice.
+// not to be or cannot be: a line over highlightLineLimit) under notice.
 func sourceNow(ctx context.Context, req previewRequest, doc previewDoc, s, notice string, transient bool) (previewStage, error) {
-	if wantHighlight(req) {
+	if wantHighlight(req) && !longLine(s) {
 		highlight := highlightFunc
 		lines, ok, err := runBudgeted(ctx, req.slot, func(stop *atomic.Bool) ([]string, bool) {
 			return highlight(req.file.Name, s, req.styles, stop)
@@ -340,8 +350,8 @@ func trimRightSpace(line string) string {
 var references = regexp.MustCompile(`&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?`)
 
 // safeReferences replaces the numeric character references in text to a character
-// stripControls takes out with one to U+FFFD, in every spelling a decoder takes: without the
-// ";", with leading zeros, too large to be a character.
+// stripControls draws as "?" (standsIn) with one to U+FFFD, in every spelling a decoder
+// takes: without the ";", with leading zeros, too large to be a character.
 func safeReferences(text string) string {
 	if !strings.Contains(text, "&#") {
 		return text
@@ -355,7 +365,7 @@ func safeReferences(text string) string {
 		} else {
 			n, err = strconv.ParseUint(m[2], 10, 32)
 		}
-		if err != nil || n > 0x10ffff || stripControls(string(rune(n))) == "" && n != '\t' && n != '\n' {
+		if err != nil || n > 0x10ffff || standsIn(rune(n)) {
 			return "&#xFFFD;"
 		}
 		return ref

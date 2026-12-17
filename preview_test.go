@@ -172,11 +172,12 @@ func TestSafeTextRefusesPlaceholdersAndMarks(t *testing.T) {
 func TestStripControls(t *testing.T) {
 	for _, c := range []struct{ s, want string }{
 		{"plain\ttext\nnext", "plain\ttext\nnext"},
-		{"\x1b[31mred\x1b]0;t\x07", "[31mred]0;t"},
-		{"cr\r\nlf", "cr\nlf"},
-		{"c1\u009b2J\u009d", "c12J"},
-		{"raw\x9b\xff", "raw"},
-		{"del\x7f", "del"},
+		{"\x1b[31mred\x1b]0;t\x07", "?[31mred?]0;t?"},
+		{"cr\r\nlf\rlone\r", "cr\nlf?lone?"},
+		{"c1\u009b2J\u009d", "c1?2J?"},
+		{"raw\x9b\xff", "raw??"},
+		{"del\x7f", "del?"},
+		{"bidi\u202eend", "bidi?end"},
 		{"日本\u200d🎉", "日本\u200d🎉"},
 	} {
 		if got := stripControls(c.s); got != c.want {

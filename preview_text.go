@@ -25,12 +25,15 @@ import (
 //
 //   - Two stages: the file as plain text at once, then the highlighted text as next. The
 //     plain stage is also what stays when highlighting is not to be: the raw option, [preview]
-//     syntax = false, no colour (styles.plain), a file over highlightLimit (the first
-//     highlightLimit bytes, partial), a line over highlightLineLimit characters (minified
-//     code makes the lexers slow), no lexer found, or a run over highlightBudget.
+//     syntax = false, no colour (styles.plain), a line over highlightLineLimit characters
+//     (minified code makes the lexers slow), no lexer found, or a run over highlightBudget.
 //   - The previewer reads the file itself (wholeFile): up to highlightLimit, or jsonLimit for
-//     JSON, which json.Indent lays out when it is valid; invalid JSON is shown as it is. The
-//     text laid out must still be within highlightLimit to be highlighted.
+//     JSON, which json.Indent lays out when it is valid (the larger read only feeds it: what is
+//     shown is still at most highlightLimit); invalid JSON is shown as it is. The
+//     text laid out must still be within highlightLimit to be highlighted. Of a file longer
+//     than that, its first highlightLimit bytes up to their last line feed (headLines) are
+//     shown and highlighted, partial; a construct the cut leaves open (a comment, a string)
+//     is coloured to its end.
 //   - The lexer comes from the file name, then the MIME type of the start, then chroma's
 //     content analysis of at most analyseHead bytes.
 //   - The text goes through stripControls before chroma, and every line chroma's tokens make
@@ -108,9 +111,12 @@ func (syntaxPreviewer) preview(req previewRequest) (previewStage, error) {
 			text = out.Bytes()
 		}
 	}
-	doc := plainDoc(text, more, limit)
+	if more {
+		text = headLines(text, highlightLimit)
+	}
+	doc := plainDoc(text, more)
 	switch {
-	case more || !wantHighlight(req):
+	case !wantHighlight(req):
 		return previewStage{doc: doc}, nil
 	case len(text) > highlightLimit:
 		return previewStage{doc: withNotice(doc, "Not highlighted: too large")}, nil
@@ -164,13 +170,26 @@ func binaryStage(req previewRequest) (previewStage, error) {
 	return stage, err
 }
 
-// plainDoc is text as a plain text document; more says the file went on past limit bytes.
-func plainDoc(text []byte, more bool, limit int) previewDoc {
+// plainDoc is text as a plain text document; more says the file went on past it.
+func plainDoc(text []byte, more bool) previewDoc {
 	doc := previewDoc{kind: textKind, partial: more, lines: docLines(safePreview(string(text)))}
 	if more {
-		doc.note = fmt.Sprintf("the first %d KB", limit/1024)
+		doc.note = fmt.Sprintf("the first %d KB", max(len(text)/1024, 1))
 	}
 	return doc
+}
+
+// headLines is the start of text, the head of a longer file, that a highlighter is given:
+// at most limit bytes, ending at the last line feed within them, so that no line is cut.
+// When what follows that line feed is longer than a line highlighting takes anyway (a
+// minified bundle after a licence line), or there is no line feed, the head is cut at limit,
+// on a whole character, and longLine shows it plain.
+func headLines(text []byte, limit int) []byte {
+	text = text[:cutUTF8(string(text), limit)]
+	if i := bytes.LastIndexByte(text, '\n'); i > 0 && len(text)-i <= 4*highlightLineLimit {
+		return text[:i]
+	}
+	return text
 }
 
 // maxIndentDepth is the deepest JSON json.Indent lays out.

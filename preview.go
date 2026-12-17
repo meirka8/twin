@@ -382,13 +382,18 @@ func textOrBinary(head []byte) previewKind {
 	return textKind
 }
 
+// emptyFileLine is what the viewer and quick view show of an empty file.
+const emptyFileLine = "(empty file)"
+
 // docLines splits safe text into the lines of a document.
 func docLines(s string) []string { return strings.Split(s, "\n") }
 
 // viewerLines are the lines the viewer shows of doc, made for f: the document, under a note
-// of the part shown.
+// of the part shown, or a line on an empty file.
 func viewerLines(doc previewDoc, f file) []string {
 	switch {
+	case doc.kind == emptyKind:
+		return []string{emptyFileLine}
 	case doc.partial && doc.note != "":
 		head := docLines(safePreview(fmt.Sprintf("--- File too large for preview (%s), showing %s ---", filepath.Base(f.Path), doc.note)))
 		return append(head, doc.lines...)
@@ -401,7 +406,7 @@ func viewerLines(doc previewDoc, f file) []string {
 func quickLines(doc previewDoc, f file) []string {
 	switch {
 	case doc.kind == emptyKind:
-		return []string{"(empty file)"}
+		return []string{emptyFileLine}
 	case doc.partial && doc.note != "":
 		note := []rune(doc.note)
 		head := fmt.Sprintf("--- %s%s of %s ---", strings.ToUpper(string(note[0])), string(note[1:]), formatBytes(f.Size))

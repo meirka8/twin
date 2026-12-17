@@ -64,13 +64,19 @@ type viewerKey struct {
 
 var viewerKeys = []viewerKey{
 	{keys: "h F4", short: "Hex", help: "Hex view of the file, text too, and back (F4 in the viewer only)",
-		applies: func(_ *model, p previewModal) bool { return !p.file.IsDir }},
+		applies: func(_ *model, p previewModal) bool { return p.hexable() }},
 	{keys: "d", short: "Git diff", help: "The git diff of a changed file in place of its content, and back",
 		applies: func(m *model, p previewModal) bool { return p.diff.mode != diffNone || p.canDiff(m) }},
 	{keys: "r", short: "Raw", help: "Raw text, or rendered again: highlighting, laid-out JSON, Markdown",
 		applies: func(_ *model, p previewModal) bool { return p.textLike() }},
 	{keys: "w", short: "Wrap", help: "Cut long lines at the edge, or wrap them again",
 		applies: func(_ *model, p previewModal) bool { return p.textLike() }},
+}
+
+// hexable reports whether p shows a file that h shows in hex: not a folder, not an empty
+// file.
+func (p previewModal) hexable() bool {
+	return !p.file.IsDir && p.kind != emptyKind
 }
 
 // textLike reports whether p shows a document of text, which r and w change.
@@ -85,8 +91,9 @@ func (p previewModal) textLike() bool {
 	return false
 }
 
-// viewerHint is the hint line of the viewer p of m: the keys that apply to it, then Esc.
-func viewerHint(m *model, p previewModal) string {
+// viewerHint is the hint line of the viewer p of m: the keys that apply to it, then Esc,
+// with what it does there ("Close" in the viewer, "Back" in quick view).
+func viewerHint(m *model, p previewModal, esc string) string {
 	var b strings.Builder
 	for _, k := range viewerKeys {
 		if k.applies != nil && !k.applies(m, p) {
@@ -95,7 +102,7 @@ func viewerHint(m *model, p previewModal) string {
 		first, _, _ := strings.Cut(k.keys, " ")
 		fmt.Fprintf(&b, "[%s] %s  ", first, k.short)
 	}
-	return b.String() + "[Esc] Close"
+	return b.String() + "[Esc] " + esc
 }
 
 // pageLines is how many lines of a paged document the viewer fetches at a time.
@@ -224,7 +231,7 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	case "end", "G":
 		p.scrollY = maxScroll
 	case "h", "f4":
-		if !p.file.IsDir {
+		if p.hexable() {
 			p.hex = !p.hex
 			return p.reread(m)
 		}
@@ -262,7 +269,30 @@ func (p previewModal) paneView(m *model, width, height int) string {
 			shown[i] = ansi.Truncate(l, textWidth, "")
 		}
 	}
-	return m.styles.preview.Width(width).Height(height).Render(strings.Join(shown, "\n"))
+	box := m.styles.preview.Width(width).Height(height).Render(strings.Join(shown, "\n"))
+	return p.titled(m, box, width)
+}
+
+// titled is box, the viewer drawn width cells wide, with the file's name in its top border,
+// cut in the middle to fit; a box too narrow for minBorderTitle cells of it keeps its line.
+func (p previewModal) titled(m *model, box string, width int) string {
+	st := m.styles.preview
+	_, rest, ok := strings.Cut(box, "\n")
+	if !ok || st.GetBorderTopSize() == 0 {
+		return box
+	}
+	name := p.file.shownName()
+	if p.file.IsParent {
+		name = ".."
+	}
+	name = safeText(name)
+	room := max(width-2, 0) - borderDecor - 1
+	if name == "" || room < minBorderTitle && room < ansi.StringWidth(name) || room <= 0 {
+		return box
+	}
+	title := borderText{title: []span{{text: truncateMiddle(name, room), style: m.styles.headerPath[activeIndex(true)]}}}
+	b := st.GetBorderStyle()
+	return borderLine(width, b.TopLeft, b.Top, b.TopRight, borderStyle(st), title) + "\n" + rest
 }
 
 func (p previewModal) statusView(*model) string { return "" }
@@ -273,7 +303,7 @@ func (p previewModal) hintLine(m *model) string {
 	if !p.hasKeys(m) {
 		return "" // The entry under the cursor, as with no viewer
 	}
-	return m.styles.statusBar.Render(ansi.Truncate(viewerHint(m, p), max(m.width-m.styles.statusBar.GetHorizontalFrameSize(), 0), "…"))
+	return m.styles.statusBar.Render(ansi.Truncate(viewerHint(m, p, "Close"), max(m.width-m.styles.statusBar.GetHorizontalFrameSize(), 0), "…"))
 }
 
 // hasKeys reports whether any viewer key applies to p, of m.

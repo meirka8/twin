@@ -1146,8 +1146,8 @@ notice is not logged. Copy Path has no function key: F9 opens the palette.
 
 ### Previews
 
-Alt+V (F3) shows the file or folder under the cursor in place of the active pane; the other pane
-stays visible. Ctrl+Q ([quick view](#quick-view-and-info)) shows the same previews in the
+Alt+V (F3) shows the file or folder under the cursor in place of the active pane, with its name
+in the top border; the other pane stays visible. Ctrl+Q ([quick view](#quick-view-and-info)) shows the same previews in the
 inactive pane's place as the cursor moves. What a preview shows depends on what the entry is:
 
 | Entry | Preview |
@@ -1181,23 +1181,28 @@ of a renderer are kept but nothing else it writes.
 | `Esc` or `q` | Close |
 
 The bottom line of the viewer shows the keys that apply to the file in front of you: `r` and `w`
-only for text, `d` only for a file git reports changed, and `h` not for a folder. The same keys
-work in quick view while the panel has the keyboard (Tab). The help screen lists them too.
+only for text, `d` only for a file git reports changed, and `h` not for a folder or an empty
+file. The same keys work in quick view while the panel has the keyboard (Tab), and the bottom
+line then shows them for the file in the panel, with `Esc` as Back. The help screen lists them
+too.
 
 Text shows at once, and highlighting or rendering follows a moment later, so a large file never
 holds up the screen. When a file is not highlighted or rendered, the preview says why in a line
 over it:
 
-- `Not highlighted: too large`: only the first 512 KiB of a file are highlighted (a JSON file
-  is read up to 1 MiB and laid out up to 64 levels, but its laid-out text must still be within
-  512 KiB to be highlighted).
+- `Not highlighted: too large`: a JSON file is read up to 1 MiB and laid out up to 64 levels,
+  but its laid-out text must still be within 512 KiB to be highlighted. Of a file longer than
+  that (JSON over 1 MiB included), the first 512 KiB up to the end of a line are shown and
+  highlighted, under a line that says how much; a comment or a string the cut leaves open is
+  coloured to the end.
 - `Not highlighted: a line is too long`: a line of more than 10,000 characters, as minified code
   has.
 - `Not highlighted: too slow`: highlighting got its time, one second in quick view and three in
   the viewer.
-- `Not rendered: too complex`, `Not rendered: too slow`: a Markdown file nested very deep, or
-  with thousands of headings, or one that took longer than that time to render. Markdown
-  files over 64 KiB are not rendered. The source is shown highlighted under the line.
+- `Not rendered: too large`, `Not rendered: too complex`, `Not rendered: too slow`: a Markdown
+  file over 64 KiB, one nested very deep or with thousands of headings, or one that took longer
+  than that time to render. The source is shown highlighted under the line, as other source
+  is: the first 512 KiB of a larger file, and plain when a line is too long.
 
 A preview that stops for time is not remembered, so it is tried again the next time. Whatever
 the file, no preview is longer than 4 MiB of text: past that a line says the rest is cut. Other
@@ -1283,7 +1288,9 @@ where it came from and when it was deleted. On a source other than the local fil
 only what the listing has.
 
 Tab moves the keyboard to the panel, so that the arrows, PgUp, PgDn, Home and End scroll it;
-Esc or Tab gives it back. Any other key runs its action on the active pane as usual. Copy and
+Esc or Tab gives it back. While the panel has the keyboard, the status line shows the keys it
+takes (in quick view the [viewer's keys](#previews) that apply to the file shown) and `[Esc]
+Back`. Any other key runs its action on the active pane as usual. Copy and
 Move still go to the directory of the hidden pane, which the panel's bottom border shows as
 `→ dir`. The hidden pane stays as it was and stays live: it is watched and reloaded, and its
 tabs and selection are kept. If a read hangs on a stuck mount, it holds a background goroutine,
