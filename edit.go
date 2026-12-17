@@ -146,6 +146,7 @@ type programExitedMsg struct {
 }
 
 func (msg programExitedMsg) apply(m *model) tea.Cmd {
+	m.resendImages() // The program may have cleared them
 	var exit *exec.ExitError
 	cmds := []tea.Cmd{}
 	if msg.shown && errors.As(msg.err, &exit) {

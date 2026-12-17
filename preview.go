@@ -110,6 +110,9 @@ type previewOptions struct {
 	// noImage draws no picture of an image, only a line on it (preview_image.go): [preview]
 	// images = "none", a terminal without colour, or one with ASCII only.
 	noImage bool
+	// graphics sends a picture through a terminal graphics protocol (preview_kitty.go);
+	// the zero value draws it in half blocks.
+	graphics graphicsSpec
 }
 
 // previewRequest is what a previewer makes a document of.
@@ -840,7 +843,8 @@ func cacheKey(req previewRequest, width, height int) previewCacheKey {
 	opts := req.opts
 	if width == 0 && height == 0 {
 		opts.noWrap = false
-		opts.noImage = false // Only pictures depend on it, and they are made for a size
+		opts.noImage = false // Only pictures depend on them, and they are made for a size
+		opts.graphics = graphicsSpec{}
 	}
 	return previewCacheKey{source: cacheSource(req.source), path: f.Path, id: f.ID, mod: f.ModTime.UnixNano(), size: f.Size,
 		styleGen: req.styleGen, opts: opts, width: width, height: height}

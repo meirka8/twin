@@ -127,12 +127,17 @@ type terminalEnv struct {
 	// asciiOnly: the terminal's font has little beyond ASCII (the Linux console), so the
 	// job strip and the jobs panel draw their glyphs in ASCII; see jobGlyphsFor.
 	asciiOnly bool
+	// kitty: the terminal draws pictures through the Kitty graphics protocol with Unicode
+	// placeholders (kitty, Ghostty); tmux: Twin runs inside tmux. See preview_kitty.go.
+	kitty, tmux bool
 }
 
 // readTerminalEnv reads the terminal's environment through getenv.
 func readTerminalEnv(getenv func(string) string) terminalEnv {
 	term := getenv("TERM")
-	return terminalEnv{nerdFont: nerdFontTerminal(getenv), lsColors: getenv("LS_COLORS"), asciiOnly: term == "linux" || term == "dumb"}
+	kitty := term == "xterm-kitty" || term == "xterm-ghostty" || getenv("KITTY_WINDOW_ID") != "" || getenv("TERM_PROGRAM") == "ghostty"
+	return terminalEnv{nerdFont: nerdFontTerminal(getenv), lsColors: getenv("LS_COLORS"), asciiOnly: term == "linux" || term == "dumb",
+		kitty: kitty, tmux: getenv("TMUX") != ""}
 }
 
 // logEntry is one line of the error log.
@@ -231,6 +236,8 @@ type model struct {
 	// shared between the model's copies like gitCache; viewSeq numbers the viewer's requests.
 	previews *previewRunner
 	viewSeq  int
+	// kitty is the pictures sent to the terminal and its cell size; see preview_kitty.go.
+	kitty kittyState
 
 	// searches are the finds under way (see search_source.go), cancelled when Twin quits;
 	// findSpec is the last one started, which the find dialog offers again.

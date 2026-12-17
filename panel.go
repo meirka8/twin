@@ -56,9 +56,10 @@ type panelKey struct {
 	size   int64
 	ok     bool // There is an entry under the cursor
 	hex    bool // Quick view in hex (sidePanel.hex)
-	// Quick view's text options (sidePanel.raw and noWrap, and the config's [preview]), so
-	// that a change reads it again; noWrap only while the document shown was made for the
-	// size (sized), since other documents are only fitted to the width again.
+	// Quick view's text options (sidePanel.raw and noWrap, and the config's [preview]) and
+	// graphics (preview_kitty.go), so that a change reads it again; noWrap and graphics only
+	// while the document shown was made for the size (sized), since other documents are
+	// only fitted to the width again.
 	text previewOptions
 	// Quick view's text area, compared only while the document shown was made for its size
 	// (sidePanel.sized; see sameAs): then a new size reads it again.
@@ -75,6 +76,7 @@ func (k panelKey) sameAs(o panelKey, sized bool) bool {
 	if !sized {
 		k.width, k.height, o.width, o.height = 0, 0, 0, 0
 		k.text.noWrap, o.text.noWrap = false, false
+		k.text.graphics, o.text.graphics = graphicsSpec{}, graphicsSpec{} // Only pictures depend on them
 	}
 	return k == o
 }
@@ -82,16 +84,17 @@ func (k panelKey) sameAs(o panelKey, sized bool) bool {
 // sidePanel is the state of the panel. Like the model, a value.
 type sidePanel struct {
 	mode    panelMode
-	focused bool     // Tab gave it the keyboard: it scrolls; see panelKeyPress
-	hex     bool     // Quick view shows files in hex (h while focused; see viewerKeys)
-	raw     bool     // Quick view shows files as plain text (r while focused)
-	noWrap  bool     // Quick view cuts long lines at the edge (w while focused)
-	sized   bool     // The document shown was made for the text area's size (previewDoc.sized)
-	want    panelKey // What the cursor is on, as syncPanel last saw it
-	seq     int      // Number of the last read asked for; see panelReadMsg
-	key     panelKey // What the content shown is of; the zero value before the first read
-	file    file     // The entry shown, as listed
-	quick   string   // Quick view's text, made safe to draw (see safePreview)
+	focused bool        // Tab gave it the keyboard: it scrolls; see panelKeyPress
+	hex     bool        // Quick view shows files in hex (h while focused; see viewerKeys)
+	raw     bool        // Quick view shows files as plain text (r while focused)
+	noWrap  bool        // Quick view cuts long lines at the edge (w while focused)
+	sized   bool        // The document shown was made for the text area's size (previewDoc.sized)
+	placed  *kittyImage // The picture shown as Kitty placeholders, nil for none; see syncImages
+	want    panelKey    // What the cursor is on, as syncPanel last saw it
+	seq     int         // Number of the last read asked for; see panelReadMsg
+	key     panelKey    // What the content shown is of; the zero value before the first read
+	file    file        // The entry shown, as listed
+	quick   string      // Quick view's text, made safe to draw (see safePreview)
 	info    entryInfo
 	diff    bool // Quick view shows the git diff of a changed file (d; see togglePanelDiff)
 	scrollY int  // First line shown
@@ -133,6 +136,7 @@ func (m *model) panelWant() panelKey {
 			k.diff, k.gitSeq = spec, p.gitSeq
 		}
 		k.text = m.textOptions(m.panel.raw, m.panel.noWrap)
+		k.text.graphics = m.graphics()
 	}
 	return k
 }
@@ -230,7 +234,7 @@ func (m *model) quickRequest(f file) previewRequest {
 	t := m.textOptions(m.panel.raw, m.panel.noWrap)
 	req.opts.raw, req.opts.noWrap, req.opts.noSyntax, req.opts.noMarkdown = t.raw, t.noWrap, t.noSyntax, t.noMarkdown
 	req.opts.noPrograms = m.cfg.Preview.options().noPrograms
-	req.opts.noImage = !m.imagesOn()
+	req.opts.noImage, req.opts.graphics = !m.imagesOn(), m.graphics()
 	return m.folderOptions(p, req)
 }
 
@@ -265,9 +269,9 @@ func (m *model) folderOptions(p *pane, req previewRequest) previewRequest {
 // showQuick shows doc, quick view's document of f, the entry the panel wants (quickLines),
 // with its picture drawn in the panel's text area under the lines (imageLines).
 func (m *model) showQuick(f file, doc previewDoc) {
-	lines := imageLines(quickLines(doc, f), doc.image, m.panelTextWidth(), m.inactivePane().height)
+	lines, placed := m.pictureLines(quickLines(doc, f), doc.image, m.panel.placed, m.panelTextWidth(), m.inactivePane().height)
 	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(lines, "\n")})
-	m.panel.sized = doc.sized
+	m.panel.sized, m.panel.placed = doc.sized, placed
 }
 
 // applyPanel shows quick view's document, if it is still the one the panel asked for last
@@ -323,6 +327,7 @@ func (m *model) showRead(msg panelReadMsg) {
 		pn.scrollY = 0
 	}
 	pn.key, pn.file, pn.quick, pn.info, pn.lines, pn.sized = msg.key, msg.file, msg.quick, msg.info, nil, false
+	pn.placed = nil
 	*pn = pn.wrapped(m.panelTextWidth())
 }
 
