@@ -133,7 +133,7 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		screen("status bar on "+name, m)
 		screen("brief, on "+name, send(t, m, alt('t')))
 		screen("preview of "+name, send(t, m, alt('v')))
-		screen("delete prompt for "+name, send(t, m, alt('d')))
+		screen("delete prompt for "+name, send(t, m, delKey))
 		screen("conflict prompt for "+name, send(t, m, alt('c')))
 		mod := m
 		mod.reportError(errors.New("open " + filepath.Join(src, name) + ": permission denied"))
@@ -171,7 +171,7 @@ func TestHostileNamesStayRealForOperations(t *testing.T) {
 		if got := readFile(t, filepath.Join(dst, name)); got != name {
 			t.Errorf("copy of %q: %q", name, got)
 		}
-		m = send(t, cursorTo(t, m, name), alt('d'))
+		m = send(t, cursorTo(t, m, name), delKey)
 		m = send(t, m, key('y'))
 		if _, err := os.Lstat(filepath.Join(src, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("delete of %q: %v", name, err)

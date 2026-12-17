@@ -95,6 +95,12 @@ func key(r rune) tea.KeyPressMsg      { return tea.KeyPressMsg{Code: r, Text: st
 func alt(r rune) tea.KeyPressMsg      { return tea.KeyPressMsg{Code: r, Mod: tea.ModAlt} }
 func press(code rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: code} }
 
+// delKey deletes for good (Shift+F8), trashKey moves to the trash (F8).
+var (
+	delKey   = tea.KeyPressMsg{Code: tea.KeyF8, Mod: tea.ModShift}
+	trashKey = press(tea.KeyF8)
+)
+
 // typeText types s one character at a time.
 func typeText(t *testing.T, m model, s string) model {
 	t.Helper()
@@ -133,7 +139,7 @@ func TestDeleteOnParentEntryDoesNothing(t *testing.T) {
 	}
 	m := newTestModel(t, child, child) // cursor starts on ".."
 
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	if top(m) != nil {
 		t.Fatalf("%T opened for '..'", top(m))
 	}
@@ -358,7 +364,7 @@ func TestSymlinkedDirectory(t *testing.T) {
 		t.Fatalf("cursor on %s after going up", f.Name)
 	}
 
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if _, err := os.Lstat(filepath.Join(dir, "link")); !os.IsNotExist(err) {
 		t.Fatal("link not deleted")
@@ -371,14 +377,14 @@ func TestSymlinkedDirectory(t *testing.T) {
 func TestModalsOwnTheKeyboard(t *testing.T) {
 	// Each of these would act on the panes: move the cursor, delete, quick search, switch
 	// panes, add a favorite.
-	leaks := []tea.Msg{press(tea.KeyDown), alt('d'), key('b'), press(tea.KeyTab), alt('a'), tea.PasteMsg{Content: "b"}}
+	leaks := []tea.Msg{press(tea.KeyDown), delKey, key('b'), press(tea.KeyTab), alt('a'), tea.PasteMsg{Content: "b"}}
 
 	tests := []struct {
 		name string
 		keys []tea.Msg // Open the modal, with the cursor on "a"
 	}{
 		{"new folder", []tea.Msg{alt('n')}},
-		{"delete", []tea.Msg{alt('d')}},
+		{"delete", []tea.Msg{delKey}},
 		{"overwrite", []tea.Msg{alt('c')}},
 		{"preview", []tea.Msg{alt('v')}},
 		{"favorites", []tea.Msg{alt('f')}},
@@ -559,7 +565,7 @@ func TestLayoutFillsTheTerminal(t *testing.T) {
 	const width, height = 84, 28
 	dir := t.TempDir()
 	writeFiles(t, dir, "line\n", "a")
-	for _, keys := range [][]tea.Msg{nil, {alt('f')}, {alt('l')}, {alt('v')}, {alt('n')}, {alt('d')}} {
+	for _, keys := range [][]tea.Msg{nil, {alt('f')}, {alt('l')}, {alt('v')}, {alt('n')}, {delKey}} {
 		m := cursorTo(t, newTestModel(t, dir, dir), "a")
 		m.favorites = []string{dir}
 		for _, msg := range keys {
@@ -905,7 +911,7 @@ func TestDeleteReloadsItsPaneAfterSwitching(t *testing.T) {
 	m := cursorTo(t, newTestModel(t, dir, other), "b")
 	m.rightPane.cursor = 2 // o2
 
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m, cmd := hold(t, m, key('y'))
 	m = send(t, m, press(tea.KeyTab)) // The right pane is active when the result arrives
 	m = send(t, m, cmd())
@@ -929,7 +935,7 @@ func TestDeleteFocusesTheNearestSurvivor(t *testing.T) {
 	// The last file: the cursor goes up.
 	m = cursorTo(t, m, "d")
 	m.rightPane.cursor = 3 // c, which stays
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if got := cursorName(t, m.leftPane); got != "c" {
 		t.Fatalf("cursor on %s, want c", got)
@@ -944,7 +950,7 @@ func TestDeleteFocusesTheNearestSurvivor(t *testing.T) {
 	m = send(t, m, press(tea.KeyInsert)) // b
 	m = send(t, m, press(tea.KeyInsert)) // c
 	m = cursorTo(t, m, "b")
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if got := cursorName(t, m.leftPane); got != "a" {
 		t.Fatalf("cursor on %s, want a", got)
@@ -959,7 +965,7 @@ func TestDeleteFocusesTheNearestSurvivor(t *testing.T) {
 	m = cursorTo(t, m, "c")
 	m = send(t, m, press(tea.KeyInsert)) // c
 	m = cursorTo(t, m, "c")
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if got := cursorName(t, m.leftPane); got != "d" {
 		t.Fatalf("cursor on %s, want d", got)
@@ -986,7 +992,7 @@ func TestDeleteFailuresAreLoggedOneEach(t *testing.T) {
 		m = send(t, m, press(tea.KeyInsert))
 	}
 
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if len(m.errLog) != 2 || !strings.HasPrefix(m.errLog[0].text, "delete x: ") || !strings.HasPrefix(m.errLog[1].text, "delete y: ") {
 		t.Fatalf("expected a log line for x and one for y, got %+v", m.errLog)
@@ -1145,7 +1151,7 @@ func TestDeleteThroughTheOtherPathDropsTheSelection(t *testing.T) {
 		m.rightPane.cursor = slices.IndexFunc(m.rightPane.files, func(f file) bool { return f.Name == name })
 		m = send(t, m, press(tea.KeyInsert))
 	}
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m, cmd := hold(t, m, key('y'))
 	deleted := jobResult(t, cmd)
 
@@ -1239,7 +1245,7 @@ func TestPaneInsideADeletedDirectoryGoesUp(t *testing.T) {
 	mkdirs(t, dir, "a/b/c", "other")
 	m := cursorTo(t, newTestModel(t, dir, deep), "a")
 
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if m.rightPane.path != dir || names(m.rightPane.files) != ".. other" {
 		t.Fatalf("right pane at %s with %q", m.rightPane.path, names(m.rightPane.files))
@@ -1280,7 +1286,7 @@ func TestDeleteRefusesAFileReplacedSinceListed(t *testing.T) {
 	m = send(t, m, press(tea.KeyInsert)) // b
 
 	replace(t, filepath.Join(dir, "a"), "new") // By another program, after the listing
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if got := readFile(t, filepath.Join(dir, "a")); got != "new" {
 		t.Fatalf("a holds %q", got)
@@ -1369,7 +1375,7 @@ func TestDeleteLeavesHardLinksAlone(t *testing.T) {
 	m.rightPane.toggleSelection()
 	m.rightPane.cursor = 2
 
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if got := cursorName(t, m.rightPane); got != "b" {
 		t.Fatalf("right cursor moved off the hard link to %s", got)
@@ -1825,13 +1831,13 @@ func TestLostSelectionIsNeverTheCursorEntry(t *testing.T) {
 		t.Fatalf("selection %v, lost %v", m.leftPane.selected, m.leftPane.selectionLost)
 	}
 	logged := len(m.errLog)
-	for _, k := range []rune{tea.KeyF5, tea.KeyF6, tea.KeyF8} {
-		m = send(t, m, press(k))
+	for _, k := range []tea.KeyPressMsg{press(tea.KeyF5), press(tea.KeyF6), trashKey, delKey} {
+		m = send(t, m, k)
 		if top(m) != nil {
-			t.Fatalf("F%d opened %T", k-tea.KeyF1+1, top(m))
+			t.Fatalf("%s opened %T", k, top(m))
 		}
 	}
-	if len(m.errLog) != logged+3 || !strings.Contains(m.errLog[logged].text, "the selection changed on disk; select again") {
+	if len(m.errLog) != logged+4 || !strings.Contains(m.errLog[logged].text, "the selection changed on disk; select again") {
 		t.Errorf("log %v", m.errLog[logged:])
 	}
 	if _, err := os.Stat(filepath.Join(dir, "precious", "keep")); err != nil {
@@ -1841,11 +1847,11 @@ func TestLostSelectionIsNeverTheCursorEntry(t *testing.T) {
 		t.Fatal("precious was copied or moved")
 	}
 
-	// Moving the cursor ends it: F8 then asks about the entry under the cursor.
+	// Moving the cursor ends it: Shift+F8 then asks about the entry under the cursor.
 	m = send(t, m, press(tea.KeyUp))
-	m = send(t, cursorTo(t, m, "precious"), press(tea.KeyF8))
+	m = send(t, cursorTo(t, m, "precious"), delKey)
 	if c, ok := top(m).(confirmModal); !ok || !strings.Contains(c.prompt, "precious") {
-		t.Errorf("after a key in the pane, F8 opened %#v", top(m))
+		t.Errorf("after a key in the pane, Shift+F8 opened %#v", top(m))
 	}
 	m = send(t, m, key('n'))
 

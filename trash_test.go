@@ -370,7 +370,9 @@ func TestTrashWithoutNoReplaceReserves(t *testing.T) {
 	}
 }
 
-func TestTrashIntoUnwritableTrashIsRefused(t *testing.T) {
+// A trash that is there but cannot be written into is a plain error, not errNoTrashHere:
+// the trash is the right place, and deleting for good is no answer.
+func TestTrashIntoUnwritableTrashIsAPlainError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes anywhere")
 	}
@@ -383,8 +385,8 @@ func TestTrashIntoUnwritableTrashIsRefused(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(trash, "info"), 0700) })
 
-	if _, err := trashFile(context.Background(), fileNamed(t, dir, "f")); !errors.Is(err, errNoTrashHere) {
-		t.Errorf("error %v, want errNoTrashHere", err)
+	if _, err := trashFile(context.Background(), fileNamed(t, dir, "f")); errors.Is(err, errNoTrashHere) || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("error %v, want a plain permission error", err)
 	}
 	if readFile(t, filepath.Join(dir, "f")) != "data" {
 		t.Error("the file was touched")

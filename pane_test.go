@@ -104,7 +104,7 @@ func TestPaneOnAnotherSource(t *testing.T) {
 
 	// Nothing that changes files or hands them to another program may run outside the local
 	// filesystem: the paths are the source's, not the disk's.
-	for _, k := range []tea.KeyPressMsg{alt('d'), alt('n'), alt('c'), alt('m'), alt('a'), press(tea.KeyEnter)} {
+	for _, k := range []tea.KeyPressMsg{delKey, trashKey, alt('n'), alt('c'), alt('m'), alt('a'), press(tea.KeyEnter)} {
 		logged := len(m.errLog)
 		m = send(t, m, k)
 		if top(m) != nil || len(m.errLog) != logged+1 || !strings.Contains(m.errLog[logged].text, "local filesystem only") {
@@ -216,7 +216,7 @@ func TestSelectionDoesNotCrossSources(t *testing.T) {
 	if len(m.leftPane.selected) != 0 {
 		t.Fatalf("selection kept across sources: %v", m.leftPane.selected)
 	}
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	send(t, m, key('y')) // Would confirm a delete, had one been asked
 	if got := readFile(t, filepath.Join(local, "a.txt")); got != "keep" {
 		t.Fatalf("local a.txt changed: %q", got)

@@ -160,6 +160,12 @@ func inFile(path string, err error) error {
 	return errors.Join(errs...)
 }
 
+// renamedActions are the names actions had in earlier versions, with what replaced them,
+// for the error a config that still uses one gets.
+var renamedActions = map[string]string{
+	"delete": `"trash" (move to the trash) or "delete_permanently"`,
+}
+
 // actions returns the default actions with the keys c gives them. An action c names gets
 // exactly the keys it lists, none for an empty list, and any other action that has one of
 // those keys by default loses it. A mistake anywhere returns an error and no actions, so
@@ -171,7 +177,11 @@ func (c config) actions() ([]action, error) {
 	taken := make(map[string]string)  // Key → the action c gives it to
 	for _, name := range slices.Sorted(maps.Keys(c.Keys)) {
 		if !slices.ContainsFunc(actions, func(a action) bool { return a.name == name }) {
-			errs = append(errs, fmt.Errorf("keys: no action is called %q", name))
+			if now, ok := renamedActions[name]; ok {
+				errs = append(errs, fmt.Errorf("keys: no action is called %q any more; it is now %s", name, now))
+			} else {
+				errs = append(errs, fmt.Errorf("keys: no action is called %q", name))
+			}
 		}
 		keys[name] = []string{}
 		for _, k := range c.Keys[name] {

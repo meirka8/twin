@@ -54,12 +54,17 @@ func TestKeysReachTheirActions(t *testing.T) {
 	}{
 		{tea.KeyF3, previewModal{}},
 		{tea.KeyF7, inputModal{}},
-		{tea.KeyF8, confirmModal{}},
 	} {
 		m := cursorTo(t, newTestModel(t, dir, dir), "a")
 		m = send(t, m, press(tt.key))
 		if got, want := fmt.Sprintf("%T", top(m)), fmt.Sprintf("%T", tt.want); got != want {
 			t.Errorf("F%d opened %s, want %s", tt.key-tea.KeyF1+1, got, want)
+		}
+	}
+	for _, k := range []tea.KeyPressMsg{delKey, {Code: tea.KeyDelete, Mod: tea.ModShift}} {
+		m := cursorTo(t, newTestModel(t, dir, dir), "a")
+		if m = send(t, m, k); fmt.Sprintf("%T", top(m)) != "main.confirmModal" {
+			t.Errorf("%s opened %T, want the delete question", k, top(m))
 		}
 	}
 
@@ -121,7 +126,7 @@ func TestDisabledActionsDoNothing(t *testing.T) {
 		}
 	}
 	// Nothing to view, copy, move or delete on "..".
-	check(m, alt('v'), alt('c'), alt('m'), alt('d'))
+	check(m, alt('v'), alt('c'), alt('m'), delKey, trashKey)
 	// No directory to open in the other pane on a file.
 	check(cursorTo(t, m, "a"), alt('o'))
 	// Nothing at all in an empty listing.
@@ -129,10 +134,10 @@ func TestDisabledActionsDoNothing(t *testing.T) {
 	if len(empty.leftPane.files) != 0 {
 		t.Fatalf("listing of an empty source: %q", names(empty.leftPane.files))
 	}
-	check(empty, alt('v'), alt('c'), alt('m'), alt('d'), alt('p'), press(tea.KeyInsert), alt('o'))
+	check(empty, alt('v'), alt('c'), alt('m'), delKey, trashKey, alt('p'), press(tea.KeyInsert), alt('o'))
 	// On ".." of another source there is nothing to act on, so nothing to refuse either.
 	mem := &memSource{files: map[string]string{"/docs/a.txt": "x"}}
-	check(load(t, m, false, mem, "/docs"), alt('c'), alt('m'), alt('d'))
+	check(load(t, m, false, mem, "/docs"), alt('c'), alt('m'), delKey, trashKey)
 }
 
 func TestTheKeyThatOpenedAModalClosesIt(t *testing.T) {
@@ -177,7 +182,7 @@ func TestKeyBarComesFromTheActions(t *testing.T) {
 	m := newTestModel(t, dir, dir)
 	for _, width := range []int{120, 80, 40} {
 		m = send(t, m, tea.WindowSizeMsg{Width: width, Height: 28})
-		const want = "1Help 3View 5Copy 6Move 7MkDir 8Delete 9Palette 10Quit"
+		const want = "1Help 3View 5Copy 6Move 7MkDir 8Trash 9Palette 10Quit"
 		if got := bar(m); width >= 80 && got != want {
 			t.Errorf("key bar on %d columns:\n%s\nwant:\n%s", width, got, want)
 		}
@@ -186,7 +191,7 @@ func TestKeyBarComesFromTheActions(t *testing.T) {
 		}
 	}
 	// On 40 columns every key keeps its number and the start of its label, as in mc.
-	if got, want := ansi.Strip(m.keyBarView()), "1Help3View5Copy6Move7MkDi8Dele9Pale10Qui"; got != want {
+	if got, want := ansi.Strip(m.keyBarView()), "1Help3View5Copy6Move7MkDi8Tras9Pale10Qui"; got != want {
 		t.Errorf("key bar on 40 columns: %q, want %q", got, want)
 	}
 	// Narrower still, the keys of the first actions stay: Quit, Help, the palette.

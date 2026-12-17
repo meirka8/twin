@@ -460,7 +460,7 @@ func TestNestedDeleteFailureIsOneLine(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(sub, 0755) })
 	m := cursorTo(t, newTestModel(t, dir, dir), "d")
-	m = send(t, m, alt('d'))
+	m = send(t, m, delKey)
 	m = send(t, m, key('y'))
 	if len(m.errLog) != 1 || m.errLog[0].text != "delete d: d/sub/x: permission denied" {
 		t.Fatalf("log %+v", m.errLog)

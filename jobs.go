@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -13,8 +14,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The job manager: copies, moves and deletes run as jobs in the background, a few at a
-// time, each with its progress, and each can be paused, resumed and cancelled.
+// The job manager: copies, moves, deletes and trashes run as jobs in the background, a few
+// at a time, each with its progress, and each can be paused, resumed and cancelled.
 //
 // How a job runs. Update adds it (m.startJob) and gets back the command that runs it. That
 // command is the job: it works out the real paths the job touches, waits in the queue for
@@ -25,18 +26,21 @@ import (
 // The queue. At most limit jobs run at once ([jobs] concurrency; a paused job keeps its
 // place). Jobs start in the order they were added, except that one may start before an
 // earlier job that waits only if the two touch no common path. Two jobs overlap when a
-// path one of them reads, writes or removes (its sources, and for a copy or move their
-// places at the destination) is the same as, or inside, or holds, a path of the other.
-// Paths are compared by name, with their directories' symlinks resolved, and by the
-// identity (device and inode) of what is there and of the directories above it, so that a
-// bind mount, a hard link or another case on a case-insensitive filesystem is the same
-// path (see jobpaths.go). So a delete of a folder never starts while a copy out of it or
-// into it runs, and a second copy to the same file waits for the first: the order the
-// user gave is the order on disk. A job that touches no path overlaps nothing. A queued
-// job can be held (paused before it starts): it does not start until resumed, and still
-// holds back the later jobs it overlaps. Working out a job's paths reads the disk, on the
-// job's goroutine; until it is done, the job holds back every later job, and on a hung
-// mount that lasts until the job is cancelled (see run).
+// path one of them reads, writes or removes (its sources, for a copy or move their places
+// at the destination, and for a trash the trash directories it may write into) is the
+// same as, or inside, or holds, a path of the other. Paths are compared by name, with
+// their directories' symlinks resolved, and by the identity (device and inode) of what is
+// there and of the directories above it, so that a bind mount, a hard link or another
+// case on a case-insensitive filesystem is the same path (see jobpaths.go). So a delete of
+// a folder never starts while a copy out of it or into it runs, and a second copy to the
+// same file waits for the first: the order the user gave is the order on disk. A delete
+// of the trash waits for a trash into it; trash jobs into the same trash (all those of the
+// home filesystem, into ~/.local/share/Trash) run one after another, and wait behind any
+// job that touches that trash. A job that touches no path overlaps nothing. A queued job
+// can be held (paused before it starts): it does not start until resumed, and still holds
+// back the later jobs it overlaps. Working out a job's paths reads the disk, on the job's
+// goroutine; until it is done, the job holds back every later job, and on a hung mount
+// that lasts until the job is cancelled (see run).
 //
 // Progress. The job's progress (see copy.go's progress) is counted with atomics by the
 // goroutine that does the work. The model hears about it through one subscription for
@@ -62,6 +66,7 @@ const (
 	jobCopy jobKind = iota
 	jobMove
 	jobDelete
+	jobTrash
 )
 
 func (k jobKind) String() string {
@@ -70,6 +75,8 @@ func (k jobKind) String() string {
 		return "copy"
 	case jobMove:
 		return "move"
+	case jobTrash:
+		return "trash"
 	default:
 		return "delete"
 	}
@@ -132,6 +139,9 @@ type jobSpec struct {
 	dest  string // The destination directory of a copy or move, or the directory of a delete
 	// paths are every path the job reads, writes or removes, for the overlap rule.
 	paths []string
+	// morePaths, if set, adds to paths those that take reading the disk to know (the trash
+	// directory a trash writes into). It runs on the job's goroutine, as paths are resolved.
+	morePaths func() []string
 	// work does the job, reporting to prog and stopping soon after ctx is cancelled. It
 	// returns the result to apply when the job is over and the error that result reports,
 	// one line per file not done.
@@ -242,8 +252,12 @@ func (jm *jobManager) run(j *job) tea.Msg {
 	over := !j.state.active() // Cancelled already: not even the paths are looked at
 	jm.mu.Unlock()
 	var resolved []jobPath
-	if !over {
-		resolved = resolveJobPaths(j.paths) // Reads the disk: not under the lock
+	if !over { // Both read the disk: not under the lock
+		paths := j.paths
+		if j.morePaths != nil {
+			paths = slices.Concat(paths, j.morePaths())
+		}
+		resolved = resolveJobPaths(paths)
 	}
 	jm.mu.Lock()
 	j.resolved, j.isResolv = resolved, true
@@ -766,6 +780,166 @@ func deleteJob(src Source, dir string, files []file) jobSpec {
 	}
 }
 
+// trashJob is the job that moves files, the entries of dir of src, to the trash. Besides
+// the files, the overlap rule counts the trash directories they may go to (see
+// trashPlaces), so that a delete of the trash, or of a folder that holds it, waits for it.
+// So trash jobs from the same filesystem run one after another, and wait behind any job
+// that touches its trash (~/.local/share/Trash for the home filesystem).
+func trashJob(src Source, dir string, files []file) jobSpec {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	return jobSpec{
+		kind:  jobTrash,
+		title: fmt.Sprintf("Trash %s in %s", countItems(files), dir),
+		dest:  dir,
+		paths: paths,
+		morePaths: func() []string {
+			if localOnly("Trash", src) != nil {
+				return nil // Nothing is trashed: the work refuses
+			}
+			dirs, _ := trashPlaces(dir)
+			return dirs
+		},
+		work: func(ctx context.Context, prog progress) (result, error) {
+			res := trashFiles(ctx, src, files, prog)
+			msg := trashDoneMsg{source: src, dir: dir, trashed: res.trashed, noTrash: res.noTrash,
+				noTrashWhy: res.noTrashWhy, noTrashErr: res.noTrashErr, err: res.err}
+			if localOnly("Trash", src) == nil {
+				msg.dirID = localID(dir, true)
+			}
+			// The files the trash cannot take do not make the job fail: they are in the log as
+			// notices, and the question that follows the job is about them. The job failed only
+			// for the other files.
+			return msg, res.err
+		},
+		skipped: func(err error) result { return trashDoneMsg{source: src, dir: dir, err: err} },
+	}
+}
+
+// trashDoneMsg is the result of a trash job.
+type trashDoneMsg struct {
+	source Source
+	dir    string // The directory the files were trashed from
+	dirID  fileID // Its identity, to find it under another path
+	// trashed are the items now in the trash, in the order trashed: the batch undo puts back.
+	trashed []trashedItem
+	// noTrash are the files whose filesystem has no usable trash, noTrashWhy which trash was
+	// tried for each and why it cannot be used, and noTrashErr the same as one line each.
+	noTrash    []file
+	noTrashWhy []*noTrashError
+	noTrashErr error
+	err        error // One line per other file not trashed, or the cancel
+}
+
+// apply keeps the batch for undo, drops the trashed files from both selections and reloads
+// the panes, as a delete does (see fileDeletedMsg.apply), and reports the errors, with a
+// toast. Then the files the trash could not take are logged as notices and, unless the job
+// was cancelled, offered for a permanent delete in one asyncConfirm: confirming deletes
+// exactly those, as a delete job, which checks again that each is still the file listed;
+// dismissing it selects them again where they are shown.
+func (msg trashDoneMsg) apply(m *model) tea.Cmd {
+	if len(msg.trashed) > 0 {
+		m.lastTrash = msg.trashed
+	}
+	deleted := make(map[string]struct{}, len(msg.trashed))
+	for _, it := range msg.trashed {
+		// The item's own name: the trash resolves only the directory's symlinks.
+		deleted[filepath.Join(msg.dir, filepath.Base(it.originalPath))] = struct{}{}
+	}
+	done := fileDeletedMsg{err: msg.err, source: msg.source, dir: msg.dir, dirID: msg.dirID, deleted: deleted}
+	if len(msg.noTrash) > 0 && isCancel(msg.err) { // Cancelled: no question, just the reasons
+		done.err = errors.Join(msg.err, msg.noTrashErr)
+	}
+	cmd := done.apply(m) // The toast is about the files that failed for real
+	if len(msg.noTrash) == 0 || isCancel(msg.err) {
+		return cmd
+	}
+	for _, line := range errorLines(msg.noTrashErr) {
+		m.logNotice(line)
+	}
+	src, dir, dirID, files := msg.source, msg.dir, msg.dirID, msg.noTrash
+	m.openBelow(newAsyncConfirm("Delete for good?", noTrashBody(files, msg.noTrashWhy), "Delete for good",
+		func(m *model) tea.Cmd { return m.startJob(deleteJob(src, dir, files)) },
+		func(m *model) tea.Cmd {
+			m.reselect(src, dir, dirID, files)
+			return nil
+		}))
+	return cmd
+}
+
+// reselect selects again, in the panes showing directory dir of src (whose identity is
+// dirID), those of files that are still listed there as the same file.
+func (m *model) reselect(src Source, dir string, dirID fileID, files []file) {
+	for _, p := range m.panesShowing(src, dir, dirID) {
+		for _, f := range files {
+			path := filepath.Join(p.path, f.Name)
+			i := slices.IndexFunc(p.files, func(g file) bool { return g.Path == path && !g.IsParent })
+			if i < 0 || !f.ID.stillIs(p.files[i].ID) {
+				continue
+			}
+			if p.selected == nil {
+				p.selected = make(map[string]fileID)
+			}
+			p.selected[path] = p.files[i].ID
+			p.selectionLost = false
+		}
+	}
+}
+
+// noTrashMaxNames is how many names the question lists before "and N more".
+const noTrashMaxNames = 5
+
+// noTrashBody is what the question about files the trash could not take says: which trash
+// was tried and why it cannot be used, which files, and that a folder goes with everything
+// in it.
+func noTrashBody(files []file, why []*noTrashError) []string {
+	what, it := fmt.Sprintf("%d items", len(files)), "them"
+	if len(files) == 1 {
+		what, it = files[0].Name, "it"
+	}
+	body := []string{what + " can't go to the trash."}
+	seen := make(map[string]bool)
+	for _, w := range why {
+		if w == nil {
+			continue
+		}
+		line := fmt.Sprintf("Tried %s: %s (%v).", w.trash, w.reason, w.err)
+		if !seen[line] {
+			seen[line] = true
+			body = append(body, line)
+		}
+	}
+	if len(files) > 1 {
+		var names []string
+		for _, f := range files[:min(len(files), noTrashMaxNames)] {
+			names = append(names, f.Name)
+		}
+		list := strings.Join(names, ", ")
+		if more := len(files) - len(names); more > 0 {
+			list += fmt.Sprintf(" and %d more", more)
+		}
+		body = append(body, list+".")
+	}
+	folders := 0
+	for _, f := range files {
+		if f.IsDir && !f.IsSymlink {
+			folders++
+		}
+	}
+	ask := fmt.Sprintf("Delete %s for good?", it)
+	switch {
+	case len(files) == 1 && folders == 1:
+		ask = "Delete the folder and everything in it for good?"
+	case folders == 1:
+		ask += " 1 of them is a folder: it goes with everything in it."
+	case folders > 1:
+		ask += fmt.Sprintf(" %d of them are folders: they go with everything in them.", folders)
+	}
+	return append(body, ask)
+}
+
 // jobsStatus sums up the active jobs for the status bar: the first one that runs, as
 // "copy 1/3 → usb 58% 42M/s 3s left" (files done of all, and the destination's name),
 // and how many others are not over. "" when none is.
@@ -790,7 +964,7 @@ func jobsStatus(infos []jobInfo) string {
 	if first.totalFiles > 0 {
 		s += fmt.Sprintf(" %d/%d", max(first.files, 0), first.totalFiles)
 	}
-	if first.kind != jobDelete && first.dest != "" {
+	if first.kind != jobDelete && first.kind != jobTrash && first.dest != "" {
 		s += " → " + filepath.Base(first.dest)
 	}
 	switch first.state {
