@@ -401,7 +401,7 @@ var errToolStart = errors.New("could not start")
 var startTool = func(ctx context.Context, argv []string) (toolProc, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.WaitDelay = time.Second
-	stderr := &headBuffer{room: 4096}
+	stderr := &cappedBuffer{limit: 4096}
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -417,30 +417,6 @@ var startTool = func(ctx context.Context, argv []string) (toolProc, error) {
 		}
 		return err
 	}}, nil
-}
-
-// headBuffer keeps the first room bytes written to it.
-type headBuffer struct {
-	mu   sync.Mutex
-	buf  []byte
-	room int
-}
-
-func (b *headBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if n := min(len(p), b.room-len(b.buf)); n > 0 {
-		b.buf = append(b.buf, p[:n]...)
-	}
-	return len(p), nil
-}
-
-// firstLine is the first line written, safe to show.
-func (b *headBuffer) firstLine() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	line, _, _ := strings.Cut(strings.TrimSpace(string(b.buf)), "\n")
-	return safeText(line)
 }
 
 // runTool runs the program argv of engine and hands over each result it prints that

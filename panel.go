@@ -229,6 +229,7 @@ func (m *model) quickRequest(f file) previewRequest {
 	}
 	t := m.textOptions(m.panel.raw, m.panel.noWrap)
 	req.opts.raw, req.opts.noWrap, req.opts.noSyntax, req.opts.noMarkdown = t.raw, t.noWrap, t.noSyntax, t.noMarkdown
+	req.opts.noPrograms = m.cfg.Preview.options().noPrograms
 	return m.folderOptions(p, req)
 }
 

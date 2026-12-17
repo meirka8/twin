@@ -157,10 +157,7 @@ var (
 // enough to load itself, not to read a blob. A git over the limit fails to allocate and
 // says so ("Out of memory"), or is killed by the kernel; either is a failed diff.
 func limitGit(pid int) error {
-	if err := unix.Prlimit(pid, unix.RLIMIT_AS, &unix.Rlimit{Cur: gitMemLimit, Max: gitMemLimit}, nil); err != nil {
-		return err
-	}
-	return unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: gitCPULimit, Max: gitCPULimit}, nil)
+	return limitProcess(pid, procLimit{unix.RLIMIT_AS, gitMemLimit}, procLimit{unix.RLIMIT_CPU, gitCPULimit})
 }
 
 // gitStderrLimit is how much of git's stderr a capped run keeps for its error.
@@ -186,37 +183,17 @@ func execGitCapped(ctx context.Context, dir string, limit int, args ...string) (
 		}
 		err = cmd.Wait() // Wait has finished the copies: out is no longer written
 	}
-	if out.over {
-		return out.buf.Bytes(), nil
+	if out.Over() {
+		return out.Bytes(), nil
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		exitErr.Stderr = errOut.buf.Bytes()
+		exitErr.Stderr = errOut.Bytes()
 	}
 	if err != nil {
 		return nil, err
 	}
-	return out.buf.Bytes(), nil
-}
-
-// cappedBuffer keeps the first limit bytes written to it and drops the rest, calling full
-// (if set) once something is dropped. Writes never fail, so the writer is never blocked.
-type cappedBuffer struct {
-	buf   bytes.Buffer
-	limit int
-	over  bool
-	full  func()
-}
-
-func (c *cappedBuffer) Write(p []byte) (int, error) {
-	if room := c.limit - c.buf.Len(); room > 0 {
-		c.buf.Write(p[:min(len(p), room)])
-	}
-	if len(p) > 0 && c.buf.Len() >= c.limit && !c.over && c.full != nil {
-		c.over = true
-		c.full()
-	}
-	return len(p), nil
+	return out.Bytes(), nil
 }
 
 // gitConfigArgs list every configuration setting with its scope, includes followed.

@@ -242,7 +242,7 @@ func renderInChild(ctx context.Context, slot previewSlot, job markdownJob) ([]st
 	cmd := exec.CommandContext(run, exe)
 	cmd.Env = []string{markdownChildEnv + "=1"}
 	cmd.Stdin = bytes.NewReader(in)
-	out := &cappedBuffer{limit: markdownOutLimit + 1} // One byte past the limit tells it was passed (git.go)
+	out := &cappedBuffer{limit: markdownOutLimit + 1} // One byte past the limit tells it was passed (capped_exec.go)
 	cmd.Stdout = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // Off Twin's terminal, its own group
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -254,11 +254,11 @@ func renderInChild(ctx context.Context, slot previewSlot, job markdownJob) ([]st
 	if err != nil {
 		return nil, fmt.Errorf("the renderer failed: %w", err)
 	}
-	if out.buf.Len() > markdownOutLimit {
+	if out.Len() > markdownOutLimit {
 		return nil, errors.New("too much output")
 	}
 	var lines []string
-	if err := json.Unmarshal(out.buf.Bytes(), &lines); err != nil {
+	if err := json.Unmarshal(out.Bytes(), &lines); err != nil {
 		return nil, fmt.Errorf("the renderer failed: %w", err)
 	}
 	for i, l := range lines {

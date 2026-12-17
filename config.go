@@ -52,11 +52,15 @@ type previewConfig struct {
 	// Markdown renders Markdown files; without it they are highlighted as source. nil is
 	// true. See preview_markdown.go.
 	Markdown *bool `toml:"markdown"`
+	// Programs lets a preview run a program on the file (pdftotext for a PDF, ffprobe for
+	// audio and video): false never runs one. nil is true. See preview_tools.go.
+	Programs *bool `toml:"programs"`
 }
 
 // options are the preview options the section sets.
 func (c previewConfig) options() previewOptions {
-	return previewOptions{noSyntax: c.Syntax != nil && !*c.Syntax, noMarkdown: c.Markdown != nil && !*c.Markdown}
+	return previewOptions{noSyntax: c.Syntax != nil && !*c.Syntax, noMarkdown: c.Markdown != nil && !*c.Markdown,
+		noPrograms: c.Programs != nil && !*c.Programs}
 }
 
 // copyConfig is the [copy] section. A job takes it when it is made, so a change applies to
