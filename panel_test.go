@@ -271,7 +271,10 @@ func TestInfoOfALocalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	when := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := os.Chtimes(path, when.Add(time.Hour), when); err != nil {
+	// An access time in the future: reading the file (its MIME type) leaves it alone even
+	// under relatime, which moves an access time older than the change time or a day.
+	accessed := time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
+	if err := os.Chtimes(path, accessed, when); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("notes.txt", filepath.Join(dir, "link")); err != nil {
@@ -296,7 +299,7 @@ func TestInfoOfALocalFile(t *testing.T) {
 		"Owner    user (" + strconv.Itoa(int(st.Uid)) + ")",
 		"Group    group (" + strconv.Itoa(int(st.Gid)) + ")",
 		"Modified 2025-01-02 03:04:05.000",
-		"Accessed 2025-01-02 04:04:05.000",
+		"Accessed " + accessed.Format("2006-01-02 15:04:05.000"),
 		"Inode    " + strconv.FormatUint(st.Ino, 10),
 		"Links    1",
 		"MIME     text/plain; charset=utf-8",
