@@ -79,6 +79,10 @@ type pane struct {
 	// sizing is the sizes of the folders counted (Space, Size All Folders) and the walk
 	// counting them; see dirsize.go.
 	sizing dirSizing
+
+	// stale: the pane was hidden as a tab (see hide) and has not shown a listing of its own
+	// since it came back, so it may show what is no longer there.
+	stale bool
 }
 
 // newPane returns an empty pane on dir of src; loadDirectoryCmd fills it.
@@ -147,10 +151,12 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 	errs := []error{msg.err}
 	var cmds []tea.Cmd
 	installed := false
-	for _, p := range m.panes() {
-		if p.id != msg.paneID {
+	panes := m.panes()
+	for _, p := range append(panes[:], m.hiddenTab(msg.paneID)) {
+		if p == nil || p.id != msg.paneID {
 			continue
 		}
+		shownTab := m.isShown(p) // A hidden tab only takes the listing; see tabs.go
 		latest := msg.seq == p.loadSeq
 		if latest {
 			p.pending = 0
@@ -172,6 +178,13 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 		if shown {
 			cmds = append(cmds, m.recordVisit(p, msg, from, dir, focus, first))
 			p.shownSeq = msg.seq
+		}
+		if !shown && latest && shownTab && p.stale {
+			// The listing showTab left to come failed: read where the tab is, or above it
+			cmds = append(cmds, p.refreshCmd(""))
+		}
+		if shown && shownTab {
+			p.stale = false
 			cmds = append(cmds, m.gitCmd(p, reload && !msg.keepGit))
 			installed = true
 			if note := p.hiddenFocus(msg.focusPath); note != "" {

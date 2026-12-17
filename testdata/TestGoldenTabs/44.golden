@@ -1,0 +1,8 @@
+┌─ 1 2 3 ─ /p/src ───┐┌─ 1 2 ─ /back ──────┐
+│ ..                 ││ ..                 │
+│ main.go            ││ old.txt            │
+│                    ││                    │
+│                    ││                    │
+└─────────── 1 item ─┘└─────────── 1 item ─┘
+ .. | parent directory | drwxr-xr-x | 2026…
+1Help3View4Edit5Copy6Move7MkDi8Tras9Pal10Qui

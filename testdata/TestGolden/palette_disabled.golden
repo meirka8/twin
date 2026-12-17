@@ -8,14 +8,14 @@
 │ Undo                          Ctrl+Z ││                                      │
 │ Select                        Insert ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
+│ Close Tab                     Ctrl+W ││                                      │
 │ Select and Size                Space ││                                      │
+│ Previous Tab Ctrl+Shift+Tab Alt+PgUp ││                                      │
 │ Edit                        Alt+E F4 ││                                      │
 │ Brief/Full                     Alt+T ││                                      │
+│ Next Tab           Ctrl+Tab Alt+PgDn ││                                      │
 │ Size All Folders                     ││                                      │
 │ Compare                     Shift+F2 ││                                      │
-│                                      ││                                      │
-│                                      ││                                      │
-│                                      ││                                      │
 │                                      ││                                      │
 │ Delete needs selected files, or a    ││                                      │
 │ file or folder under the cursor.     ││                                      │

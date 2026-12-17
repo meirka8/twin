@@ -128,6 +128,8 @@ type listing struct {
 	icons   bool     // An icon in front of each name; see icons.go
 	home    string
 	ascii   bool // Glyphs in ASCII: the filter line's and the sort's arrows
+	// tabs are the tabs of the pane's side, for its header; empty with one tab (see tabs.go).
+	tabs tabStrip
 }
 
 // listing returns the model's current listing options for the panes' views. The time

@@ -362,7 +362,7 @@ func (c panesConfig) showHidden() bool { return c.ShowHidden == nil || *c.ShowHi
 // applyPanes gives both panes the order and the hidden files of c, where it differs from
 // was: what the user changed in a pane stays until the config changes that setting.
 func (m *model) applyPanes(was, c panesConfig) {
-	for _, p := range m.panes() {
+	for _, p := range m.everyPane() { // The hidden tabs too
 		if spec := c.spec(); spec != was.spec() {
 			p.setSort(spec)
 		}

@@ -196,6 +196,10 @@ action as in the last column.
 | `Alt+Left` `Alt+Y` | | Go back to the directory the active pane was in before | `back` |
 | `Alt+Right` `Alt+U` | | Go forward again, after Back | `forward` |
 | `Alt+H` | | The active pane's directory history, newest first: go to any of them | `history` |
+| `Ctrl+T` | | Open a new tab in the active pane, on its directory | `new_tab` |
+| `Ctrl+W` | | Close the active pane's tab and show the next one; the last tab stays | `close_tab` |
+| `Ctrl+Tab` `Alt+PgDn` | | Show the active pane's next tab (Ctrl+Tab needs the Kitty keyboard protocol; elsewhere it is Tab) | `next_tab` |
+| `Ctrl+Shift+Tab` `Alt+PgUp` | | Show the active pane's previous tab (Ctrl+Shift+Tab needs the Kitty keyboard protocol) | `previous_tab` |
 | `Alt+J` | | Jobs panel: progress; pause, resume or cancel a job, read its errors | `jobs` |
 | `Alt+L` | | Error log | `error_log` |
 | `Alt+T` | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
@@ -323,6 +327,43 @@ subvolume), and never follows a symlink. What it could not read, or skipped for 
 reported in the [error log](#errors) and marks the size as described under
 [Full mode](#the-screen). In the trash, Size All Folders says it works on the local filesystem
 only.
+
+### Tabs
+
+Each side of the screen has its own tabs, as in Total Commander. Ctrl+T opens a new tab after
+the last one, on the same directory as the one you are in, and shows it. Ctrl+W closes the tab
+and shows the next one (the previous one when it was the last); the last tab of a side is never
+closed. Ctrl+Tab and Alt+PgDn show the next tab, Ctrl+Shift+Tab and Alt+PgUp the previous one,
+round the end. Ctrl+Tab and Ctrl+Shift+Tab need the Kitty keyboard protocol; elsewhere the
+terminal sends Tab, so use Alt+PgDn and Alt+PgUp. Tab itself still switches between the two
+sides. Only the active side's tabs change; Close, Next and Previous Tab are disabled while it
+has a single tab.
+
+A tab keeps its own directory, cursor, selection, sort, filter, listing mode and history. A new
+tab starts with the directory, cursor, sort, hidden-files setting, listing mode and history of
+the tab it was opened from, but no selection and no filter.
+
+The tabs you do not see are not watched. A hidden tab is read again when you show it, and if its
+directory went away meanwhile it climbs to the nearest folder that exists. A hidden tab follows a
+rename of its folder, or of an entry it lists, made in the other tab, so it still shows the same
+place under the new name, with the cursor and the selection on the same entries. A
+[folder-size](#folder-sizes) count in a tab stops when the tab is hidden or closed; the sizes
+counted so far stay in the tab, but a tab that is shown again is read again and keeps only the
+sizes of folders that have not changed.
+
+**The tab strip.** From two tabs on, the pane's header starts with the strip, in front of the
+path. The strip takes the widest form that leaves room to spare:
+
+1. The numbers with the names of the directories, the one shown highlighted: `1 src │ 2 docs`.
+   A name longer than 16 cells is cut in the middle.
+2. The same with the names cut to 6 cells.
+3. The numbers alone: `1 │ 2 │ 3`.
+4. The tab shown and how many there are: `2/5`.
+
+A pane too narrow for the last has no strip. The numbers take the room of the free space, and
+below that the folders in the middle of the path shrink first; the last directory of the path,
+the git branch and the sort mark never give way to the strip. See
+[Pane header and footer](#pane-header-and-footer) for the rest of the order.
 
 ### Sorting
 
@@ -1115,8 +1156,19 @@ Twin remembers some things between sessions in `$XDG_STATE_HOME/twin/state.json`
 - the favorites, as soon as they change;
 - the directories visited, as a `frecency` map of path to a visit count and the time of the last
   visit, a few seconds after visits;
-- the right pane's directory, when Twin quits or its terminal is closed. Next time the right
-  pane opens there, unless the directory is gone.
+- the right pane's directory, when Twin quits or its terminal is closed (`right_dir`). Next time
+  the right pane opens there, unless the directory is gone;
+- the [tabs](#tabs) of both sides, when Twin quits or its terminal is closed: for each side a
+  list of tabs and the one shown. A tab has a `dir` and, all optional, `sort`, `reverse`,
+  `dirs_first`, `natural` and `filter`. A tab saves only the parts of its order that differ from
+  `[panes]`; the rest follows the config, also when the config changes between sessions. Tabs on
+  something other than the local filesystem are not saved.
+
+When Twin starts, a tab whose directory is gone is left out. If it starts outside the directory
+of the first saved left tab, a new first tab opens on the working directory and the saved tabs
+follow it, so the left side shows the working directory as before. If no tab of the right side
+can be restored, the right side opens on `right_dir`, else on the working directory. Between two
+Twins the last one to quit wins for the tabs.
 
 A save changes only what changed. So two Twins running at once keep each other's changes, and
 if both change the favorites, the later change wins; visits from several Twins add up. Twin

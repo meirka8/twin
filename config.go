@@ -152,12 +152,14 @@ func loadConfig(path string) (config, []action, error) {
 }
 
 // setConfig makes c the config, with the actions it gives keys to (from loadConfig).
-// A new [view] mode sets both panes' mode; a config that leaves it as it was keeps the
+// A new [view] mode sets every tab's mode; a config that leaves it as it was keeps the
 // modes Alt+T gave them. So with [panes]: its order and hidden files, as Ctrl+F3 to
 // Ctrl+F6 and Alt+. set them.
 func (m *model) setConfig(c config, actions []action) {
 	if mode := c.View.listingMode(); mode != m.cfg.View.listingMode() {
-		m.leftPane.mode, m.rightPane.mode = mode, mode
+		for _, p := range m.everyPane() {
+			p.mode = mode
+		}
 	}
 	m.applyPanes(m.cfg.Panes, c.Panes)
 	m.cfg = c

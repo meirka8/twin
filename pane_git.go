@@ -114,6 +114,11 @@ func (m *model) setGit(was bool) tea.Cmd {
 	for _, p := range m.panes() {
 		cmds = append(cmds, m.gitCmd(p, true))
 	}
+	if !now {
+		for _, p := range m.hiddenTabs() { // Read again when shown, if git is on by then
+			p.git, p.gitMarks, p.gitRoot = nil, nil, ""
+		}
+	}
 	return tea.Batch(cmds...)
 }
 

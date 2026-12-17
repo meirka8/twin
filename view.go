@@ -148,8 +148,9 @@ func (m model) render() string {
 // the active pane's place, cut to the pane's box so that it never pushes the other pane
 // aside.
 func (m model) panesView() string {
-	l := m.listing()
-	left, right := m.leftPane.view(&m.styles, l), m.rightPane.view(&m.styles, l)
+	l, r := m.listing(), m.listing()
+	l.tabs, r.tabs = m.tabStrip(sideLeft), m.tabStrip(sideRight)
+	left, right := m.leftPane.view(&m.styles, l), m.rightPane.view(&m.styles, r)
 	width, height := m.activePane().boxSize()
 	for _, md := range slices.Backward(m.modals) {
 		if s := md.paneView(&m, width, height); s != "" {

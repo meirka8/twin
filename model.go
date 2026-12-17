@@ -195,11 +195,16 @@ type model struct {
 	undo undoStack
 	// frecency ranks the directories the favorites show under Recent; see history.go.
 	frecency frecencyState
+	// tabs are the tabs of each side, by sideLeft and sideRight; leftPane and rightPane are
+	// the ones shown. lastPaneID is the highest id a pane was given. See tabs.go.
+	tabs       [2]tabSet
+	lastPaneID int
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,
-// the right one where it was when Twin last quit, and the keys and favorites from the
-// config and the state.
+// the right one where it was when Twin last quit, each side with the tabs it had then (the
+// left one's first on the working directory), and the keys and favorites from the config
+// and the state.
 func initialModel() model {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -238,6 +243,9 @@ func initialModel() model {
 			m.setConfig(c, actions)
 		}
 		errs = append(errs, err) // With a mistake in the file, the default keys stay
+	}
+	if st.Tabs != nil { // After the config, whose order and hidden files the tabs start from
+		m.restoreTabs(st.Tabs, cwd, startDir(st.RightDir, cwd), isDirectory)
 	}
 	m.frecency.zoxided = m.cfg.History.Zoxide // Init asks zoxide
 	m.startErr = errors.Join(errs...)

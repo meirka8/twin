@@ -153,6 +153,16 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	m.drives = []string{"/run/media/user/" + hostileNames[2]}
 	screen("favorites", send(t, m, alt('f')))
 	screen("quick search", send(t, m, tea.PasteMsg{Content: "\x1b]0;x\x07\u202e"}))
+
+	// The tab strip names a tab after its directory.
+	tabbed := send(t, goldenModel(t, 120, 8, fixtureHome(), "/home/user/projects", "/home/user/backup"), ctrl('t'))
+	for _, name := range hostileNames {
+		tabbed.tabs[sideLeft].saved[0].path = "/tmp/" + name
+		if top, _, _ := strings.Cut(ansi.Strip(tabbed.render()), "\n"); !strings.HasPrefix(top, "┌─ 1 ") {
+			t.Errorf("no tab strip for %q: %s", name, top)
+		}
+		screen("tab strip with "+name, tabbed)
+	}
 }
 
 // Drawing a name safely never changes it: operations act on the real file.

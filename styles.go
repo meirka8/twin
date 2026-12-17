@@ -44,6 +44,9 @@ type styles struct {
 	borderNote  lipgloss.Style
 	selectCount lipgloss.Style
 	sortMark    lipgloss.Style // The order in the header, when not by name: "↓size"
+	// The tab strip in the header (see tabs.go): the tab shown, and the others.
+	tabCurrent lipgloss.Style
+	tabOther   lipgloss.Style
 
 	// The quick filter's line at the top of a pane (see pane.filterLine): its glyph, the
 	// pattern, and the pattern's field while it is typed.
@@ -167,6 +170,8 @@ func newStyles(p palette, plain bool) styles {
 	s.borderNote = s.borderNote.Foreground(p.Subtle)
 	s.selectCount = s.selectCount.Foreground(p.Selected).Bold(true)
 	s.sortMark = s.sortMark.Foreground(p.Accent)
+	s.tabCurrent = s.tabCurrent.Foreground(p.Accent).Bold(true).Underline(true)
+	s.tabOther = s.tabOther.Foreground(p.Subtle)
 	s.filterGlyph = s.filterGlyph.Foreground(p.Accent).Bold(true)
 	s.filterText = s.filterText.Foreground(p.Fg)
 	s.filterInput = inputStyles(s.filterText)
@@ -224,6 +229,7 @@ func plainStyles() styles {
 	s.headerPath[1] = s.headerPath[1].Bold(true)
 	s.selectCount = s.selectCount.Bold(true)
 	s.sortMark = s.sortMark.Bold(true)
+	s.tabCurrent = s.tabCurrent.Reverse(true)
 	s.filterGlyph = s.filterGlyph.Bold(true)
 	s.filterInput = inputStyles(s.filterText)
 	for k, name := range s.names {
