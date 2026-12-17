@@ -442,6 +442,9 @@ Twin also guards against the destination changing while the batch waits for your
   batch was planned; nothing was overwritten`.
 - In a directory merged into an existing one, an entry that is the same file as its source (a
   symlink into the destination, for example) is refused, as it is at the top level.
+- A temporary file that another program replaced at the destination before it was renamed into
+  place is refused with `NAME was replaced at the destination by another program while it was
+  being copied; it was not copied`, and a move keeps its source.
 - Free space is checked before anything is copied. If the destination does not have room, nothing
   is copied and the error says what is needed and what is free.
 
@@ -473,8 +476,20 @@ When a batch finishes, both panes reload. A pane whose directory was moved away 
 nearest directory that is left, and says so. A failed entry does not stop the rest of the batch, and
 each failure goes to the error log. A copy or move is a [job](#jobs) and runs in the background.
 
+Every walk through a tree (copy, move, merge, counting sizes, rename, undo) goes through folders
+Twin has opened and checked, one level at a time, and reads, writes and removes entries relative
+to those open folders, never by a path joined from names. Another user who can write into a folder
+being copied or moved therefore cannot redirect Twin outside it by swapping a folder for a
+symlink or for another folder. A source folder swapped for another while the batch runs is
+refused with `NAME: its folder changed since it was copied`, and a move keeps the source. A copy
+into a folder that lies inside its own source, reached through a bind mount for example, is
+refused. Delete, including delete in the trash browser, works the same way.
+
 Known limits of the copy engine:
 
+- Deleting a tree hundreds of levels deep can fail when the limit of open files is low.
+- A folder swapped in the instant between Twin's last check and the rename that places a file is
+  still possible.
 - Inside an approved merge, entries are replaced without a check that each is still the file Twin
   saw; only the same-file check applies.
 - A partial copy on FAT whose inode number changed may be left after a failed item of a

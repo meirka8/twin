@@ -212,12 +212,13 @@ func renameJob(paneID int, src Source, f file, dirID fileID, name string) jobSpe
 			}
 			prog.current(f.Name)
 			msg.dirID = dirID
-			real, err := listedDir(dir, dirID)
+			d, err := listedDir(dir, dirID)
 			if err != nil {
 				msg.err = fmt.Errorf("rename %s: %w", safeText(f.Name), err)
 				return msg, msg.err
 			}
-			_, err = renameLocal(real, f.Name, name, f.ID, "it changed since it was listed; reload and try again")
+			defer d.close()
+			_, err = renameLocal(d, f.Name, name, f.ID, "it changed since it was listed; reload and try again")
 			if errors.Is(err, errNameTaken) {
 				err = fmt.Errorf("%w; nothing was renamed", err)
 			}
@@ -225,44 +226,40 @@ func renameJob(paneID int, src Source, f file, dirID fileID, name string) jobSpe
 				msg.err = fmt.Errorf("rename %s: %w", safeText(f.Name), err)
 				return msg, msg.err
 			}
-			msg.placed, msg.undoable = renamedPlace(f, newPath, real, dirID)
+			msg.placed, msg.undoable = renamedPlace(f, newPath, d, dirID)
 			return msg, nil
 		},
 		skipped: func(err error) result { msg := msg; msg.err = err; return msg },
 	}
 }
 
-// listedDir checks that the folder at dir is still the one the pane listed, dirID, and
-// returns its path with every symlink resolved, which the rename then works in: a folder,
-// or a link to one, put at dir since is never renamed in (it could hold a hard link of
-// the entry, which would pass the entry's own identity check). A pane on a linked folder
-// follows the link, as its listing did. The folder is identified through the descriptor
-// its path is read from, so the two are the same folder.
-func listedDir(dir string, dirID fileID) (string, error) {
+// listedDir opens the folder at dir, only if it is still the one the pane listed, dirID,
+// and returns it open: the rename then works relative to that descriptor (see fdwalk.go),
+// so a folder, or a link to one, put at dir since is never renamed in (it could hold a hard
+// link of the entry, which would pass the entry's own identity check), not even one put
+// there between the check and the rename. A pane on a linked folder follows the link, as
+// its listing did. The caller closes it.
+func listedDir(dir string, dirID fileID) (*dirHandle, error) {
 	if !dirID.known() {
-		return "", fmt.Errorf("cannot tell that %s is the folder listed; reload and try again", dir)
+		return nil, fmt.Errorf("cannot tell that %s is the folder listed; reload and try again", dir)
 	}
-	d, err := openDir(unix.AT_FDCWD, dir, true)
+	d, st, err := openTop(dir)
 	if err != nil {
-		return "", fmt.Errorf("its folder %s: %w", dir, err)
-	}
-	defer d.Close()
-	st, err := statxAt(int(d.Fd()), "")
-	if err != nil {
-		return "", fmt.Errorf("its folder %s: %w", dir, err)
+		return nil, fmt.Errorf("its folder: %w", err)
 	}
 	if !dirID.same(statxID(st)) {
-		return "", fmt.Errorf("%s is no longer the folder listed; reload and try again", dir)
+		d.close()
+		return nil, fmt.Errorf("%s is no longer the folder listed; reload and try again", dir)
 	}
-	return fdPath(d)
+	return d, nil
 }
 
 // renamedPlace is the entry f renamed to newPath, as undo needs it: where it was, where it
-// is (in the pane's terms), what is there now (read in real, the folder resolved by
+// is (in the pane's terms), what is there now (read in d, the folder opened by
 // listedDir), and the folder, dirID. ok is false when undo could not tell that what is
 // there is f (another program was quicker).
-func renamedPlace(f file, newPath, real string, dirID fileID) (_ placedItem, ok bool) {
-	now := localID(filepath.Join(real, filepath.Base(newPath)), false)
+func renamedPlace(f file, newPath string, d *dirHandle, dirID fileID) (_ placedItem, ok bool) {
+	now := idAt(d.fd(), filepath.Base(newPath))
 	if !now.known() || (f.ID.known() && !f.ID.same(now)) {
 		return placedItem{}, false
 	}
@@ -278,21 +275,20 @@ func renamedPlace(f file, newPath, real string, dirID fileID) (_ placedItem, ok 
 // errNameTaken is the cause of a rename refused because the new name is taken.
 var errNameTaken = errors.New("already exists")
 
-// renameLocal renames the entry oldName of the local folder dir to newName, only while it
+// renameLocal renames the entry oldName of the open local folder d to newName, only while it
 // is still the file was (see stillUnchanged; not checked if was is unknown), and never
 // replacing anything: see the top of this file. changed is the error's text when it is
 // not was any more. The errors say why, without naming the entry: the caller does.
 // caseOnly reports that newName was the entry's own other spelling on a case-insensitive
 // filesystem.
-func renameLocal(dir, oldName, newName string, was fileID, changed string) (caseOnly bool, err error) {
+func renameLocal(d *dirHandle, oldName, newName string, was fileID, changed string) (caseOnly bool, err error) {
 	if err := checkFileName(newName); err != nil {
 		return false, err
 	}
 	if oldName == newName {
 		return false, errRenameUnchanged
 	}
-	oldPath, newPath := filepath.Join(dir, oldName), filepath.Join(dir, newName)
-	st, err := statx(oldPath, false)
+	st, err := statxAt(d.fd(), oldName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, errors.New("it is gone")
 	} else if err != nil {
@@ -303,10 +299,10 @@ func renameLocal(dir, oldName, newName string, was fileID, changed string) (case
 		return false, errors.New(changed)
 	}
 	taken := fmt.Errorf("%s %w", safeText(newName), errNameTaken)
-	dst, err := statx(newPath, false)
+	dst, err := statxAt(d.fd(), newName)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return false, renameNoReplaceAs(oldPath, newPath, taken)
+		return false, renameNoReplaceAs(d, oldName, newName, taken)
 	case err != nil:
 		return false, fmt.Errorf("%s: %w", safeText(newName), err)
 	case !srcID.same(statxID(dst)):
@@ -315,7 +311,7 @@ func renameLocal(dir, oldName, newName string, was fileID, changed string) (case
 	// newName finds the entry itself: a hard link of it under that name, or the same name
 	// spelled otherwise on a case-insensitive filesystem.
 	if mustList(statxMode(st.Mode).IsDir(), st.Nlink) {
-		listed, err := hasEntry(dir, newName)
+		listed, err := hasEntry(d, newName)
 		if err != nil {
 			return false, err
 		}
@@ -323,7 +319,7 @@ func renameLocal(dir, oldName, newName string, was fileID, changed string) (case
 			return false, taken
 		}
 	}
-	return true, renameThroughTemp(dir, oldName, newName, taken)
+	return true, renameThroughTemp(d, oldName, newName, taken)
 }
 
 // mustList reports whether an entry that newName finds as the entry itself can be a hard
@@ -333,25 +329,29 @@ func mustList(isDir bool, nlink uint32) bool {
 	return !isDir && nlink > 1
 }
 
-// renameNoReplaceAs is renameNoReplace, with taken as the error when newpath exists.
-func renameNoReplaceAs(oldpath, newpath string, taken error) error {
-	err := renameNoReplace(oldpath, newpath)
-	if errors.Is(err, errAppeared) || errors.Is(err, unix.EEXIST) {
+// renameNoReplaceAs renames oldName of the open folder d to newName without replacing
+// anything (renameNoReplaceAt), with taken as the error when newName exists.
+func renameNoReplaceAs(d *dirHandle, oldName, newName string, taken error) error {
+	err := renameNoReplaceAt(d.fd(), oldName, d.fd(), newName)
+	switch {
+	case errors.Is(err, errAppeared) || errors.Is(err, unix.EEXIST):
 		return taken
+	case err != nil:
+		return &os.LinkError{Op: "rename", Old: d.join(oldName), New: d.join(newName), Err: err}
 	}
-	return err
+	return nil
 }
 
-// hasEntry reports whether the folder dir lists an entry called exactly name. Tests
+// hasEntry reports whether the open folder d lists an entry called exactly name. Tests
 // replace it.
-var hasEntry = func(dir, name string) (bool, error) {
-	d, err := os.Open(dir)
+var hasEntry = func(d *dirHandle, name string) (bool, error) {
+	list, err := openDirNamed(d.fd(), ".", false, d.path()) // Its own offset: d is not read
 	if err != nil {
-		return false, err
+		return false, &fs.PathError{Op: "open", Path: d.path(), Err: err}
 	}
-	defer d.Close()
+	defer list.Close()
 	for {
-		names, err := d.Readdirnames(1024)
+		names, err := list.Readdirnames(1024)
 		if slices.Contains(names, name) {
 			return true, nil
 		}
@@ -363,22 +363,21 @@ var hasEntry = func(dir, name string) (bool, error) {
 	}
 }
 
-// renameThroughTemp renames oldName of dir to newName, another spelling of the same name
-// on a case-insensitive filesystem, in two steps through a temporary name; see the top
-// of this file for what a failure leaves.
-func renameThroughTemp(dir, oldName, newName string, taken error) error {
-	oldPath, newPath := filepath.Join(dir, oldName), filepath.Join(dir, newName)
-	tmp := filepath.Join(dir, ".twin-rename-"+rand.Text()[:12])
-	if err := renameNoReplace(oldPath, tmp); err != nil {
+// renameThroughTemp renames oldName of the open folder d to newName, another spelling of
+// the same name on a case-insensitive filesystem, in two steps through a temporary name;
+// see the top of this file for what a failure leaves.
+func renameThroughTemp(d *dirHandle, oldName, newName string, taken error) error {
+	tmp := ".twin-rename-" + rand.Text()[:12]
+	if err := renameNoReplaceAs(d, oldName, tmp, errAppeared); err != nil {
 		return err
 	}
-	err := renameNoReplaceAs(tmp, newPath, taken)
+	err := renameNoReplaceAs(d, tmp, newName, taken)
 	if err == nil {
 		return nil
 	}
-	if backErr := renameNoReplace(tmp, oldPath); backErr != nil {
+	if backErr := renameNoReplaceAs(d, tmp, oldName, errAppeared); backErr != nil {
 		return fmt.Errorf("it is now called %s; rename it back by hand (%w; putting it back: %w)",
-			safeText(filepath.Base(tmp)), err, backErr)
+			safeText(tmp), err, backErr)
 	}
 	return err
 }
@@ -418,11 +417,12 @@ func renameBackJob(it placedItem, what string) jobSpec {
 // renameBack renames the entry at it.dst back to the name of it.src, in the same folder.
 func renameBack(it placedItem) error {
 	dir := filepath.Dir(it.src)
-	real, err := openOrigin(dir, it.srcDir, it.srcDirLink)
+	d, err := openOrigin(dir, it.srcDir, it.srcDirLink) // Held open for the rename
 	if err != nil {
 		return fmt.Errorf("%s: not renamed back: %w", safeText(filepath.Base(it.dst)), err)
 	}
-	_, err = renameLocal(real, filepath.Base(it.dst), filepath.Base(it.src), it.id, "it changed since it was renamed; it is kept as it is")
+	defer d.close()
+	_, err = renameLocal(d, filepath.Base(it.dst), filepath.Base(it.src), it.id, "it changed since it was renamed; it is kept as it is")
 	if err != nil {
 		return fmt.Errorf("%s: not renamed back: %w", safeText(filepath.Base(it.dst)), err)
 	}

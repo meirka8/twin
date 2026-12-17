@@ -16,11 +16,11 @@ import (
 // it is made, so a config reloaded meanwhile applies to the next job. Following symlinks
 // (symlinks = "follow") is in copy_follow.go.
 //
-//   - preserve_owner = true gives each copy (file, directory, link: lchown) the owner and
-//     group of its source, best effort: an entry whose owner could not be kept is still
-//     copied, and the batch ends with a notice counting those copies that stayed (not an
-//     error: the job is done). The kernel clears setuid and setgid when an owner changes, so
-//     the mode is set after.
+//   - preserve_owner = true gives each copy the owner and group of its source (a file or a
+//     directory through its descriptor, a link by fchownat without following it), best
+//     effort: an entry whose owner could not be kept is still copied, and the batch ends
+//     with a notice counting those copies that stayed (not an error: the job is done). The
+//     kernel clears setuid and setgid when an owner changes, so the mode is set after.
 //   - Whatever preserve_owner says, a copy keeps setuid only if it has the source's owner,
 //     and setgid only if it has the source's group: a setuid program of someone else's
 //     copied as the user's own is not left setuid. The sticky bit is kept.
@@ -139,10 +139,13 @@ func (c *copier) verifyCopy(tmp *os.File, name string, size int64, want []byte) 
 	return read, nil
 }
 
-// lchown is os.Lchown, for directories and links; fchown is (*os.File).Chown, for the
-// temporary file of a copy. Tests swap them.
+// lchownAt changes the owner of the entry name of the folder dirfd, never through a symlink
+// (fchownat AT_SYMLINK_NOFOLLOW), for links; fchown is (*os.File).Chown, for the temporary
+// file of a copy and a directory made. Tests swap them.
 var (
-	lchown = os.Lchown
+	lchownAt = func(dirfd int, name string, uid, gid int) error {
+		return ignoringEINTR(func() error { return unix.Fchownat(dirfd, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW) })
+	}
 	fchown = (*os.File).Chown
 )
 
@@ -174,10 +177,10 @@ func (c *copier) keepOwner(now owners, src *unix.Statx_t, chown func(uid, gid in
 	return now.uid == want.uid, now.gid == want.gid, missed
 }
 
-// keepPathOwner is keepOwner for the directory or link at path, never following a link.
-func (c *copier) keepPathOwner(path string, src *unix.Statx_t) (uidKept, gidKept, missed bool) {
+// keepLinkOwner is keepOwner for the link name of the folder d, never following it.
+func (c *copier) keepLinkOwner(d *dirHandle, name string, src *unix.Statx_t) (uidKept, gidKept, missed bool) {
 	reread := func() (owners, error) {
-		st, err := statx(path, false)
+		st, err := statxAt(d.fd(), name)
 		if err != nil {
 			return owners{}, err
 		}
@@ -187,10 +190,11 @@ func (c *copier) keepPathOwner(path string, src *unix.Statx_t) (uidKept, gidKept
 	if err != nil {
 		return false, false, c.opts.preserveOwner
 	}
-	return c.keepOwner(now, src, func(uid, gid int) error { return lchown(path, uid, gid) }, reread)
+	return c.keepOwner(now, src, func(uid, gid int) error { return lchownAt(d.fd(), name, uid, gid) }, reread)
 }
 
-// keepFileOwner is keepOwner for the open temporary file f of a copy.
+// keepFileOwner is keepOwner for the open file f: the temporary file of a copy, or a
+// directory made.
 func (c *copier) keepFileOwner(f *os.File, src *unix.Statx_t) (uidKept, gidKept, missed bool) {
 	reread := func() (owners, error) {
 		st, err := fstatx(f)

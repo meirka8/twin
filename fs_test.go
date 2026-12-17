@@ -215,8 +215,8 @@ func TestTransferRefusesOverwritingSourceUnderAnotherName(t *testing.T) {
 func simulateCrossDevice(t *testing.T) {
 	t.Helper()
 	old := moveRename
-	moveRename = func(oldpath, newpath string, _ bool) error {
-		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: syscall.EXDEV}
+	moveRename = func(_ int, oldName string, _ int, newName string, _ bool) error {
+		return &os.LinkError{Op: "rename", Old: oldName, New: newName, Err: syscall.EXDEV}
 	}
 	t.Cleanup(func() { moveRename = old })
 }
