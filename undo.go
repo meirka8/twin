@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Undo: Ctrl+Z puts back the last move, trash or new folder, after asking.
+// Undo: Ctrl+Z puts back the last move, rename, trash or new folder, after asking.
 //
 // The stack. An operation that can be undone pushes an entry once it is over: a move or a
 // trash when its job's result comes in, with exactly the items that went through (see
@@ -23,8 +23,8 @@ import (
 // deleting the copies, which is not offered. A permanent delete pushes nothing, as there
 // is nothing to put back. An undo pushes nothing either: there is no redo. An entry is
 // data (what was moved, trashed or made, and how to say it), and its job is made from it
-// when it is undone. Rename (4.4) will push undoMove entries of its own, saying "rename
-// new back to old": a rename is a move within a folder.
+// when it is undone. A rename pushes an undoRename entry, saying "rename new back to old",
+// with the same checks as a move back, one rename in its folder (see rename.go).
 //
 // Undoing. Undo asks first ("Undo: move 3 items back to /x? (y/n)", with what it cannot
 // put back), then runs the inverse as a job, which takes the entry off the stack. Every
@@ -55,9 +55,10 @@ const maxUndo = 50
 type undoKind int
 
 const (
-	undoMove  undoKind = iota // moved: each item goes back from dst to src
-	undoTrash                 // trashed: each item is restored from the trash
-	undoMkdir                 // folder: removed while it is folderID and empty
+	undoMove   undoKind = iota // moved: each item goes back from dst to src
+	undoTrash                  // trashed: each item is restored from the trash
+	undoMkdir                  // folder: removed while it is folderID and empty
+	undoRename                 // renamed: the item is renamed back by renameLocal (rename.go)
 )
 
 // undoEntry is an operation on the undo stack: what it did, as data its job is made from.
@@ -69,7 +70,7 @@ type undoEntry struct {
 	// put back: "; the 2 items it overwrote cannot be brought back".
 	what, caveat string
 
-	moved    []placedItem  // undoMove
+	moved    []placedItem  // undoMove; undoRename, one item
 	trashed  []trashedItem // undoTrash
 	folder   string        // undoMkdir
 	folderID fileID        // undoMkdir
@@ -82,6 +83,8 @@ func (e undoEntry) job(opts copyOptions) jobSpec {
 		return restoreJob(e.trashed, e.what)
 	case undoMkdir:
 		return removeFolderJob(e.folder, e.folderID, e.what)
+	case undoRename:
+		return renameBackJob(e.moved[0], e.what)
 	default:
 		return moveBackJob(e.moved, e.what, opts)
 	}

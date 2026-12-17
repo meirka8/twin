@@ -25,6 +25,13 @@ func newInputModal(prompt string, onSubmit func(m *model, value string) tea.Cmd)
 	return inputModal{input: input, onSubmit: onSubmit}
 }
 
+// withValue fills the field with value, with the cursor at the rune position cursor.
+func (in inputModal) withValue(value string, cursor int) inputModal {
+	in.input.SetValue(value)
+	in.input.SetCursor(cursor)
+	return in
+}
+
 func (in inputModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:

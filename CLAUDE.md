@@ -29,7 +29,7 @@ findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs 
 `TestMoveAcrossRealDevices` runs a real cross-filesystem move, and fails if that test skips.
 
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`. `update_test.go` drives
-`Update` with key messages and runs the returned commands (see its `send` helper), which is
+`Update` with key messages and runs the returned commands (see its `send` helper; `sendDropping` does the same but skips the messages a callback names), which is
 how to test anything that goes through the modal flow. A model from `newModel` has no config
 or state path, so tests never touch the real ones; tests of `initialModel` point `HOME` and
 `XDG_*` at temporary directories (see `startIn` in `state_test.go`). Tests stub `lookupUser` (owner names) and `diskFree` (free space) so a header or status line
@@ -217,14 +217,26 @@ responsibility rather than by feature:
   copy never walks into a mount point inside a source tree (`onMount`, `mount.go`).
 - `undo.go` — Ctrl+Z (the header comment has the rules). `m.undo` is an `undoStack` (replaces
   `m.lastTrash`): `entries` bounded by `maxUndo` (50), `waits` for `undoWait`. An `undoEntry` is
-  data (`kind` `undoMove`, `undoTrash` or `undoMkdir`, `what`, `caveat` and the items) and
+  data (`kind` `undoMove`, `undoTrash`, `undoMkdir` or `undoRename`, `what`, `caveat` and the items) and
   `job()` makes the inverse `jobSpec`. An operation pushes its entry from its result's `apply`
   (`moveUndo` in `fileOperationMsg`, `trashUndo`, `mkdirUndo` in `folderCreatedMsg`); copy,
-  permanent delete and undo push nothing. Rename (4.4) pushes an `undoMove` with its own `what`.
+  permanent delete and undo push nothing. A rename pushes an `undoRename` (`renameUndo`), made into `renameBackJob`.
   `undoLast` asks, pops and runs the job. `moveBack` moves each item back with `transferBatch`
   (`NOREPLACE`, one batch per source folder); `openOrigin` accepts the folder only if it is the one
   the items left (`placedItem.srcDir`, `srcDirLink`); `placedFile` checks `placedItem.id`;
   `removeNewFolder` is an identity check plus `rmdir`.
+- `rename.go` — rename in place (Shift+F6, Alt+R; the header comment has the rules).
+  `renameTargets` opens an `inputModal` filled by `withValue` (cursor from `renameCursor`) for one
+  target, and calls `multiRename(p, files)` for two or more: a stub that notifies until 4.5.
+  `checkRename` is the pure check (`errRenameUnchanged`); `renameJob` runs `listedDir` (the folder
+  must still be `dirID`; returns its resolved path) and then `renameLocal`, which re-checks the
+  entry (`stillUnchanged`), refuses a taken name with `errNameTaken` and renames with
+  `RENAME_NOREPLACE`. Its `changed` argument is the advice text for an entry that changed. A name
+  that finds the entry itself is a hard link (taken) or a case alias: `mustList` and `hasEntry`
+  (replaced in tests) tell them apart, and `renameThroughTemp` renames a case alias through
+  `.twin-rename-*`. `renamedMsg.apply` reloads every pane on the folder and pushes the undo entry
+  from `renamedPlace`. Undo is `renameBackJob` → `renameBack` → `renameLocal` in the other
+  direction, not the move-back path.
 - `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`)
   and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
   command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]

@@ -161,10 +161,11 @@ action as in the last column.
 | `Alt+V` | `F3` | View the file under the cursor | `preview` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
+| `Shift+F6` `Alt+R` | | Rename the entry under the cursor in place | `rename` |
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
 | `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
 | `Shift+F8` `Shift+Delete` | | Delete permanently, after asking | `delete_permanently` |
-| `Ctrl+Z` | | Undo the last move, trash or new folder, after asking | `undo` |
+| `Ctrl+Z` | | Undo the last move, rename, trash or new folder, after asking | `undo` |
 | `Alt+Z` | | In the trash: put the items back where they were | `restore` |
 | | | Delete everything in the trash for good, after asking | `empty_trash` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
@@ -441,6 +442,36 @@ Known limits of the copy engine:
 - If a hung device does not answer within the 5 seconds Twin waits on quit, a `.twin-copy-*`
   temporary file may stay at the destination. Twin says so on stderr.
 
+### Rename
+
+Shift+F6 or Alt+R renames the entry under the cursor in place, in its own folder. The prompt is
+filled with the current name, with the cursor before the last dot, so typing replaces the name
+and keeps the extension; for a folder, and for a name like `.bashrc` whose only dot starts it, the
+cursor is at the end. Enter renames, Esc cancels. The rename is a [job](#jobs) and the cursor
+follows the entry to its new name; a pane showing the same folder, or standing inside a renamed
+folder, follows it too.
+
+These are refused, and nothing is touched: an empty name, `.`, `..`, a name with a `/`, a name of
+more than 255 bytes, the unchanged name (`Not renamed: the name is unchanged`), and any name that is
+taken. Taken includes a dangling symlink and another hard link of the same file. A rename never
+replaces anything, even a file that appears under the new name while the job waits, and never
+copies: it is one rename in one folder. A symlink is renamed itself and its target is not
+touched. Rename works on the local filesystem only. The folder must still be the one the pane
+listed, and the entry the one that was listed; otherwise it says to reload.
+
+A name with characters the terminal cannot show is offered with `?` in their place, and the prompt
+says so. Enter without editing changes nothing; an edited name is taken as typed.
+
+A case-only rename (`Foo` to `foo`) works on case-insensitive filesystems (FAT, exFAT, casefolded
+folders) through a temporary `.twin-rename-*` name in the same folder. If both steps fail, the
+error says what the entry is now called.
+
+[Undo](#undo) renames it back (`Undo: rename b back to a? (y/n)`). It is refused if the old name is
+taken or the item is no longer the one that was renamed.
+
+With two or more entries selected, Rename says `Multi-rename comes in a later version; rename one
+item at a time`.
+
 ### Trash
 
 F8, Alt+D and Delete move the selected entries, or the one under the cursor, to the freedesktop
@@ -517,9 +548,10 @@ send F20 for it, which Twin cannot tell from F20. Shift+Delete works everywhere.
 
 ### Undo
 
-Ctrl+Z undoes the last move, trash or new folder, after asking, for example `Undo: move 3 items
-back to /x? (y/n)`. Twin keeps the last 50 of these. With nothing to undo it says `Nothing to
-undo`. While a move, trash or undo job is still running it says `Undo waits until this is over:
+Ctrl+Z undoes the last move, rename, trash or new folder, after asking, for example `Undo: move 3
+items back to /x? (y/n)` or `Undo: rename b.txt back to a.txt? (y/n)`. Twin keeps the last 50 of
+these. With nothing to undo it says `Nothing to undo`. While a move, rename, trash or undo job is
+still running it says `Undo waits until this is over:
 TITLE`, since the operation that job will record is not on the stack yet. A copy, a permanent
 delete and an undo itself cannot be undone, and there is no redo.
 
@@ -964,6 +996,7 @@ the list showing.
 | `trash.go` | The freedesktop trash: finding the right trash, moving items into it |
 | `trash_source.go`, `trash_browser.go` | The trash as a source, and restoring, deleting and emptying from it |
 | `undo.go` | The undo stack and the jobs that put a move, a trash or a new folder back |
+| `rename.go` | Rename in place, and the job that undoes it |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
 | `state.go` | Saving and reading the state: favorites and the right pane's directory |
