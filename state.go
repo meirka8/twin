@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/sys/unix"
@@ -127,21 +128,60 @@ func mergeState(path string, change func(st *state)) error {
 // that a save from one never lands between another's read and write and is lost: with the
 // visits saved every few seconds, that would otherwise be frequent. stateSaves orders the
 // saves within this Twin; the lock, the Twins on one machine. The lock file is left in
-// place, empty: removing it would let two Twins lock two different files.
+// place, empty: removing it would let two Twins lock two different files. It waits for the
+// lock as long as it takes; lockFile can stop waiting.
 func lockState(path string) (unlock func(), err error) {
+	return lockFile(path, -1)
+}
+
+// errLockFile marks a lock file that is not one: a symbolic link or another kind of file. Waiting or trying again does not help.
+var errLockFile = errors.New("not a lock file")
+
+// lockFile takes an exclusive flock on path + ".lock", as lockState does, waiting at most
+// wait for another program to release it (a negative wait: as long as it takes). The lock
+// file is opened without following a symbolic link and must be a regular file.
+func lockFile(path string, wait time.Duration) (unlock func(), err error) {
 	lockPath := path + ".lock"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
 	}
-	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE|syscall.O_CLOEXEC, 0o600)
+	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if errors.Is(err, unix.ELOOP) {
+		return nil, fmt.Errorf("lock %s: %w: a symbolic link", lockPath, errLockFile)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
 	}
-	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
-		if !errors.Is(err, unix.EINTR) {
-			break
+	info, err := f.Stat()
+	if err == nil {
+		// The owner is not checked: the lock lives in the user's 0700 folder, and an NFS
+		// home with idmapping can show the user's own file as nobody's.
+		if !info.Mode().IsRegular() {
+			err = fmt.Errorf("%w: not a regular file", errLockFile)
 		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	deadline := time.Now().Add(wait)
+	how := unix.LOCK_EX
+	if wait >= 0 {
+		how |= unix.LOCK_NB
+	}
+	for {
+		err = unix.Flock(int(f.Fd()), how)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if errors.Is(err, unix.EWOULDBLOCK) && time.Now().Before(deadline) {
+			time.Sleep(lockRetry)
+			continue
+		}
+		break
+	}
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		err = fmt.Errorf("another program has held it for over %v", wait)
 	}
 	if err != nil {
 		f.Close()
@@ -149,6 +189,9 @@ func lockState(path string) (unlock func(), err error) {
 	}
 	return func() { f.Close() }, nil // Closing the file releases the lock
 }
+
+// lockRetry is how long lockFile waits between two tries at a held lock.
+const lockRetry = 20 * time.Millisecond
 
 // writeState writes st to path through a temporary file, so that the file is never left
 // half written.

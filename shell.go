@@ -48,11 +48,15 @@ type shellConfig struct {
 	// Program is the shell Ctrl+O runs: an absolute path or a name looked up in PATH, with
 	// no arguments. nil is $SHELL, else /bin/sh.
 	Program *string `toml:"program"`
+	// HistorySize is how many lines the command line's history keeps, 0 to maxHistorySize;
+	// unset, defaultHistorySize. 0 keeps no history file: the session's lines are still
+	// there to go back to.
+	HistorySize *int `toml:"history_size"`
 }
 
 // check reports a [shell] setting Twin cannot use.
 func (c shellConfig) check() error {
-	return joinFlat(c.checkProgram())
+	return joinFlat(c.checkProgram(), c.checkHistorySize())
 }
 
 // checkProgram reports a [shell] program Twin cannot run.

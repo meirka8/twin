@@ -42,7 +42,7 @@ type config struct {
 	History historyConfig `toml:"history"`
 	// Preview sets what the viewer (F3) and quick view do with a file; see preview.go.
 	Preview previewConfig `toml:"preview"`
-	// Shell sets the shell Ctrl+O runs; see shell.go.
+	// Shell is the [shell] section; see shell.go and cmdline_history.go.
 	Shell shellConfig `toml:"shell"`
 }
 
