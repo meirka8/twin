@@ -221,7 +221,8 @@ type fileOperationMsg struct { // For copy/move
 	// placed are the items that went through whole, with where each was and is now (see
 	// transferBatch); a move's go on the undo stack.
 	placed []placedItem
-	merged int // Directories merged into existing ones, which undo cannot take apart
+	merged int    // Directories merged into existing ones, which undo cannot take apart
+	notice string // Said in the status bar though nothing failed (see batchResult)
 }
 
 // apply puts a move's items on the undo stack and reloads both panes, even after a failure:
@@ -232,6 +233,9 @@ func (msg fileOperationMsg) apply(m *model) tea.Cmd {
 		m.undo.push(moveUndo(msg.placed, msg.merged))
 	}
 	cmd := m.reportError(msg.err)
+	if msg.notice != "" {
+		cmd = tea.Batch(cmd, m.notify(msg.notice))
+	}
 	return tea.Batch(cmd, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))
 }
 

@@ -189,7 +189,7 @@ func TestCopyIntoAnotherSourceIsRefused(t *testing.T) {
 		if msg := planTransferCmd(localFS{}, []file{a}, mem, "/docs", move)().(transferPlannedMsg); len(msg.plan.rejected) != 1 || len(msg.plan.clean) != 0 {
 			t.Fatalf("planned into a memory source: %+v", msg.plan)
 		}
-		if _, err := transferJob(localFS{}, []transferItem{cleanItem(a)}, mem, "/docs", move).work(context.Background(), noProgress{}); err == nil {
+		if _, err := transferJob(localFS{}, []transferItem{cleanItem(a)}, mem, "/docs", move, copyOptions{}).work(context.Background(), noProgress{}); err == nil {
 			t.Fatal("transferred into a memory source")
 		}
 	}

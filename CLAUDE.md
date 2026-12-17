@@ -192,7 +192,13 @@ responsibility rather than by feature:
   the check right before an operation and adds the change time when a birth time is missing.
   `checkFolderName` validates a name typed for MkDir.
 - `copy.go` — the copy engine; its header comment states what a failed or cancelled batch
-  leaves. `transferFiles(ctx, items, destDir, move, prog)` runs a planned batch (`transferBatch` is the same and also returns a `batchResult`: `placed`, the `placedItem`s (src, dst, id, replaced, srcDir, srcDirLink) that went through whole, and `merged`, the directories merged into existing ones, which undo cannot take apart): each file goes
+  leaves. It also holds `openSource`, `fstatx` and `mountOfFile`. `copy_follow.go` is the
+  following of symlinks (`symlinks = "follow"`: loop and mount checks, what is skipped and
+  reported); `copy_options.go` is `copyOptions` (`follow`, `preserveOwner`, `verify`), the
+  sha256 read-back and the owner handling. `transferFiles(ctx, items, destDir, move, opts, prog)`, `transferBatch` and `transferJob` all take `opts copyOptions` and have
+  no default: callers pass `m.cfg.Copy.options()`, and undo and the trash copy-out pass it
+  with `noFollow()`. `batchResult.notice` (owners not kept) reaches the user through
+  `fileOperationMsg.notice` / `undoDoneMsg.notice` and `m.notify`. `transferBatch` is the same and also returns a `batchResult`: `placed`, the `placedItem`s (src, dst, id, replaced, srcDir, srcDirLink) that went through whole, and `merged`, the directories merged into existing ones, which undo cannot take apart): each file goes
   to a `.twin-copy-*` temp file and `place` renames it in; `checkTarget` re-checks the
   destination (free: nothing may have appeared; approved overwrite: still the planned `fileID`,
   also its change time, so an entry added to or removed from a folder refuses it; `ifOlder`: the
@@ -393,6 +399,8 @@ responsibility rather than by feature:
   returns `replaced` when the directory itself is a different one (its `fileID` changed): the
   cursor goes to the top, the selection is dropped and the change is logged.
   `deletePrompt` words the delete question (folder, count of folders, a symlink is a link).
+- Copy and move open a source with `O_NOFOLLOW` and check it against the stat that chose the
+  branch (file, directory, link), so a source swapped in between is refused, not read through.
 - Errors go through `m.reportError(err)`, which appends to the error log (Alt+L) and shows
   a status-bar toast; return the command it gives back so the toast expires. Never drop an
   error or store it without reporting it.

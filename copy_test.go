@@ -33,7 +33,7 @@ func approveAll(files []file, destDir string) []transferItem {
 
 // transferAll copies or moves files into destDir, overwriting what is there.
 func transferAll(files []file, destDir string, move bool) error {
-	return transferFiles(context.Background(), approveAll(files, destDir), destDir, move, noProgress{})
+	return transferFiles(context.Background(), approveAll(files, destDir), destDir, move, copyOptions{}, noProgress{})
 }
 
 // cleanBatch makes a batch of files planned with a free destination.
@@ -89,7 +89,7 @@ func TestCopyCancelledMidFile(t *testing.T) {
 		defer cancel()
 		items := approveAll([]file{fileNamed(t, src, "big")}, dst)
 
-		err := transferFiles(ctx, items, dst, false, &cancelAt{cancel: cancel, at: copyChunk})
+		err := transferFiles(ctx, items, dst, false, copyOptions{}, &cancelAt{cancel: cancel, at: copyChunk})
 		if err == nil || !strings.Contains(err.Error(), "Copy cancelled") {
 			t.Fatalf("overwrite %v: error %v", overwrite, err)
 		}
@@ -112,7 +112,7 @@ func TestCopyCancelledInADirectoryKeepsTheFilesDone(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	err := transferFiles(ctx, cleanBatch(fileNamed(t, src, "dir")), dst, false, &cancelAt{cancel: cancel, at: copyChunk})
+	err := transferFiles(ctx, cleanBatch(fileNamed(t, src, "dir")), dst, false, copyOptions{}, &cancelAt{cancel: cancel, at: copyChunk})
 	if lines := errorLines(err); len(lines) != 1 || !strings.Contains(lines[0], "Copy cancelled") {
 		t.Fatalf("error lines %q", lines)
 	}
@@ -132,7 +132,7 @@ func TestMoveCancelledAcrossDevicesKeepsTheSource(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	err := transferFiles(ctx, cleanBatch(fileNamed(t, src, "dir")), dst, true, &cancelAt{cancel: cancel, at: copyChunk})
+	err := transferFiles(ctx, cleanBatch(fileNamed(t, src, "dir")), dst, true, copyOptions{}, &cancelAt{cancel: cancel, at: copyChunk})
 	if err == nil || !strings.Contains(err.Error(), "Move cancelled") {
 		t.Fatalf("error %v", err)
 	}
@@ -160,7 +160,7 @@ func TestTransferReportsProgress(t *testing.T) {
 
 		var p progressCounter
 		batch := cleanBatch(fileNamed(t, src, "dir"), fileNamed(t, src, "f"))
-		if err := transferFiles(context.Background(), batch, dst, run.move, &p); err != nil {
+		if err := transferFiles(context.Background(), batch, dst, run.move, copyOptions{}, &p); err != nil {
 			t.Fatal(err)
 		}
 		// a, b, the link and f; directories are not counted.
@@ -186,7 +186,7 @@ func TestRolledBackMoveTakesBackItsProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	var p progressCounter
-	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, true, &p); err == nil {
+	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, true, copyOptions{}, &p); err == nil {
 		t.Fatal("expected the unreadable file to fail the move")
 	}
 	if p.bytes.Load() != 0 || p.files.Load() != 0 {
@@ -272,7 +272,7 @@ func TestOverwriteTargetGoneMeanwhileIsCreated(t *testing.T) {
 		if err := os.Remove(filepath.Join(dst, "b")); err != nil {
 			t.Fatal(err)
 		}
-		if err := transferFiles(context.Background(), items, dst, move, noProgress{}); err != nil {
+		if err := transferFiles(context.Background(), items, dst, move, copyOptions{}, noProgress{}); err != nil {
 			t.Fatalf("move %v: %v", move, err)
 		}
 		if got := readFile(t, filepath.Join(dst, "b")); got != "new" {
@@ -304,7 +304,7 @@ func TestCleanTransferNeverReplaces(t *testing.T) {
 		mkdirs(t, dst, "dir")
 		writeFiles(t, dst, "precious", "f", "link")
 
-		err := transferFiles(context.Background(), batch, dst, move, noProgress{})
+		err := transferFiles(context.Background(), batch, dst, move, copyOptions{}, noProgress{})
 		if lines := errorLines(err); len(lines) != 3 {
 			t.Fatalf("move %v: error lines %q", move, lines)
 		}
@@ -346,7 +346,7 @@ func TestNoReplaceFallback(t *testing.T) {
 		writeFiles(t, dst, "precious", "taken")
 		batch := cleanBatch(fileNamed(t, src, "f"), fileNamed(t, src, "link"), fileNamed(t, src, "dir"), fileNamed(t, src, "taken"))
 
-		err := transferFiles(context.Background(), batch, dst, move, noProgress{})
+		err := transferFiles(context.Background(), batch, dst, move, copyOptions{}, noProgress{})
 		if lines := errorLines(err); len(lines) != 1 || lines[0] != "taken appeared at the destination; nothing was overwritten" {
 			t.Fatalf("move %v: error lines %q", move, lines)
 		}
@@ -391,7 +391,7 @@ func TestTransferRefusesWhatDoesNotFit(t *testing.T) {
 		if move {
 			simulateCrossDevice(t) // The pre-check runs by the real devices: one here
 		}
-		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "dir")), dst, move, noProgress{})
+		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "dir")), dst, move, copyOptions{}, noProgress{})
 		if move {
 			// Same filesystem: a rename needs no room, so it is not checked.
 			if err != nil || *calls != 1 {
@@ -432,7 +432,7 @@ func TestUnreadableSubdirectoryIsReportedAndTheRestCopied(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(bad, 0755) })
 
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, false, noProgress{})
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, false, copyOptions{}, noProgress{})
 	lines := errorLines(err)
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "dir/bad: ") || !strings.Contains(lines[0], "permission denied") {
 		t.Fatalf("error lines %q", lines)
@@ -460,7 +460,7 @@ func TestMoveWithUnreadableSubdirectoryKeepsTheSource(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(bad, 0755) })
 
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, true, noProgress{})
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, true, copyOptions{}, noProgress{})
 	lines := errorLines(err)
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "dir/bad: ") || !strings.HasPrefix(lines[1], "dir: not all of it could be moved") {
 		t.Fatalf("error lines %q", lines)
@@ -490,7 +490,7 @@ func TestMoveKeepsASourceThatChangedWhileCopied(t *testing.T) {
 		}
 	})
 
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "f")), dst, true, appender)
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "f")), dst, true, copyOptions{}, appender)
 	if err == nil || !strings.Contains(err.Error(), "changed while it was moved") {
 		t.Fatalf("error %v", err)
 	}
@@ -525,7 +525,7 @@ func TestCopyIntoReadOnlyDestination(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dst, 0755) })
 
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b"), fileNamed(t, src, "dir")), dst, false, noProgress{})
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b"), fileNamed(t, src, "dir")), dst, false, copyOptions{}, noProgress{})
 	lines := errorLines(err)
 	if len(lines) != 3 {
 		t.Fatalf("error lines %q", lines)
@@ -589,7 +589,7 @@ func TestCopyAcrossRealDevices(t *testing.T) {
 	bigFile(t, filepath.Join(src, "big"))
 	writeFiles(t, dst, "old", "big")
 
-	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, false, noProgress{}); err != nil {
+	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir")), dst, false, copyOptions{}, noProgress{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, filepath.Join(dst, "dir", "f")); got != "data" {
@@ -602,7 +602,7 @@ func TestCopyAcrossRealDevices(t *testing.T) {
 	// Cancelled while overwriting: the old file stays, and no temporary file.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := transferFiles(ctx, approveAll([]file{fileNamed(t, src, "big")}, dst), dst, false, &cancelAt{cancel: cancel, at: copyChunk})
+	err := transferFiles(ctx, approveAll([]file{fileNamed(t, src, "big")}, dst), dst, false, copyOptions{}, &cancelAt{cancel: cancel, at: copyChunk})
 	if err == nil || readFile(t, filepath.Join(dst, "big")) != "old" {
 		t.Fatalf("cancelled overwrite: %v", err)
 	}
@@ -616,7 +616,7 @@ func TestMoveAcrossRealDevicesNeverReplaces(t *testing.T) {
 	batch := cleanBatch(fileNamed(t, src, "f"), fileNamed(t, src, "g"))
 	writeFiles(t, dst, "precious", "f") // Appeared since the plan
 
-	err := transferFiles(context.Background(), batch, dst, true, noProgress{})
+	err := transferFiles(context.Background(), batch, dst, true, copyOptions{}, noProgress{})
 	if lines := errorLines(err); len(lines) != 1 || lines[0] != "f appeared at the destination; nothing was overwritten" {
 		t.Fatalf("error lines %q", lines)
 	}
@@ -647,7 +647,7 @@ func TestNoReplaceFallbackAcrossRealDevices(t *testing.T) {
 	}
 
 	// A whole move still works, by copying.
-	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "f"), fileNamed(t, src, "dir")), dst, true, noProgress{}); err != nil {
+	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "f"), fileNamed(t, src, "dir")), dst, true, copyOptions{}, noProgress{}); err != nil {
 		t.Fatal(err)
 	}
 	if readFile(t, filepath.Join(dst, "f")) != "new" {
@@ -940,7 +940,7 @@ func TestMoveKeepsTheSourceOfACopyGoneBeforeTheEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 		}}
-		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, hook)
+		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, copyOptions{}, hook)
 		if lines := errorLines(err); len(lines) != 1 || lines[0] != "a: the copy at the destination changed or is gone; the source was kept" {
 			t.Fatalf("replaced %v: error lines %q", replaced, lines)
 		}
@@ -961,7 +961,7 @@ func TestMoveAcrossRealDevicesKeepsTheSourceOfACopyGone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}}
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, hook)
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, copyOptions{}, hook)
 	if err == nil || readFile(t, filepath.Join(src, "a")) != "new" {
 		t.Fatalf("source a removed with its copy gone (%v)", err)
 	}
@@ -1000,7 +1000,7 @@ func TestMoveFsyncsEachCopy(t *testing.T) {
 	writeFiles(t, filepath.Join(src, "dir"), "bad", "b")
 	writeFiles(t, src, "good", "c")
 
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir"), fileNamed(t, src, "c")), dst, true, noProgress{})
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "dir"), fileNamed(t, src, "c")), dst, true, copyOptions{}, noProgress{})
 	lines := errorLines(err)
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "dir/b: ") || !strings.Contains(lines[0], "input/output error") {
 		t.Fatalf("error lines %q", lines)
@@ -1048,7 +1048,7 @@ func TestFlushUsesADescriptorOpenedBeforeTheCopies(t *testing.T) {
 	}
 	t.Cleanup(func() { syncFS = old })
 
-	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "f"), fileNamed(t, src, "g")), dst, true, noProgress{}); err != nil {
+	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "f"), fileNamed(t, src, "g")), dst, true, copyOptions{}, noProgress{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(opened) == 0 || !slices.Equal(flushed, []string{dst}) {
@@ -1075,7 +1075,7 @@ func testMoveHardLinks(t *testing.T, dst string) {
 	if err := os.Link(filepath.Join(src, "T", "f"), filepath.Join(src, "T", "sub", "hl")); err != nil {
 		t.Fatal(err)
 	}
-	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "T")), dst, true, noProgress{}); err != nil {
+	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "T")), dst, true, copyOptions{}, noProgress{}); err != nil {
 		t.Fatal(err)
 	}
 	assertGone(t, filepath.Join(src, "T"))
@@ -1164,7 +1164,7 @@ func TestMoveToFATTrustsSizeAndTime(t *testing.T) {
 				t.Fatal(err)
 			}
 		}}
-		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, hook)
+		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, copyOptions{}, hook)
 		if replaced {
 			if lines := errorLines(err); len(lines) != 1 || !strings.HasPrefix(lines[0], "a: the copy at the destination changed") {
 				t.Fatalf("replaced: error lines %q", lines)
@@ -1201,7 +1201,7 @@ func TestMoveFromFATTrustsSizeAndTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}}
-	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, hook); err != nil {
+	if err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, copyOptions{}, hook); err != nil {
 		t.Fatal(err)
 	}
 	assertGone(t, filepath.Join(src, "a"))

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/sys/unix"
@@ -74,15 +75,15 @@ type undoEntry struct {
 	folderID fileID        // undoMkdir
 }
 
-// job is the job that undoes e.
-func (e undoEntry) job() jobSpec {
+// job is the job that undoes e; a move back copies across filesystems with opts.
+func (e undoEntry) job(opts copyOptions) jobSpec {
 	switch e.kind {
 	case undoTrash:
 		return restoreJob(e.trashed, e.what)
 	case undoMkdir:
 		return removeFolderJob(e.folder, e.folderID, e.what)
 	default:
-		return moveBackJob(e.moved, e.what)
+		return moveBackJob(e.moved, e.what, opts)
 	}
 }
 
@@ -165,7 +166,7 @@ func (m *model) undoLast() tea.Cmd {
 		if !m.undo.pop(e.id) {
 			return m.notify("Not undone: something newer was done meanwhile; " + keyLabel(m.keyOf("undo")) + " offers it")
 		}
-		return m.startJob(e.job())
+		return m.startJob(e.job(m.cfg.Copy.options().noFollow()))
 	}))
 	return nil
 }
@@ -181,19 +182,29 @@ type undoDoneMsg struct {
 	name        string // The item's name when the entry had one item
 	verb        string // What happened to an item undone: "moved back"
 	err         error  // One line per item not undone, or the cancel
+	notice      string // Said though nothing failed (see batchResult)
 }
 
 // apply reports the items not undone, says how many were, and reloads both panes.
 func (msg undoDoneMsg) apply(m *model) tea.Cmd {
 	cmds := []tea.Cmd{m.reportError(msg.err)}
+	var text string
 	switch {
 	case msg.done == 0:
 	case msg.done == msg.total && msg.total == 1 && msg.name != "":
-		cmds = append(cmds, m.notify(fmt.Sprintf("Undone: %s %s", msg.name, msg.verb)))
+		text = fmt.Sprintf("Undone: %s %s", msg.name, msg.verb)
 	case msg.done == msg.total:
-		cmds = append(cmds, m.notify(fmt.Sprintf("Undone: %d items %s", msg.done, msg.verb)))
+		text = fmt.Sprintf("Undone: %d items %s", msg.done, msg.verb)
 	default:
-		cmds = append(cmds, m.notify(fmt.Sprintf("Undone in part: %d of %d items %s", msg.done, msg.total, msg.verb)))
+		text = fmt.Sprintf("Undone in part: %d of %d items %s", msg.done, msg.total, msg.verb)
+	}
+	if text != "" && msg.notice != "" {
+		text += ". " + msg.notice
+	} else if msg.notice != "" {
+		text = msg.notice
+	}
+	if text != "" {
+		cmds = append(cmds, m.notify(text))
 	}
 	return tea.Batch(append(cmds, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))...)
 }
@@ -259,8 +270,9 @@ func moveUndo(placed []placedItem, merged int) undoEntry {
 	return e
 }
 
-// moveBackJob is the job that moves the items of a move back where they were.
-func moveBackJob(items []placedItem, what string) jobSpec {
+// moveBackJob is the job that moves the items of a move back where they were, with the
+// [copy] settings opts (never following symlinks: see copyOptions.noFollow).
+func moveBackJob(items []placedItem, what string, opts copyOptions) jobSpec {
 	srcs := make([]string, len(items))
 	paths := make([]string, 0, 2*len(items))
 	for i, it := range items {
@@ -278,8 +290,8 @@ func moveBackJob(items []placedItem, what string) jobSpec {
 		paths:    paths,
 		undoWait: true,
 		work: func(ctx context.Context, prog progress) (result, error) {
-			done, err := moveBack(ctx, items, prog)
-			return undoDoneMsg{done: done, total: len(items), name: name, verb: "moved back", err: err}, err
+			done, notice, err := moveBack(ctx, items, opts, prog)
+			return undoDoneMsg{done: done, total: len(items), name: name, verb: "moved back", notice: notice, err: err}, err
 		},
 		skipped: func(err error) result {
 			return undoDoneMsg{total: len(items), name: name, verb: "moved back", err: err}
@@ -296,9 +308,9 @@ func (groupProgress) start(int64, int64) {}
 // moveBack moves each item from where the move left it back to where it was, under its
 // old name, as a move batch per folder: only while what is there is still what the move
 // left (placedFile), only into the folder it came from (openOrigin), and never replacing
-// anything at the old place. It returns how many went back, and one error line per item
-// that did not.
-func moveBack(ctx context.Context, items []placedItem, prog progress) (int, error) {
+// anything at the old place. Across filesystems it copies with opts. It returns how many
+// went back, the batches' notices, and one error line per item that did not.
+func moveBack(ctx context.Context, items []placedItem, opts copyOptions, prog progress) (int, string, error) {
 	type group struct {
 		dir   string
 		dirID fileID
@@ -330,7 +342,7 @@ func moveBack(ctx context.Context, items []placedItem, prog progress) (int, erro
 		total.bytes += n.bytes
 		total.files += n.files
 	}
-	prog.start(total.bytes, total.files) // Once, for every batch
+	prog.start(total.bytes*opts.byteFactor(), total.files) // Once, for every batch, counted as they count
 	left := func(from int) int {
 		n := 0
 		for _, g := range groups[from:] {
@@ -339,6 +351,7 @@ func moveBack(ctx context.Context, items []placedItem, prog progress) (int, erro
 		return n
 	}
 	done := 0
+	var notices []string
 	for i, g := range groups {
 		if ctx.Err() != nil {
 			errs = append(errs, cancelLine("undo cancelled: %s not moved back", countOf(left(i), "item")))
@@ -351,8 +364,11 @@ func moveBack(ctx context.Context, items []placedItem, prog progress) (int, erro
 			}
 			continue
 		}
-		res, err := transferBatch(ctx, g.items, real, true, groupProgress{prog})
+		res, err := transferBatch(ctx, g.items, real, true, opts, groupProgress{prog})
 		done += len(res.placed)
+		if res.notice != "" {
+			notices = append(notices, res.notice)
+		}
 		errs = append(errs, err)
 		if isCancel(err) { // The batch's own line says so: not again
 			if n := left(i + 1); n > 0 {
@@ -361,7 +377,7 @@ func moveBack(ctx context.Context, items []placedItem, prog progress) (int, erro
 			break
 		}
 	}
-	return done, errors.Join(errs...)
+	return done, strings.Join(notices, "; "), errors.Join(errs...)
 }
 
 // openOrigin checks that the folder at dir is still the one a move took items from, whose
