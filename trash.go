@@ -195,6 +195,18 @@ type trashResult struct {
 // and stops before the next file once ctx is cancelled. It goes on after a failure. See the
 // top of this file for what a partial batch leaves.
 func trashFiles(ctx context.Context, src Source, files []file, prog progress) trashResult {
+	return trashBatch(ctx, src, files, nil, prog)
+}
+
+// trashFilesIn is trashFiles for entries of the open folder dir, a folder a walk checked:
+// each is renamed into the trash relative to dir's descriptor, and only while the folder
+// its path leads to is dir itself (see trashFileAt).
+func trashFilesIn(ctx context.Context, dir *dirHandle, files []file, prog progress) trashResult {
+	return trashBatch(ctx, localFS{}, files, dir, prog)
+}
+
+// trashBatch is trashFiles, relative to the folder at when it is not nil.
+func trashBatch(ctx context.Context, src Source, files []file, at *dirHandle, prog progress) trashResult {
 	var res trashResult
 	if err := localOnly("Trash", src); err != nil {
 		res.err = err
@@ -211,7 +223,7 @@ func trashFiles(ctx context.Context, src Source, files []file, prog progress) tr
 			break
 		}
 		prog.current(f.Name)
-		it, err := trashFile(ctx, f)
+		it, err := trashFileAt(ctx, f, at)
 		switch {
 		case isCancel(err):
 			errs = append(errs, cancelLine("trash cancelled: %d of %d items not trashed", len(files)-i, len(files)))
@@ -252,6 +264,17 @@ func (t *openTrash) close() {
 // of its filesystem by one rename, with its .trashinfo. It returns errNoTrashHere (wrapped)
 // when that filesystem has no usable trash.
 func trashFile(ctx context.Context, f file) (trashedItem, error) {
+	return trashFileAt(ctx, f, nil)
+}
+
+// errTrashFolderMoved is a folder whose path no longer leads to the folder that was checked.
+var errTrashFolderMoved = errors.New("is no longer the folder that was checked; nothing was trashed")
+
+// trashFileAt is trashFile; when at is not nil, f is the entry f.Name of the open folder at,
+// which is checked and renamed relative to at's descriptor, and only while the folder f's
+// path resolves to is at itself: so what goes to the trash, and the path its record keeps,
+// are the entry of the folder checked, never one reached through a folder swapped since.
+func trashFileAt(ctx context.Context, f file, at *dirHandle) (trashedItem, error) {
 	if f.IsParent {
 		return trashedItem{}, fmt.Errorf("trash %s: cannot operate on the parent entry", f.Name)
 	}
@@ -266,6 +289,22 @@ func trashFile(ctx context.Context, f file) (trashedItem, error) {
 	dir := filepath.Dir(path)
 	if path == dir {
 		return trashedItem{}, fmt.Errorf("trash %s: cannot trash the root directory", f.Name)
+	}
+	// checkFolder: the path f's record keeps still leads to the folder checked.
+	checkFolder := func() error {
+		st, err := statx(dir, true)
+		if err != nil {
+			return fmt.Errorf("trash %s: %w", f.Name, err)
+		}
+		if statxKey(st) != at.node.key || filepath.Base(path) != f.Name {
+			return fmt.Errorf("trash %s: %s %w", f.Name, dir, errTrashFolderMoved)
+		}
+		return nil
+	}
+	if at != nil {
+		if err := checkFolder(); err != nil {
+			return trashedItem{}, err
+		}
 	}
 	dirDev, err := deviceOf(dir, true)
 	if err != nil {
@@ -334,10 +373,19 @@ func trashFile(ctx context.Context, f file) (trashedItem, error) {
 		if err := ctx.Err(); err != nil {
 			return trashedItem{}, fmt.Errorf("trash %s: %w", f.Name, dropInfo(err))
 		}
-		if err := unchanged(f); err != nil { // Never a file the user did not see
+		fromFD, from := unix.AT_FDCWD, f.Path
+		if at != nil { // The entry of the folder checked, by its descriptor
+			fromFD, from = at.fd(), f.Name
+			if f.ID.known() && !stillUnchanged(f.ID, idAt(fromFD, from)) {
+				return trashedItem{}, dropInfo(changedSinceListed(f.Name))
+			}
+			if err := checkFolder(); err != nil { // Again, right before: the record's path is the item's
+				return trashedItem{}, dropInfo(err)
+			}
+		} else if err := unchanged(f); err != nil { // Never a file the user did not see
 			return trashedItem{}, dropInfo(err)
 		}
-		err = renameNoReplaceAt(unix.AT_FDCWD, f.Path, filesFD, item.name)
+		err = renameNoReplaceAt(fromFD, from, filesFD, item.name)
 		switch {
 		case errors.Is(err, errAppeared):
 			// Something took the name in files/ meanwhile: try the next one.

@@ -1,0 +1,20 @@
+╭────────────────────────────────────────────────╮
+│ Synchronize  …xxxxxxxxx/left ⇄ …xxxxxxxx/right │
+│ [1] 1 same (hidden)  [2] 2 different  [3] 4 o… │
+│ Path                             Left    Right │
+│ docs/notes.md                          ←     9 │
+│ docs/old/                        5.9K  →       │
+│ docs/report — отчёт.txt            16  →    10 │
+│ photos/                             4  →       │
+│ sizes.txt                           4  ≠     8 │
+│ zzz-right-only.txt                     ←     3 │
+│                                                │
+│                                                │
+│                                                │
+│                                                │
+│ docs/notes.md: only on the right               │
+│ → 3 (5.9 KiB) · ← 2 (12 B) · skip 1 · hidden 1 │
+│ ←→ s d Spc 1-3 c Enter Esc                     │
+╰────────────────────────────────────────────────╯
+ Synchronize: ←/→ choose the way, Enter runs, Es…
+1Help 3View 4Edit 5Copy 6Move7MkDi8Tras9Pale10Quit

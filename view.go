@@ -146,8 +146,25 @@ func (m model) render() string {
 
 // panesView renders the two panes side by side. The topmost modal with a pane view takes
 // the active pane's place, cut to the pane's box so that it never pushes the other pane
-// aside; the quick view or the info panel takes the inactive pane's.
+// aside; the quick view or the info panel takes the inactive pane's place, and a wideModal
+// both panes'.
 func (m model) panesView() string {
+	width, height := m.activePane().boxSize()
+	var over string // The topmost modal's pane view, cut to the active pane's box
+	for _, md := range slices.Backward(m.modals) {
+		if _, ok := md.(wideModal); ok { // Both panes' place: they are not drawn at all
+			lw, _ := m.leftPane.boxSize()
+			rw, _ := m.rightPane.boxSize()
+			if s := md.paneView(&m, lw+rw, height); s != "" {
+				return lipgloss.NewStyle().MaxWidth(lw + rw).MaxHeight(height).Render(s)
+			}
+			continue
+		}
+		if s := md.paneView(&m, width, height); s != "" {
+			over = lipgloss.NewStyle().MaxWidth(width).MaxHeight(height).Render(s)
+			break
+		}
+	}
 	l, r := m.listing(), m.listing()
 	l.tabs, r.tabs = m.tabStrip(sideLeft), m.tabStrip(sideRight)
 	lp, rp := m.leftPane, m.rightPane
@@ -164,16 +181,11 @@ func (m model) panesView() string {
 			left = s
 		}
 	}
-	width, height := m.activePane().boxSize()
-	for _, md := range slices.Backward(m.modals) {
-		if s := md.paneView(&m, width, height); s != "" {
-			s = lipgloss.NewStyle().MaxWidth(width).MaxHeight(height).Render(s)
-			if m.leftPane.active {
-				left = s
-			} else {
-				right = s
-			}
-			break
+	if over != "" {
+		if m.leftPane.active {
+			left = over
+		} else {
+			right = over
 		}
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)

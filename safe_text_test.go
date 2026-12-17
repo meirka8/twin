@@ -198,6 +198,17 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	m.favorites = []string{base, filepath.Join(src, hostileNames[0])}
 	m.drives = []string{"/run/media/user/" + hostileNames[2]}
 	screen("favorites", send(t, m, alt('f')))
+	synced := syncKeys(t, m) // Synchronize: the tops in the title, every name in the rows
+	if n := len(syncPlanOf(t, synced).scan.entries); n != len(hostileNames)+1 {
+		t.Fatalf("the plan has %d entries", n)
+	}
+	screen("sync plan", synced)
+	all := send(t, synced, key('1'))
+	for range hostileNames {
+		screen("sync plan, a row and its detail", all)
+		all = send(t, all, press(tea.KeyDown))
+	}
+	screen("sync question", send(t, all, press(tea.KeyEnter)))
 	screen("quick search", send(t, m, tea.PasteMsg{Content: "\x1b]0;x\x07\u202e"}))
 
 	// The tab strip names a tab after its directory.

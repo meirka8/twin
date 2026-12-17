@@ -198,6 +198,9 @@ func (m *model) jobRow(in jobInfo) stripRow {
 		row.what += g.arrow
 		row.where = m.displayPath(in.dest)
 	case in.kind == jobTrash: // Each item goes to the trash of its own filesystem
+	case in.from != "": // Between two folders: a sync and its scan
+		row.what += " "
+		row.where = m.displayPath(in.from) + " " + m.syncGlyphs().both + " " + m.displayPath(in.dest)
 	default:
 		row.what += " in "
 		row.where = m.displayPath(in.dest)

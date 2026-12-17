@@ -179,7 +179,8 @@ responsibility rather than by feature:
   quiet spell (`surfaceDelay`, 0.5 s with no key at all before one counts), `answered` makes
   the next key need `keyGap` (0.2 s) since the previous press, and `blocks` is asked first in
   `update`. A dialog that refuses a key's request must `arm` again, so keys typed on do not
-  answer what it shows next. Times come from `m.keyClock` (`time.Now`; tests set it). A modal that keeps something sized for the pane
+  answer what it shows next. Times come from `m.keyClock` (`time.Now`; tests set it). A `wideModal` (`wide()`) is drawn over both panes, with the width of both
+  boxes (`panesView` in `view.go`). A modal that keeps something sized for the pane
   implements the optional `resizer`, which `relayout` calls. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
   question and text prompt, each taking a callback; `confirmModal` embeds `keyGuard`, whose zero value blocks nothing, so only one opened with `openBelow` or after an ignored key waits), `modal_async_confirm.go` (`asyncConfirm`, the question a result asks, here "Delete for good?": it embeds `keyGuard`, is opened with `openBelow`, and only Shift+Delete or Shift+F8 confirms; Esc, Enter and n dismiss it, every other key is ignored), `modal_conflict.go` (the conflict dialog:
   source and destination side by side; Overwrite/Merge, Skip, Rename, Overwrite if older, and an
@@ -221,7 +222,8 @@ responsibility rather than by feature:
   `/media`, `/mnt`, `/run/media`), `getStandardPaths` (home + XDG-style user dirs for the
   favorites list). `fileID` (device, inode, birth time, change time) identifies a listed file:
   selection compares with `same`/`stillIs`, which ignore the change time; `unchanged(f)` is
-  the check right before an operation and adds the change time when a birth time is missing.
+  the check right before an operation and adds the change time when a birth time is missing;
+  `changedSinceListed(name)` is its refusal message.
   `checkFolderName` validates a name typed for MkDir.
 - `copy.go` — the copy engine; its header comment states what a failed or cancelled batch
   leaves. It also holds `openSource`, `fstatx` and `mountOfFile`. `copy_follow.go` is the
@@ -351,6 +353,8 @@ responsibility rather than by feature:
   the text of the question Quit asks while `counts` is not zero. `stop(timeout)` cancels all
   and waits; `main`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
   `ctx` is cancelled by SIGHUP/SIGTERM (5 s).
+  `jobScan` and `jobSync` are the kinds of Synchronize Directories; `jobSpec.from` is the other
+  folder of a job between two, shown before `dest`.
   `jobSpec.morePaths` adds paths that take reading the disk to know: a trash job reports the
   trash directories it may use (`trashPlaces`), so a delete of a trash, or of a folder holding
   one, waits for it, and trash jobs into one trash run one after another. `trashJob` reports
@@ -397,6 +401,23 @@ responsibility rather than by feature:
   quick search and the range; `keepSearch` clears the search after a reload when the entry it
   found is no longer under the cursor.
 - `compare.go` — Shift+F2. `compareListings` is pure: from the two listings it returns what to select on each side (`picks`) and `hourApart` (every newer file exactly 1 h apart with equal size, for the DST hint); times within 2 s are equal, folders compare by name only. `compareDirs` is the action and holds the refusals (a pane still loading, an incomplete listing, both panes on one directory), which leave the selections as they were. `pane.complete` comes from `directoryLoadedMsg.complete`, set only from `listDir`'s own error.
+- `sync.go` — Synchronize Directories (`sync_dirs`, palette only; the header comment has the
+  rules). `scanTrees` (a `jobScan`, cancellable, read-only) walks both trees together by
+  descriptor, never following a link or entering another mount, and pairs entries by name byte for
+  byte; `syncLookAt` asks a side for a name it did not list, so a case alias (a case-insensitive
+  side) blocks every entry it touches. `classifySync` is pure (`syncState`: same, one side newer,
+  differs, one side only, blocked; times within `compareTolerance` are equal) and
+  `defaultSyncAction` gives the default plan. The run is one `jobSync` (`syncRun.work`): copies
+  through `transferBatchAt` into a destination reopened from its top with `dirOpener.reopen`,
+  every source and overwritten file checked against the scan (identity, change time, size, mtime;
+  one-sided folders also counts and newest time), then trashes through `trashFilesIn` relative to
+  verified folders. Never deletes for good. A `syncScan` is shared between model copies: never
+  change it.
+- `modal_sync.go` — `syncModal`, the plan: a `wideModal` (both panes' place, see `modal.go` and
+  `panesView` in `view.go`) opened with `openBelow` and a `keyGuard`, as it arrives from the scan's
+  result. The user's choices are a map by entry index, a new map on every change; `hidden` groups
+  (`groupSame`, `groupDifferent`, `groupOneSide`) decide what is shown and so what runs. `syncGlyphs`
+  has the Unicode and ASCII marks; `overwritesNewer` marks a copy over a file that is not older.
 - `sort.go` — `sortSpec` and `sortFiles`, which sorts by keys computed once per entry
   (`naturalKey` makes the natural order a plain string comparison); `newFilterMatcher` (substring
   or glob, case-insensitive); `panesConfig` (`[panes]`, applied by `applyPanes` at start and on a
@@ -504,7 +525,7 @@ responsibility rather than by feature:
 - `trash.go` — the freedesktop trash (F8, Alt+D and Delete reach it through `trashTargets` and `trashJob`; Delete stays with the quick search while it has text, `searchKeys`; a batch over `trashAskAbove` asks first):
   `trashFiles(ctx, src, files, prog)` moves items into the home trash or a filesystem's
   private `.Trash-$uid` (a shared `.Trash/$uid` only when `.Trash` is root-owned and sticky),
-  always by rename, never a copy (`errNoTrashHere` means: offer to delete for good). A `*noTrashError` (`trash`, `reason`: `noTrashCrossDevice`, `noTrashNoDir` or `noTrashChecks`) is that error for an item whose filesystem genuinely has no usable trash; permissions, a full disk, quota and I/O errors are ordinary errors and never become one. `trashPlaces(dir)` lists the trash directories a trash of `dir` may touch; `notInside` checks a path against them.
+  always by rename, never a copy (`errNoTrashHere` means: offer to delete for good). A `*noTrashError` (`trash`, `reason`: `noTrashCrossDevice`, `noTrashNoDir` or `noTrashChecks`) is that error for an item whose filesystem genuinely has no usable trash; permissions, a full disk, quota and I/O errors are ordinary errors and never become one. `trashFilesIn(ctx, dir, files, prog)` is `trashFiles` for entries of an open `dirHandle`: `trashFileAt` renames each relative to its descriptor, only while the folder its path leads to is that folder. `trashPlaces(dir)` lists the trash directories a trash of `dir` may touch; `notInside` checks a path against them.
   Everything below the top is opened with `O_NOFOLLOW` and checked on its fd; the
   `.trashinfo` is written, fsynced and its directory fsynced before the rename. `untrash`
   restores relative to the original folder's fd with RENAME_NOREPLACE, never outside the

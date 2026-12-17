@@ -377,7 +377,7 @@ func transferBatchAt(ctx context.Context, items []transferItem, dst *dirHandle, 
 		}
 		// The folder opened holds the file listed, which the batch then reaches through it.
 		if src.ID.known() && !stillUnchanged(src.ID, idAt(top.fd(), name)) {
-			c.errs = append(c.errs, fmt.Errorf("%s changed since it was listed; reload (or re-enter the directory) and try again", src.Name))
+			c.errs = append(c.errs, changedSinceListed(src.Name))
 			continue
 		}
 		if it.ifOlder {
@@ -1720,9 +1720,17 @@ var statfs = func(path string, buf *unix.Statfs_t) error {
 }
 
 // treeCount is what a tree holds: the bytes of its regular files, and the number of its
-// regular files and symlinks.
+// regular files and symlinks. newest is the latest change or modification time of an
+// entry of it, the top included, in nanoseconds: an edit in place that keeps every size
+// still moves it.
+//
+// incomplete: some of it could not be looked at, opened or listed (an exec-only folder),
+// so what it holds is not all known. A folder on another mount is left out on purpose and
+// does not make it incomplete.
 type treeCount struct {
 	bytes, files int64
+	newest       int64
+	incomplete   bool
 }
 
 // checkSpace measures each item and returns an error if the batch does not fit in the
@@ -1804,6 +1812,12 @@ func treeSize(ctx context.Context, path string) treeCount {
 // looked at, so a folder swapped meanwhile is not counted. A directory on another mount
 // than the entry is not counted either (not copied: see copyEntry).
 func treeSizeAt(ctx context.Context, d *dirHandle, name string) treeCount {
+	return treeWalkAt(ctx, d, name, nil)
+}
+
+// treeWalkAt is treeSizeAt, and calls visit, if not nil, with every entry it looks at,
+// mount points included (it does not go into them).
+func treeWalkAt(ctx context.Context, d *dirHandle, name string, visit func(*unix.Statx_t)) treeCount {
 	var n treeCount
 	var walk func(d *dirHandle, name string, root *mountKey, depth int)
 	walk = func(d *dirHandle, name string, root *mountKey, depth int) {
@@ -1812,8 +1826,13 @@ func treeSizeAt(ctx context.Context, d *dirHandle, name string) treeCount {
 		}
 		st, err := statxAt(d.fd(), name)
 		if err != nil {
+			n.incomplete = true
 			return // Best effort: an unreadable entry fails the copy, which reports it
 		}
+		if visit != nil {
+			visit(st)
+		}
+		n.newest = max(n.newest, st.Ctime.Sec*1e9+int64(st.Ctime.Nsec), st.Mtime.Sec*1e9+int64(st.Mtime.Nsec))
 		mode := statxMode(st.Mode)
 		switch {
 		case mode.IsRegular():
@@ -1828,6 +1847,7 @@ func treeSizeAt(ctx context.Context, d *dirHandle, name string) treeCount {
 		}
 		dir, _, err := d.openChild(name, st)
 		if err != nil {
+			n.incomplete = true
 			return
 		}
 		defer dir.close()
@@ -1840,18 +1860,27 @@ func treeSizeAt(ctx context.Context, d *dirHandle, name string) treeCount {
 		}
 		names, err := dir.readNames()
 		if err != nil {
+			n.incomplete = true
 			return
 		}
-		back := descend(depth, d)     // Deep in the tree, the folder above is closed meanwhile
-		defer func() { _ = back() }() // Best effort: the walk above then counts no more
+		back := descend(depth, d) // Deep in the tree, the folder above is closed meanwhile
+		defer func() {
+			if back() != nil { // Best effort: the walk above then counts no more
+				n.incomplete = true
+			}
+		}()
 		for _, e := range names {
 			if dir.err != nil {
+				n.incomplete = true
 				return
 			}
 			walk(dir, e, root, depth+1)
 		}
 	}
 	walk(d, name, nil, 1)
+	if ctx.Err() != nil {
+		n.incomplete = true
+	}
 	return n
 }
 
