@@ -6,6 +6,10 @@ A minimalistic two-pane TUI file manager in Go. [DOCUMENTATION.md](DOCUMENTATION
 keys and what every operation does; the [roadmap](Twin%20%E2%80%94%20Roadmap.md) says where Twin is
 going.
 
+F3 and quick view (Ctrl+Q) preview what is under the cursor: source highlighted, JSON laid out,
+Markdown rendered, binaries as hex, folders as a tree with sizes, git diffs, images, PDF text,
+audio and video details and archive listings. See "Previews" in the documentation.
+
 ## Running the Application
 
 Since the code is split into multiple files, you need to run the package, not just `main.go`.
