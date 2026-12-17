@@ -24,6 +24,12 @@ import (
 // filesystem of t.TempDir(), so that a test that trashes without homeTrash never reaches
 // the user's trash, nor makes a .Trash-$uid at the top of the temporary filesystem.
 func TestMain(m *testing.M) {
+	if os.Getenv(markdownChildEnv) == "1" { // Re-executed as the Markdown renderer
+		os.Exit(markdownChild(os.Stdin, os.Stdout))
+	}
+	// Markdown renders in this process: the tests' frames never wait for a child. One test
+	// runs the real child (TestMarkdownChild).
+	renderMarkdownFunc = renderInProcess
 	data, err := os.MkdirTemp("", "twin-test-data-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -35,6 +41,9 @@ func TestMain(m *testing.M) {
 	}
 	// No test depends on fd or rg being installed: those that run them stub them.
 	lookTool = func(string) (string, error) { return "", exec.ErrNotFound }
+	// Highlighting never runs out of time on a slow machine (or under -race): a frame does
+	// not depend on it. The tests of the budget set their own.
+	highlightBudget = time.Minute
 	code := m.Run()
 	_ = removeTree(data)
 	os.Exit(code)

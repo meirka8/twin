@@ -61,6 +61,9 @@ func runTwin(ctx context.Context, m model, stderr io.Writer, opts ...tea.Program
 }
 
 func main() {
+	if os.Getenv(markdownChildEnv) == "1" { // A Markdown renderer, nothing else (preview_markdown.go)
+		os.Exit(markdownChild(os.Stdin, os.Stdout))
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
 		info, _ := debug.ReadBuildInfo()
 		fmt.Println("twin", versionString(version, info))

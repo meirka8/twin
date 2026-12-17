@@ -96,11 +96,18 @@ type previewOptions struct {
 	ascii bool        // A folder's tree and bars in ASCII (terminalEnv.asciiOnly); false for a file
 	hex   bool        // A file in hex (preview_hex.go), whatever it is
 	diff  gitDiffSpec // The git diff to show in place of the file (preview_diff.go); none for the file
+	// raw shows a file as plain text: no highlighting, pretty JSON or Markdown (the viewer's
+	// r key). noWrap lays a Markdown document out without wrapping (w); other kinds fit
+	// their lines in the consumer, so cacheKey zeroes it for them. See preview_text.go.
+	raw, noWrap bool
+	// [preview] syntax = false and markdown = false.
+	noSyntax, noMarkdown bool
 }
 
 // previewRequest is what a previewer makes a document of.
 type previewRequest struct {
 	ctx    context.Context // Ends when the slot starts another preview or is cancelled
+	slot   previewSlot     // The consumer it is for; set by the runner
 	source Source
 	file   file // The entry as listed: Path, ID, ModTime and Size say which file it is
 	kind   previewKind
@@ -245,6 +252,9 @@ type previewImage interface {
 type previewStage struct {
 	doc  previewDoc
 	next func(ctx context.Context) (previewStage, error)
+	// transient marks a last stage that is a fallback for now (a renderer out of time, its
+	// slot busy): shown, never cached, so that the next request tries again.
+	transient bool
 }
 
 // previewTraits are what the runner needs to know of a previewer.
@@ -455,7 +465,7 @@ func (r *previewRunner) start(slot previewSlot, seq int, req previewRequest) tea
 	}
 	r.slots[slot] = previewFlight{seq: seq, cancel: cancel}
 	r.mu.Unlock()
-	req.ctx, req.check = ctx, &readCheck{}
+	req.ctx, req.check, req.slot = ctx, &readCheck{}, slot
 	return func() tea.Msg {
 		if slot != slotViewer {
 			if doc, key, ok := r.cached(req); ok {
@@ -569,7 +579,7 @@ func (r *previewRunner) finish(slot previewSlot, seq int, pr produced) previewDo
 	msg.doc.lines = sgrLines(pr.stage.doc.lines)
 	msg.doc.sized = pr.p != nil && pr.p.traits().bySize
 	if pr.err != nil || pr.stage.next == nil {
-		if t := pr.p; pr.err == nil && t != nil && !t.traits().noCache && req.check.fresh() && req.ctx.Err() == nil {
+		if t := pr.p; pr.err == nil && t != nil && !t.traits().noCache && !pr.stage.transient && req.check.fresh() && req.ctx.Err() == nil {
 			r.store(req, msg.doc, t.traits().bySize)
 		}
 		r.release(slot, seq)
@@ -783,11 +793,17 @@ func cacheSource(src Source) Source {
 	return src
 }
 
-// cacheKey is the key of req's document in a text area of width×height.
+// cacheKey is the key of req's document in a text area of width×height; 0×0 for a document
+// that does not depend on the size, whose lines the consumer fits to the width, so noWrap
+// does not count for it either.
 func cacheKey(req previewRequest, width, height int) previewCacheKey {
 	f := req.file
+	opts := req.opts
+	if width == 0 && height == 0 {
+		opts.noWrap = false
+	}
 	return previewCacheKey{source: cacheSource(req.source), path: f.Path, id: f.ID, mod: f.ModTime.UnixNano(), size: f.Size,
-		styleGen: req.styleGen, opts: req.opts, width: width, height: height}
+		styleGen: req.styleGen, opts: opts, width: width, height: height}
 }
 
 // docCost is about how many bytes d holds.

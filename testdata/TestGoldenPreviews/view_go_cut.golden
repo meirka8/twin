@@ -1,0 +1,24 @@
+╔══════════════════════════════════════╗┌─ /home/user/other ───────────────────┐
+║                                      ║│ ..                                   │
+║  package main                        ║│ x                             0   2d │
+║                                      ║│                                      │
+║  import "fmt"                        ║│                                      │
+║                                      ║│                                      │
+║  // greet says hello, in Hebrew too  ║│                                      │
+║  func greet(name string) string {    ║│                                      │
+║      return fmt.Sprintf("hello, %s   ║│                                      │
+║  }                                   ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+╚══════════════════════════════════════╝└───────────────────────────── 1 item ─┘
+ [h] Hex  [r] Raw  [w] Wrap  [Esc] Close
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

@@ -153,6 +153,70 @@ func fixtureHome() *fixtureFS {
 	)
 }
 
+// fixtureCode is a folder of files the preview highlights or renders: Go, Markdown and
+// JSON, for the snapshots of the viewer and quick view.
+func fixtureCode() *fixtureFS {
+	return newFixtureFS(map[string]string{
+		"/home/user/code/main.go": "package main\n\nimport \"fmt\"\n\n// greet says hello, in Hebrew too: שלום\nfunc greet(name string) string {\n\treturn fmt.Sprintf(\"hello, %s (%d)\", name, 42)\n}\n",
+		"/home/user/code/README.md": "# Twin\n\nA *two-pane* file manager, with **previews**. See [the docs](https://example.com/docs) or run `twin --help`.\n\n" +
+			"## Keys\n\n- F3 views a file\n- Ctrl+Q shows quick view\n\n```sh\ngo build .\n```\n\n> Colours come from the theme.\n",
+		"/home/user/code/data.json": `{"name":"twin","version":2,"tags":["tui","go"],"stable":true,"parent":null}`,
+		"/home/user/other/x":        "",
+	})
+}
+
+// codeViews are the viewer and quick view on each file of fixtureCode.
+var codeViews = []struct {
+	name, file string
+	keys       []tea.Msg
+}{
+	{"view_go", "main.go", []tea.Msg{press(tea.KeyF3)}},
+	{"view_markdown", "README.md", []tea.Msg{press(tea.KeyF3)}},
+	{"view_json", "data.json", []tea.Msg{press(tea.KeyF3)}},
+	{"quick_view_go", "main.go", []tea.Msg{ctrlQ}},
+	{"quick_view_markdown", "README.md", []tea.Msg{ctrlQ}},
+	{"quick_view_json", "data.json", []tea.Msg{ctrlQ}},
+}
+
+// codeView is m, on fixtureCode, with the cursor on name and keys pressed.
+func codeView(t *testing.T, width, height int, name string, keys []tea.Msg) model {
+	t.Helper()
+	m := cursorTo(t, goldenModel(t, width, height, fixtureCode(), "/home/user/code", "/home/user/other"), name)
+	for _, k := range keys {
+		m = send(t, m, k)
+	}
+	return m
+}
+
+// The viewer and quick view on code, Markdown and JSON, plain and in colour, and the
+// viewer with its keys: raw, and lines cut.
+func TestGoldenPreviews(t *testing.T) {
+	for _, v := range codeViews {
+		t.Run(v.name, func(t *testing.T) {
+			golden.RequireEqual(t, frame(codeView(t, 80, 24, v.file, v.keys)))
+		})
+		t.Run(v.name+"_ansi", func(t *testing.T) {
+			golden.RequireEqual(t, codeView(t, 80, 24, v.file, v.keys).render()+"\n")
+		})
+	}
+	for _, v := range []struct {
+		name, file    string
+		width, height int
+		keys          []tea.Msg
+	}{
+		{"view_markdown_raw", "README.md", 80, 24, []tea.Msg{press(tea.KeyF3), key('r')}},
+		{"view_go_cut", "main.go", 80, 24, []tea.Msg{press(tea.KeyF3), key('w')}},
+		{"view_markdown_narrow", "README.md", 50, 20, []tea.Msg{press(tea.KeyF3)}},
+		{"quick_view_go_focused", "main.go", 80, 16, []tea.Msg{ctrlQ, press(tea.KeyTab), key('w')}},
+		{"view_go_tiny", "main.go", 20, 5, []tea.Msg{press(tea.KeyF3)}},
+		{"quick_view_markdown_tiny", "README.md", 20, 5, []tea.Msg{ctrlQ}},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			golden.RequireEqual(t, frame(codeView(t, v.width, v.height, v.file, v.keys)))
+		})
+	}
+}
+
 // goldenModel is a model on a width×height terminal with the left pane, active, on left
 // and the right pane on right, both of src and loaded.
 func goldenModel(t *testing.T, width, height int, src Source, left, right string) model {

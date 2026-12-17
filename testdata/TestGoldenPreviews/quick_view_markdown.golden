@@ -1,0 +1,24 @@
+┌─ /home/user/code ────────────────────┐┌─ Quick view: README.md ──────────────┐
+│ ..                                   ││ # Twin                               │
+│ data.json                    75   2d ││                                      │
+│ main.go                     156   2d ││ A two-pane file manager, with        │
+│ README.md                   225   2d ││ previews. See the docs               │
+│                                      ││ https://example.com/docs or run twin │
+│                                      ││ --help.                              │
+│                                      ││                                      │
+│                                      ││ ## Keys                              │
+│                                      ││                                      │
+│                                      ││ - F3 views a file                    │
+│                                      ││ - Ctrl+Q shows quick view            │
+│                                      ││                                      │
+│                                      ││   go build .                         │
+│                                      ││                                      │
+│                                      ││ | Colours come from the theme.       │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 3 items ─┘└─ → /home/user/other ─────────────────┘
+ README.md | -rw-r--r-- | user | 225 B | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

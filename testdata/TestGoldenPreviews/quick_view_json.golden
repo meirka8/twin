@@ -1,0 +1,24 @@
+┌─ /home/user/code ────────────────────┐┌─ Quick view: data.json ──────────────┐
+│ ..                                   ││ {                                    │
+│ data.json                    75   2d ││   "name": "twin",                    │
+│ main.go                     156   2d ││   "version": 2,                      │
+│ README.md                   225   2d ││   "tags": [                          │
+│                                      ││     "tui",                           │
+│                                      ││     "go"                             │
+│                                      ││   ],                                 │
+│                                      ││   "stable": true,                    │
+│                                      ││   "parent": null                     │
+│                                      ││ }                                    │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 3 items ─┘└─ → /home/user/other ─────────────────┘
+ data.json | -rw-r--r-- | user | 75 B | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

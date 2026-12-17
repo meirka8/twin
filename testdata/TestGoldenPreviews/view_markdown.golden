@@ -1,0 +1,24 @@
+╔══════════════════════════════════════╗┌─ /home/user/other ───────────────────┐
+║                                      ║│ ..                                   │
+║  # Twin                              ║│ x                             0   2d │
+║                                      ║│                                      │
+║  A two-pane file manager, with       ║│                                      │
+║  previews. See the docs              ║│                                      │
+║  https://example.com/docs or run     ║│                                      │
+║  twin --help.                        ║│                                      │
+║                                      ║│                                      │
+║  ## Keys                             ║│                                      │
+║                                      ║│                                      │
+║  - F3 views a file                   ║│                                      │
+║  - Ctrl+Q shows quick view           ║│                                      │
+║                                      ║│                                      │
+║    go build .                        ║│                                      │
+║                                      ║│                                      │
+║  | Colours come from the theme.      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+║                                      ║│                                      │
+╚══════════════════════════════════════╝└───────────────────────────── 1 item ─┘
+ [h] Hex  [r] Raw  [w] Wrap  [Esc] Close
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit
