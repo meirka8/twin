@@ -37,6 +37,9 @@ type viewConfig struct {
 	// Watch rereads a local directory a pane shows when it changes: false leaves it to the
 	// reread key. nil is true. See watch.go.
 	Watch *bool `toml:"watch"`
+	// Mouse has the terminal report the mouse to Twin: false leaves it to the terminal, to
+	// select text. nil is true. See mouse.go.
+	Mouse *bool `toml:"mouse"`
 }
 
 // check validates the section. Every mistake is reported.
@@ -299,6 +302,13 @@ func (p pane) briefColumns() int {
 	return max(min((p.width+1)/(minBriefColumnWidth+1), maxBriefColumns), 1)
 }
 
+// briefCellWidth is the width of a column of Brief mode but the last, which takes the odd
+// cells: each column is the name between two spaces, and a line between two columns.
+func (p pane) briefCellWidth() int {
+	cols := p.briefColumns()
+	return (p.width - (cols - 1)) / cols
+}
+
 // briefRows writes the rows of Brief mode: names in columns, running down each column and
 // then on to the next, split by a line.
 func (p pane) briefRows(s *strings.Builder, st *styles, l listing) {
@@ -310,7 +320,7 @@ func (p pane) briefRows(s *strings.Builder, st *styles, l listing) {
 // briefRow is row r of Brief mode, counted from the top of the pane.
 func (p pane) briefRow(r int, st *styles, l listing) string {
 	cols, rows := p.briefColumns(), p.listRows()
-	cellWidth := (p.width - (cols - 1)) / cols // Each column is the name between two spaces
+	cellWidth := p.briefCellWidth()
 	var row strings.Builder
 	for c := range cols {
 		width := cellWidth

@@ -17,6 +17,9 @@ func (m model) View() tea.View {
 	// With the Kitty keyboard protocol, Ctrl and Alt shortcuts also report the key's letter
 	// on a US layout, so they work while typing in another script (Hebrew, Russian, ...).
 	v.KeyboardEnhancements.ReportAlternateKeys = true
+	if m.cfg.View.mouseOn() { // Off, the terminal keeps the mouse, to select text
+		v.MouseMode = tea.MouseModeCellMotion
+	}
 	return v
 }
 
@@ -285,17 +288,21 @@ const fKeyCount = 12
 // minKeyLabel is the fewest cells of its label a key keeps in the key bar.
 const minKeyLabel = 3
 
-// fKeyHint is a function key of the key bar and the action it runs.
+// fKeyHint is a function key of the key bar and the action it runs, at cell x of the bar,
+// width cells wide.
 type fKeyHint struct {
 	number string // "5" for F5
 	action action
+	x      int
+	width  int
 }
 
-// keyBarView is the key bar, in the style of Midnight Commander: each function key bound
-// to an action, by its number and the action's title, dimmed while the action is disabled,
-// and the width shared out between them. On a terminal too narrow for every key, it keeps
-// those of the actions listed first (Quit, Help, the palette); "" when not even one fits.
-func (m model) keyBarView() string {
+// keyBarHints are the keys the key bar shows, in the style of Midnight Commander: each
+// function key bound to an action, with the cells it takes, the width shared out between
+// them. On a terminal too narrow for every key, it keeps those of the actions listed first
+// (Quit, Help, the palette); none when not even one fits. keyBarView draws them, and a click
+// finds its key by them (see mouse.go).
+func (m *model) keyBarHints() []fKeyHint {
 	var hints []fKeyHint
 	for n := 1; n <= fKeyCount; n++ {
 		if a, ok := m.keymap[fmt.Sprintf("f%d", n)]; ok {
@@ -317,17 +324,24 @@ func (m model) keyBarView() string {
 		}
 	}
 	hints = slices.DeleteFunc(hints, func(h fKeyHint) bool { return !keep[h.number] })
-	if len(hints) == 0 {
-		return ""
-	}
-
-	var bar strings.Builder
-	for i, h := range hints {
-		width := minWidth(h) + room/len(hints)
+	x := 0
+	for i := range hints {
+		hints[i].width = minWidth(hints[i]) + room/len(hints)
 		if i < room%len(hints) {
-			width++ // The cells left over go to the first keys
+			hints[i].width++ // The cells left over go to the first keys
 		}
-		labelWidth := width - len(h.number)
+		hints[i].x = x
+		x += hints[i].width
+	}
+	return hints
+}
+
+// keyBarView is the key bar (see keyBarHints): each key by its number and its action's
+// title, dimmed while the action is disabled; "" when no key fits.
+func (m model) keyBarView() string {
+	var bar strings.Builder
+	for _, h := range m.keyBarHints() {
+		labelWidth := h.width - len(h.number)
 		label := ansi.Truncate(h.action.title, labelWidth, "")
 		label += strings.Repeat(" ", max(labelWidth-ansi.StringWidth(label), 0))
 		key, labelStyle := m.styles.hintKey, m.styles.hintLabel

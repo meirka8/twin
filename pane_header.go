@@ -28,6 +28,10 @@ import (
 type span struct {
 	text  string
 	style lipgloss.Style
+	// part is what a click on the span does, for a pane's header (see mouse.go); 0 for
+	// nothing.
+	part headerPart
+	tab  int // The tab, of a span with part headerTab, from 0
 }
 
 // spansWidth is the width of spans drawn one after the other with sep between them.
@@ -93,22 +97,71 @@ func (t borderText) fits(inner int) bool {
 // right, filled with fill in line, with t's text set in it; t must fit (see fits).
 func borderLine(width int, left, fill, right string, line lipgloss.Style, t borderText) string {
 	inner := max(width-2, 0)
+	titleAt, noteAt := t.placement(width)
 	var title, note string
 	used := 0
 	switch {
-	case t.bare && t.fits(inner):
+	case titleAt >= 0 && t.bare:
 		title = renderSpans(t.title, t.sep)
 		used = t.titleWidth()
-	case t.bare:
-	case len(t.title) > 0 && t.fits(inner):
+	case titleAt >= 0:
 		title = line.Render(fill) + " " + renderSpans(t.title, t.sep) + " "
 		used += t.titleWidth() + borderDecor
 	}
-	if len(t.note) > 0 && !t.bare && t.fits(inner) {
+	if noteAt >= 0 {
 		note = " " + renderSpans(t.note, t.sep) + " " + line.Render(fill)
 		used += t.noteWidth() + borderDecor
 	}
 	return line.Render(left) + title + line.Render(strings.Repeat(fill, max(inner-used, 0))) + note + line.Render(right)
+}
+
+// placement is where borderLine draws t's text in a line width cells wide: the cell of the
+// title's first span and of the note's, from the line's left corner, or -1 for what it
+// leaves out. borderLine draws by it, and a click finds a span by it (see spanAt).
+func (t borderText) placement(width int) (titleAt, noteAt int) {
+	titleAt, noteAt = -1, -1
+	if !t.fits(max(width-2, 0)) {
+		return titleAt, noteAt
+	}
+	switch {
+	case t.bare:
+		return 1, -1 // Right after the corner
+	case len(t.title) > 0:
+		titleAt = 3 // After the corner, a cell of line and a space
+	}
+	if len(t.note) > 0 {
+		noteAt = width - borderDecor - t.noteWidth() // Then a space, a cell of line and the corner
+	}
+	return titleAt, noteAt
+}
+
+// spanAt is the span of t that cell x of its border line, width cells wide, is on, and the
+// cell of the span's text x is on (0 for its first); ok is false off every span.
+func (t borderText) spanAt(width, x int) (_ span, offset int, ok bool) {
+	titleAt, noteAt := t.placement(width)
+	sep := ansi.StringWidth(t.sep)
+	find := func(spans []span, at int) (span, int, bool) {
+		for i, s := range spans {
+			if i > 0 {
+				at += sep
+			}
+			w := ansi.StringWidth(s.text)
+			if x >= at && x < at+w {
+				return s, x - at, true
+			}
+			at += w
+		}
+		return span{}, 0, false
+	}
+	if titleAt >= 0 {
+		if s, off, ok := find(t.title, titleAt); ok {
+			return s, off, true
+		}
+	}
+	if noteAt >= 0 {
+		return find(t.note, noteAt)
+	}
+	return span{}, 0, false
 }
 
 // borderStyle is the style the border lines of a pane drawn with box are drawn in.
@@ -188,14 +241,14 @@ func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 	pathStyle := st.headerPath[activeIndex(p.active)]
 	var order, free []span
 	if label := p.sort.label(l.ascii); label != "" {
-		order = []span{{label, st.sortMark}}
+		order = []span{{text: label, style: st.sortMark, part: headerSort}}
 	}
 	if p.freeKnown {
-		free = []span{{formatFree(p.free), st.borderNote}}
+		free = []span{{text: formatFree(p.free), style: st.borderNote}}
 	}
 	both := free
 	if order != nil && free != nil {
-		both = append(slices.Clone(order), span{"·", st.borderNote}, free[0])
+		both = append(slices.Clone(order), span{text: "·", style: st.borderNote}, free[0])
 	} else if order != nil {
 		both = order
 	}
@@ -222,7 +275,7 @@ func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 			continue
 		}
 		if path, ok := p.breadcrumb(home, budget); ok || v.cut && budget >= minHeaderPath {
-			title := []span{{path, pathStyle}}
+			title := []span{{text: path, style: pathStyle, part: headerPath}}
 			if len(v.git) > 0 {
 				title[0].text += " " // With the separator's own space, two
 				title = append(title, v.git...)
@@ -234,10 +287,10 @@ func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 	// the pane is too narrow even for that.
 	if budget := inner - borderDecor - 1; budget >= minBorderTitle {
 		path, _ := p.breadcrumb(home, budget)
-		return borderText{title: []span{{path, pathStyle}}}
+		return borderText{title: []span{{text: path, style: pathStyle, part: headerPath}}}
 	}
 	path, _ := p.breadcrumb(home, inner)
-	return borderText{title: []span{{path, pathStyle}}, bare: true}
+	return borderText{title: []span{{text: path, style: pathStyle, part: headerPath}}, bare: true}
 }
 
 // minHeaderPath is the fewest cells a header cuts the path to, to keep the branch next
@@ -267,7 +320,7 @@ func (p pane) gitSpans(st *styles) (full, short []span) {
 			return nil, nil
 		}
 	}
-	short = []span{{head, st.branch}}
+	short = []span{{text: head, style: st.branch}}
 	full = short
 	var sync []string
 	if s.HasAB && s.Ahead > 0 {
@@ -277,10 +330,10 @@ func (p pane) gitSpans(st *styles) (full, short []span) {
 		sync = append(sync, fmt.Sprintf("↓%d", s.Behind))
 	}
 	if len(sync) > 0 {
-		full = append(full, span{strings.Join(sync, " "), st.branchSync})
+		full = append(full, span{text: strings.Join(sync, " "), style: st.branchSync})
 	}
 	if s.Dirty > 0 {
-		full = append(full, span{fmt.Sprintf("●%d", s.Dirty), st.dirtyCount})
+		full = append(full, span{text: fmt.Sprintf("●%d", s.Dirty), style: st.dirtyCount})
 	}
 	return full, short
 }
@@ -321,19 +374,19 @@ func (p pane) footer(st *styles, inner int) borderText {
 		}
 	}
 	if hidden := p.hiddenSelected(); hidden > 0 {
-		sel = []span{{fmt.Sprintf("%d selected", n), st.selectCount}, {fmt.Sprintf("+%d hidden", hidden), st.borderNote}}
+		sel = []span{{text: fmt.Sprintf("%d selected", n), style: st.selectCount}, {text: fmt.Sprintf("+%d hidden", hidden), style: st.borderNote}}
 	} else if n > 0 {
-		sel = []span{{fmt.Sprintf("%d selected", n), st.selectCount}}
+		sel = []span{{text: fmt.Sprintf("%d selected", n), style: st.selectCount}}
 		if sized > 0 {
-			size = []span{{"·", st.borderNote}, {sizeMark(partial, over) + formatBytes(bytes), st.borderNote}}
+			size = []span{{text: "·", style: st.borderNote}, {text: sizeMark(partial, over) + formatBytes(bytes), style: st.borderNote}}
 		}
 	}
-	items = []span{{plural(p.itemCount, "item"), st.borderNote}}
+	items = []span{{text: plural(p.itemCount, "item"), style: st.borderNote}}
 	if p.totalCount > p.itemCount { // Some are hidden
-		items = []span{{fmt.Sprintf("%d of %s", p.itemCount, plural(p.totalCount, "item")), st.borderNote}}
+		items = []span{{text: fmt.Sprintf("%d of %s", p.itemCount, plural(p.totalCount, "item")), style: st.borderNote}}
 	}
 	if s, ok := p.source.(*searchSource); ok {
-		items = []span{{s.status(p.itemCount, p.totalCount), st.borderNote}}
+		items = []span{{text: s.status(p.itemCount, p.totalCount), style: st.borderNote}}
 	}
 	withSize := append(sel, size...)
 	for _, t := range []borderText{

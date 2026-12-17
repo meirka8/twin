@@ -440,6 +440,38 @@ below that the folders in the middle of the path shrink first; the last director
 the git branch and the sort mark never give way to the strip. See
 [Pane header and footer](#pane-header-and-footer) for the rest of the order.
 
+### Mouse
+
+The mouse is on by default. `[view] mouse = false` leaves it to the terminal, for selecting text
+with it (see [Configuration](#configuration)); the setting applies live.
+
+- A click on an entry moves the cursor there and makes its pane the active one. It ends the
+  quick search, as a key that moves the cursor does.
+- Ctrl+click or a right click selects or deselects the entry, like Insert; the cursor stays where
+  it is. Shift+click selects the entries from the cursor to the clicked one, never `..`. A
+  terminal may take Shift+click for its own selection.
+- A double click acts like Enter on the entry: two clicks within 400 ms on the same cell, on the
+  same entry, with the same keys held. If another entry came under the pointer in between (the
+  folder was read again, the list changed), or a key was pressed, the second click is a click of
+  its own; so is a plain click after a Ctrl+click or a Shift+click. A quick second click on anything but
+  an entry is ignored, so a double click on F8 trashes once.
+- In a pane's header, a click on a tab's number shows that tab, a click on a folder of the path
+  goes there (not in the trash or in search results, whose path is not a chain of folders), and a
+  click on the sort order mark reverses the order.
+- A click on a key of the key bar runs that key's action, and does nothing while the key is
+  dimmed; also while the quick view or info panel has the keyboard, as the key itself does. A click on the job strip opens the [jobs panel](#jobs-panel-altj). A click on the quick
+  view or info panel gives it the keyboard, as Tab does; a click on a pane takes it back.
+- The wheel scrolls 3 rows (in Brief mode, one column) of the pane under the pointer, without
+  making it the active one; over the quick view or info panel it scrolls that. It also scrolls
+  an open list: favorites, history, the palette, jobs, the sync plan and the user menu. A click
+  in favorites, history, the palette or the user menu selects the row, and a double click acts
+  like Enter on it; a click never scrolls the list, so the second click finds the same row.
+- A question never takes the mouse: y/n questions, Delete for good?, the conflict dialog and
+  text prompts are answered by keys only, and a click outside a dialog does nothing.
+
+Not built: choosing a sort column by clicking (the Full mode has no header row), the horizontal
+wheel, the back and forward buttons, and selecting by dragging.
+
 ### Sorting
 
 Each pane has its own order. Ctrl+F3 sorts the active pane by name, Ctrl+F4 by extension,
@@ -1253,6 +1285,7 @@ mode = "brief"                   # Both panes start in Brief mode
 columns = ["size", "age"]        # Full mode shows only these, in this order
 icons = "none"                   # Names without icons
 watch = false                    # Panes refresh only on Ctrl+R
+mouse = true                     # Twin takes the mouse (false leaves it to the terminal)
 
 [panes]
 sort = "time"                    # Panes start sorted by time, newest first
@@ -1306,6 +1339,8 @@ verify = false                   # Read each copied file back and compare its sh
 - `[view] watch` is `true` (the default) or `false`. `false` stops watching the panes'
   directories; `true` starts again. It applies as soon as the file is saved. See
   [Refreshing the panes](#refreshing-the-panes).
+- `[view] mouse` is `true` (the default) or `false`. `false` leaves the mouse to the terminal, so
+  it can select text. It applies as soon as the file is saved. See [Mouse](#mouse).
 - `[view] icons` is `"auto"` (the default), `"nerd"` or `"none"`. Icons are Nerd Font glyphs, so
   the terminal's font must have them. `auto` shows icons on kitty, WezTerm and Ghostty, which
   come with the Nerd Font symbols; Twin detects them from `TERM`, `TERM_PROGRAM`,
@@ -1658,6 +1693,7 @@ the list showing.
 | `delete.go`, `mount.go` | The delete engine; telling mount points apart |
 | `trash.go` | The freedesktop trash: finding the right trash, moving items into it |
 | `trash_source.go`, `trash_browser.go` | The trash as a source, and restoring, deleting and emptying from it |
+| `mouse.go` | The mouse: hit testing through the layout, clicks, double clicks, the wheel |
 | `find.go`, `modal_find.go`, `search_source.go` | Find files: the search by fd, rg or a walk, its dialog, and the results as a source |
 | `undo.go` | The undo stack and the jobs that put a move, a trash, a new folder or links back |
 | `attrs.go`, `modal_chmod.go`, `modal_chown.go` | Changing permissions and owner, also recursively, and their dialogs |

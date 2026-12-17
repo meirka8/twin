@@ -62,7 +62,8 @@ func (msg toastExpiredMsg) apply(m *model) tea.Cmd {
 
 // Update routes a message. A result of a command applies itself (see result), whatever
 // dialog is open; a new terminal size lays the screen out again, and what the terminal
-// says about its colours restyles it; everything else (keys,
+// says about its colours restyles it; the mouse goes where it points (see mouse.go);
+// everything else (keys,
 // pastes) goes to the modal on top of the stack if there is one, and otherwise to the
 // actions (see actions.go) and then to the active pane.
 //
@@ -93,7 +94,10 @@ func (m model) route(msg tea.Msg) (model, tea.Cmd) {
 		m.setTerminalColors(msg)
 		return m, nil
 	case tea.KeyPressMsg:
+		m.lastClick = clickMemo{} // A click before a key and one after it are two clicks
 		return m.updateKey(layoutKey(msg))
+	case tea.MouseMsg: // Never to a dialog's update: see mouse.go
+		return m.updateMouse(msg)
 	}
 	return m.updateInput(msg)
 }

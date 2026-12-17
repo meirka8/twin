@@ -351,3 +351,25 @@ func fitHint(width int, hints ...string) string {
 	}
 	return ansi.Truncate(hints[len(hints)-1], width, "…")
 }
+
+// scroll moves the cursor a job up (step < 0) or down, or scrolls the errors shown by
+// step lines.
+func (j jobsModal) scroll(m *model, step int) modal {
+	if j.errors != 0 {
+		width, rows := m.jobsPanelSize()
+		last := max(len(m.jobErrorLines(j.errors, width))-max(rows, 1), 0)
+		j.errTop = min(max(j.errTop+step, 0), last)
+		return j
+	}
+	jobs := m.panelJobs()
+	if len(jobs) == 0 {
+		return j
+	}
+	i := j.cursor(jobs)
+	if step < 0 {
+		i--
+	} else {
+		i++
+	}
+	return j.moveTo(m, jobs, i)
+}

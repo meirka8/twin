@@ -86,7 +86,9 @@ responsibility rather than by feature:
   free space) and `pane.footer` (selection with its size, item count) return a `borderText`
   that `borderLine` fits to the width, dropping parts in a fixed order (see the comment at the
   top). Pure drawing: no I/O. The path is here, not in the content, so `listRows` is the whole
-  content height.
+  content height. A `span` carries what a click on it does in named fields, `part` (a
+  `headerPart`) and `tab`; `borderText.placement(width)` is where `borderLine` puts the title
+  and the note, and `spanAt(width, x)` finds the span under a cell by it.
 - `pane_git.go` — `m.gitCmd(p, refresh)` is the only place git is wired to a pane: it asks
   `gitCache` for the status inside a command and `gitLoadedMsg` installs it (marks, branch);
   nothing else calls git. `m.setGit` starts or stops it when `[view] git` changes. A failure is
@@ -110,7 +112,7 @@ responsibility rather than by feature:
 - `panel_view.go` — `m.panelView(w, h)`: a box the size of the inactive pane, the mode and name in
   the top border, `→ dir` of the hidden pane in the bottom one; `panelLines` wraps the text or
   the fields. Pure drawing.
-- `pane_view.go` — the pane's rendering: `pane.view(st, listing)` with the model's `m.listing()`
+- `pane_view.go` — the pane's rendering (`briefCellWidth`, the width of a Brief column, is shared with `pane.entryAt` in `mouse.go`): `pane.view(st, listing)` with the model's `m.listing()`
   (mode, columns, `m.now` for relative ages, which tests fix), `fullRow` / `briefRow` and `fitRow`
   to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left. `nameCell`
   puts the icon in front of a name; `listing.fitColumns` leaves room for it, so columns drop
@@ -167,7 +169,7 @@ responsibility rather than by feature:
   is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
   top of the stack if there is one, otherwise (when the panel has the keyboard) to `panelKeyPress`, otherwise to the action bound to it (`runKey`) and then to
   the active pane's `update()`; any other message (pastes) goes to the top modal or the pane
-  (`updateInput`). `reportError` and the toast (`toastExpiredMsg`) live here; `m.notify` (in `model.go`) shows an
+  (`updateInput`); a `tea.MouseMsg` goes to `updateMouse` (`mouse.go`). `reportError` and the toast (`toastExpiredMsg`) live here; `m.notify` (in `model.go`) shows an
   info notice in the status bar, not logged, which an error toast hides.
 - `modal.go` — the `modal` interface and the stack (`openModal`, `setModal`,
   `updateTopModal`). Modals are values: `update(m *model, msg)` returns the modal's new state,
@@ -210,6 +212,15 @@ responsibility rather than by feature:
   `runWith(..., runOptions{env, shown, tooBig})` is `runInTerminal` with options for the user
   menu (an environment, nil being Twin's; the E2BIG hint); `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
   status is only logged, with no toast.
+- `mouse.go` — the mouse (`[view] mouse`, `viewConfig.mouseOn`; the header comment has the rules).
+  `m.hitTest(x, y)` is pure: it says what is under a cell from the same numbers `View` draws by
+  (`pane.boxSize`, `bars`, `borderText.placement`, `keyBarHints`); `updateMouse` acts on it.
+  `pane.entryAt` maps a cell to an entry (Brief mode through `briefCellWidth`). `clickMemo`
+  (`m.lastClick`) tells a double click, timed by `m.keyClock`; a quick second click on anything
+  but an entry is ignored. A dialog opts in with the optional `clicker` (`click`) and `scroller`
+  (`scroll`) interfaces, and only the top one gets events, inside its box. Questions
+  (`confirmModal`, `asyncConfirm`, `inputModal`, the conflict dialog) implement neither, so no
+  click answers one. A path click does nothing on a `nestedSource` (trash, search results).
 - `menu.go` — the user menu (F2; the header comment has the rules). `menuEntry` is a `[[menu]]`
   entry, checked by `checkMenu` (errors read `menu[N]`). `parseMenuCommand` splits a command into
   text and placeholders with a quote-state scan and, for a command with a placeholder, refuses
@@ -512,7 +523,7 @@ responsibility rather than by feature:
   the flash bookkeeping (`jobFlashes`; a job that just ended stays for `jobFlashDuration`, twice
   as long when failed, until `jobFlashOverMsg`; tests set it to 0) and lays the panes out again
   when `barHeights` differ from `laidBars`.
-- `view.go` — `View()` (a `tea.View`: alt screen and keyboard enhancements are declared there)
+- `view.go` — `View()` (a `tea.View`: alt screen, keyboard enhancements and the mouse mode, cell motion while `[view] mouse` is on, are declared there; `keyBarHints` lists the key bar's keys, drawn by `keyBarView` and hit by clicks)
   and the layout: the two panes (each from `pane.view()`; `panesView` draws the panel in place of the inactive one), status bar and key bar
   (`keyBarView`: one line, each bound F-key with its action's title, dimmed while the action is
   disabled, the width shared out). A terminal too short for the panes

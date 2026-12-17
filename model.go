@@ -173,8 +173,10 @@ type model struct {
 	now func() time.Time
 	// keyClock times how long a dialog that came up by itself has been there to answer, so
 	// that a key typed for something else does not answer it (see conflictGuard): time.Now,
-	// a clock that steps on at every reading in tests.
+	// a clock that steps on at every reading in tests. It times double clicks too.
 	keyClock func() time.Time
+	// lastClick is the last click of the mouse, to tell a double click (see mouse.go).
+	lastClick clickMemo
 
 	styles  styles               // Built from the config's theme for this terminal; see restyle
 	profile colorprofile.Profile // Colours the terminal has; Unknown counts as true colour
