@@ -37,6 +37,8 @@ is the same on every machine. `TestMain` (`trash_ui_test.go`) points `XDG_DATA_H
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `go test -run TestDocumentationShortcutTable -update` rewrites it.
 
+No test calls `t.Parallel`: the preview registry is global, and tests that swap it or `previewCacheLimit` would race.
+
 `golden_test.go` compares rendered screens with golden files in `testdata/` (plain text,
 `ansi.Strip` of `m.render()` cut to the terminal by `frame`, plus one with colours,
 `TestGoldenStartupANSI`), and
@@ -56,7 +58,7 @@ The app follows Bubble Tea's Model-View-Update (MVU) pattern, split across files
 responsibility rather than by feature:
 
 - `model.go` — the `model` struct (whole app state: both panes, the modal stack `modals`, the
-  error log, favorites, the terminal size `width`/`height`, the config as last read `cfg`, the
+  error log, favorites, `previews` (the `*previewRunner` of `preview.go`) and `viewSeq` (numbers the viewer's requests), the terminal size `width`/`height`, the config as last read `cfg`, the
   config and state paths). `initialModel()` builds the starting state
   from the working directory, the state and the config; `newModel()` is the same without them,
   for tests. `Init()` kicks off the initial directory loads for both panes, reports what went
@@ -117,12 +119,37 @@ responsibility rather than by feature:
 - `panel.go` — quick view (Ctrl+Q) and info (Ctrl+L): `m.panel`, a `sidePanel`, a display mode of
   the inactive pane, not a modal. `syncPanel` runs after every message in `Update`, compares what
   the active cursor is on (`panelKey`) with `want`, and only schedules a numbered read after
-  `panelDelay` (80 ms; 0 in tests) as a `panelDueMsg`; `panelReadMsg` is dropped unless its `seq`
-  and `want` are still current. `quickText` reads through the pane's `Source`, at most
-  `previewLimit`; `folderSummary` lists a folder. `togglePanel` switches the mode, `switchPane`
+  `panelDelay` (80 ms; 0 in tests) as a `panelDueMsg`; `panelReadMsg` (info only) is dropped unless its `seq`
+  and `want` are still current. Quick view is the preview pipeline's `slotPanel` (`preview.go`):
+  `quickRequest` makes the request, a cache hit shows at once (`showQuick`; the command still
+  checks the file is the one cached) and a miss waits `panelDelay`; moving on cancels the read
+  under way, and `previewDoneMsg.applyPanel` installs the document. `folderSummary` lists a folder. `togglePanel` switches the mode, `switchPane`
   (Tab) moves the keyboard to the panel (`focused`), where `panelKeyPress` scrolls and Esc gives it
   back and any other key runs its action. The hidden pane is untouched and stays live, so Copy and
   Move still go to its directory.
+- `preview.go` — the preview pipeline under F3 and quick view (the header comment has the rules).
+  Previewers register in `init`: `registerPreviewer(kind, p)`, `registerExts`, `registerMIMEs`
+  (a duplicate panics; the header says which later step owns which extension, MIME type and
+  kind). `detectKind(f, head)` goes: folder, broken link, empty, registered extension,
+  registered MIME type of the head, else text or binary. A `previewer` has `traits()`
+  (`previewTraits`: `bySize` caches per text area size, `noCache`, `wholeFile` reads through
+  `req.open`, `localOnly`) and `preview(req)`, which returns a `previewStage`: a `previewDoc` and
+  an optional `next` func for a richer stage, run as another command. `previewDoc` has `lines`,
+  `note`, `partial`, `pager` (a `previewPager`, fetched a range at a time, the viewer only) and
+  `image`, which bypasses `sgrOnly`. `req.open()` opens through the source and records on
+  Close whether the file was still the one listed (`readCheck`). The `previewRunner`
+  (`m.previews`, shared between model copies like `gitCache`) has two slots, `slotViewer` and
+  `slotPanel`, one request each: `start`, `fetch`, `cancel`, `lookup`. Its cache is an LRU of
+  `previewCacheLimit` (32 MiB), keyed by the listing (path, `fileID`, mtime, size; the source,
+  or `localFS` for a `localBacked` one), `styleGen`, options and, for `bySize`, the area. A
+  document is stored only if `readMatchesListing` held for every read (a symlink's target is
+  never cached; a source that is not local needs `exactSource`) and a hit is checked with
+  `stillListed` in the command. Results are `previewDoneMsg` (with `kept` when a previewer
+  failed and text/binary stands in) and `previewPageMsg`; both name slot and `seq`, and a stale
+  one is dropped. `viewerLines` and `quickLines` word a document for each consumer. A rich
+  previewer (chroma, glamour) gives the file's text to `stripControls` first and its output
+  to `sgrOnly`; the runner passes every line through `sgrLines` (`sgrOnly` plus a reset when an
+  SGR is left open).
 - `panel_info.go` — what info shows: `readInfo` (in a command: `statx`, owner and group, link
   target, MIME) and `infoFields`, which also draws from the model (folder size, git mark).
   `mountFor` finds the mount by mount ID through `mountByID`, which reads `mountInfoFile`
@@ -219,8 +246,9 @@ responsibility rather than by feature:
   `modal_palette.go` (the command palette: fuzzy match over title, name and help with
   `sahilm/fuzzy`; Enter on a disabled action shows its `needs`), `modal_help.go` (the help
   screen, generated from `paneKeys` with `paneKeyHelp` and from the actions by `group`),
-  `modal_preview.go` (which also holds `previewFileCmd` and `previewReadyMsg`, the preview's own
-  command and result).
+  `modal_preview.go` (the viewer, `slotViewer` of `preview.go`: F3 always reads, a cached
+  document only fills it first; `content` is the document's lines as `viewerLines` made them;
+  a paged document is fetched `pageLines` (512) lines at a time through its pager and not wrapped).
 - `edit.go` — F4 and Shift+F4. `editorCommand` gives `$VISUAL`, else `$EDITOR`, else `vi`,
   split by `splitCommand` (quotes and backslash, never a shell). `runInTerminal` runs a program
   in Twin's terminal through `execProcess` (`tea.ExecProcess`; tests stub it and the default
@@ -276,7 +304,7 @@ responsibility rather than by feature:
   session with stdio on `/dev/null` and waits `launchGrace` to report a quick failure, which
   `explainExit` describes for `xdg-open`. A rule with `terminal = true` goes through
   `runInTerminal` instead.
-- `commands.go` — `tea.Cmd` constructors that perform actual I/O (filesystem ops, `umount`, clipboard through `writeClipboard`,
+- `commands.go` — `tea.Cmd` constructors that perform actual I/O (`readHead` and `readLimited(ctx, r, limit)` read the start of a file, cut at a character; filesystem ops, `umount`, clipboard through `writeClipboard`,
   also stubbed in tests) inside a returned
   closure and report results via a message type. Each result
   type sits next to the command that returns it (`fileDeletedMsg` in `commands.go`, the result of a delete job).
@@ -574,7 +602,7 @@ responsibility rather than by feature:
   built-in `themes` in a dark and a light mode, and `themeConfig` (`[theme]`: `name`, `mode`,
   `colors`, parsed by `check`). `themeConfig.pick` chooses the palette for the terminal's colour
   profile and background: 16 colours gives the ansi theme, none (or `mono`) no colour, and both
-  leave out the config's colours. `m.restyle()` rebuilds `m.styles` from it, and
+  leave out the config's colours. `m.restyle()` rebuilds `m.styles` from it (and bumps `m.styleGen`, which keys the preview cache), and
   `terminalEnv` (`m.env`: `nerdFont`, `lsColors`) is the terminal's environment, read by
   `readTerminalEnv` only in `initialModel`; `newModel` leaves it empty so tests never depend on
   the terminal running them. `setTerminalColors` takes `tea.ColorProfileMsg` and `tea.BackgroundColorMsg` (`update.go`
@@ -607,7 +635,7 @@ responsibility rather than by feature:
   `marks` / `dirMark` turn it into per-entry marks. Browsed repositories are untrusted: read
   the "Trust" comment before changing how git is run — repo-scope filters are pinned, no
   fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
-- `utils.go` — small pure helpers (`fuzzyMatch` for quick search, `calculateWrappedLines` for
+- `utils.go` — small pure helpers (`sgrOnly` keeps only SGR sequences of a renderer's output, `stripControls` readies a file's text for a renderer; `unsafeRune` also names U+10EEEE, Kitty's placeholder, and the prepended concatenation marks; `fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
 
 ### Key conventions
@@ -666,7 +694,7 @@ responsibility rather than by feature:
 - Dialogs are modals on the stack, never flags on the model. A yes/no question or a text prompt
   is `newConfirmModal` / `newInputModal` with a callback; anything else is a new type
   implementing `modal` in its own `modal_*.go` file, opened with `m.openModal`. Results that
-  arrive for a modal later (like `previewReadyMsg`) are matched to it in `Update`'s result
+  arrive for a modal later (like `previewDoneMsg`) are matched to it in `Update`'s result
   switch, so a stale one is ignored.
 - A dialog that arrives asynchronously (from a command result) and that a key can answer for
   good embeds `keyGuard` and is opened with `m.openBelow`.

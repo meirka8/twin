@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -233,9 +234,18 @@ func readHead(src Source, path string, limit int) (_ []byte, more bool, err erro
 		return nil, false, err
 	}
 	defer f.Close()
-	content, err := io.ReadAll(io.LimitReader(f, int64(limit)+1)) // One byte over tells there is more
-	if err != nil || len(content) <= limit {
-		return content, false, err
+	return readLimited(context.Background(), f, limit)
+}
+
+// readLimited is readHead of the open r, stopping with ctx's error once ctx ends (checked
+// between reads: a read the source blocks in ends when it returns).
+func readLimited(ctx context.Context, r io.Reader, limit int) (_ []byte, more bool, err error) {
+	content, err := io.ReadAll(io.LimitReader(ctxReader{ctx: ctx, r: r}, int64(limit)+1)) // One byte over tells there is more
+	if err != nil {
+		return nil, false, err
+	}
+	if len(content) <= limit {
+		return content, false, nil
 	}
 	content = content[:limit]
 	for i := len(content) - 1; i >= max(len(content)-utf8.UTFMax, 0); i-- {

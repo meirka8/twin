@@ -97,7 +97,7 @@ func TestPaneOnAnotherSource(t *testing.T) {
 	}
 
 	m = send(t, cursorTo(t, m, "a.txt"), alt('v'))
-	if p, ok := top(m).(previewModal); !ok || p.content != "from memory" {
+	if p, ok := top(m).(previewModal); !ok || strings.Join(p.content, "\n") != "from memory" {
 		t.Fatalf("preview through the source: %+v", top(m))
 	}
 	m = send(t, m, key('q'))
@@ -152,11 +152,11 @@ func (r *endlessReader) Read(p []byte) (int, error) {
 }
 
 func TestPreviewReadsOnlyTheStart(t *testing.T) {
-	msg := previewFileCmd(endlessSource{}, "/endless")().(previewReadyMsg)
+	msg := viewNow(endlessSource{}, "/endless")
 	if msg.err != nil {
 		t.Fatal(msg.err)
 	}
-	header, text, _ := strings.Cut(msg.content, "\n")
+	header, text, _ := strings.Cut(strings.Join(viewerLines(msg.doc, msg.file), "\n"), "\n")
 	if !strings.Contains(header, "too large") {
 		t.Fatalf("no notice that the file goes on: %q", header)
 	}
@@ -268,12 +268,12 @@ func TestPreviewRefusesSpecialFiles(t *testing.T) {
 		t.Skip("cannot create a FIFO:", err)
 	}
 	// Reading a FIFO would wait for a writer forever.
-	done := make(chan previewReadyMsg, 1)
-	go func() { done <- previewFileCmd(localFS{}, fifo)().(previewReadyMsg) }()
+	done := make(chan previewDoneMsg, 1)
+	go func() { done <- viewNow(localFS{}, fifo) }()
 	select {
 	case msg := <-done:
 		if msg.err == nil {
-			t.Fatalf("previewed a FIFO: %q", msg.content)
+			t.Fatalf("previewed a FIFO: %q", msg.doc.text())
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("previewing a FIFO blocked")

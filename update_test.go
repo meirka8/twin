@@ -562,10 +562,22 @@ func TestStalePreviewIsIgnored(t *testing.T) {
 	if top(m) != nil {
 		t.Fatalf("%T opened on '..'", top(m))
 	}
-	m = send(t, cursorTo(t, m, "b"), alt('v'))
 	// The preview of a, closed before its file was read, reports back late.
-	m = send(t, m, previewReadyMsg{source: localFS{}, path: filepath.Join(dir, "a"), content: "first"})
-	if p, ok := top(m).(previewModal); !ok || p.content != "second" {
+	var late []tea.Msg
+	m = sendDropping(t, cursorTo(t, m, "a"), alt('v'), func(msg tea.Msg) bool {
+		if d, ok := msg.(previewDoneMsg); ok {
+			late = append(late, d)
+			return true
+		}
+		return false
+	})
+	m = send(t, m, key('q'))
+	m = send(t, cursorTo(t, m, "b"), alt('v'))
+	if len(late) != 1 {
+		t.Fatalf("%d previews held", len(late))
+	}
+	m = send(t, m, late[0])
+	if p, ok := top(m).(previewModal); !ok || strings.Join(p.content, "\n") != "second" {
 		t.Fatalf("expected the preview of b, got %+v", top(m))
 	}
 	m = send(t, m, key('q'))
