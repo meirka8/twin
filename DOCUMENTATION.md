@@ -326,7 +326,10 @@ without further questions, and files that exist only at the destination stay.
 destination file ends as what was there before or as the whole new file, never half of one.
 Replacing makes it a new file: it is owned by you, loses its ACLs and extended attributes, a
 symlink at the destination is replaced instead of written through, and other hard links to the old
-file keep the old content. Symbolic links are copied as links to the same target, never followed.
+file keep the old content. Symbolic links are copied as links to the same target unless
+[`[copy] symlinks = "follow"`](#configuration) is set. A copy keeps setuid only if it has the
+source's owner, and setgid only if it has the source's group (see `preserve_owner`); the sticky
+bit is always kept. A source that was replaced while it is copied is refused, not read through.
 FIFOs, sockets and device files are refused. A directory is never copied or moved through a
 symlink at the destination.
 
@@ -422,7 +425,7 @@ Ctrl+R to read the trash again.
 | `Shift+F8` | Delete from the trash for good, after asking |
 | `F6` `F7` `F8` | Refused or explained: move and new folder say the trash is read-only, Trash says the items are in the trash already |
 
-Nothing can be copied or moved into the trash. Restore and delete work only on whole items at
+Copying out never follows symbolic links, whatever `[copy] symlinks` says. Nothing can be copied or moved into the trash. Restore and delete work only on whole items at
 the top of the trash, not on what is inside a trashed folder. Restore and delete run as
 [jobs](#jobs).
 
@@ -474,7 +477,8 @@ Undo runs as a [job](#jobs) and checks each item again right before it acts on i
 An item that fails a check stays where it is, is a line in the error log, and the others are
 still undone. The prompt says what cannot be put back: files a move overwrote are gone, and
 folders a move merged into existing ones are not undone. Undoing a move across devices is a full
-move job, copied and verified like any other move.
+move job, copied and verified like any other move. It uses `verify` and `preserve_owner` from
+`[copy]` but never follows symlinks, whatever `symlinks` says.
 
 ### Jobs
 
@@ -586,7 +590,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view and the jobs. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view, the jobs and the copy options. Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -603,6 +607,11 @@ watch = false                    # Panes refresh only on Ctrl+R
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
+
+[copy]
+symlinks = "link"                # Copy a symlink as a link ("follow" copies what it points at)
+preserve_owner = false           # Give copies the owner and group of their sources
+verify = false                   # Read each copied file back and compare its sha256
 ```
 
 - Each line names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
@@ -644,6 +653,33 @@ concurrency = 4                  # Run up to 4 copies, moves, trashes and delete
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
+- `[copy] symlinks` is `"link"` (the default) or `"follow"`. `link` copies a symbolic link as a
+  link to the same target. `follow` copies what the link points at: its contents, for copies and
+  for moves across drives. A move on one drive still moves the link itself. Some links are
+  skipped and reported, and the rest of the batch goes ahead: a loop, a link to a folder above
+  the one being copied, a link to the destination or into it, or to the copy being made, a link
+  to a folder on another mount inside a tree, and a link to nothing. A link to a file inside a
+  folder is followed wherever it points, `/proc` and `/sys` included. A move across drives
+  removes the link, never its target, and cannot be undone. An item with a skipped link stays
+  where it was. Any other value is an error.
+- `[copy] preserve_owner` is `false` (the default) or `true`. `true` gives each copy (file,
+  folder or link) the owner and group of its source. It is best effort: a copy whose owner
+  cannot be kept (changing an owner usually needs root) is still made, owned by you, and the
+  status bar says `Owner not kept on N copies (not permitted)…`. The job still ends as done.
+  A user may give a file any group they belong to, so the group is kept more often than the
+  owner.
+- `[copy] verify` is `false` (the default) or `true`. `true` hashes each file with sha256 while
+  it is read. Before the file is put in place, Twin syncs it, asks the kernel to drop it from
+  the cache, reads it back and compares. On a mismatch the file fails like any other error: the
+  destination is unchanged and, for a move, the source is kept. It catches corruption on the
+  way to the drive (memory, the filesystem, the driver, the cable) on ext4, xfs, btrfs and the
+  like, but not data that only the drive's own cache holds. On tmpfs, FUSE and network
+  filesystems the kernel may serve the read from its page cache, so there it only compares the
+  cache with the source. It is slower: every file is synced, and reflinks and
+  `copy_file_range` are not used because Twin reads the data itself. The reading back counts
+  as progress, so the byte totals of the job are doubled and the file's name shows
+  `(verifying)`.
+- A change to `[copy]` applies to the next copy or move; a job already made keeps what it had.
 - `left` and `right` stay with the pane (they move a column in Brief mode), so binding them is
   an error: a config that does so leaves the default keys until it is fixed.
 - A mistake is reported in the error log, and the whole file is then ignored, so the keys stay
@@ -803,7 +839,7 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
   from the rest of it, and may refuse a btrfs subvolume as another filesystem.
-- The config file sets the keys, the theme, the view and the jobs so far.
+- The config file sets the keys, the theme, the view, the jobs and the copy options so far.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
   `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the

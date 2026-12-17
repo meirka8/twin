@@ -379,7 +379,7 @@ func TestConflictDecisionsCheckedWhenRun(t *testing.T) {
 		if err := os.Chtimes(filepath.Join(dstDir, "c"), later, later); err != nil { // Same file, newer now
 			t.Fatal(err)
 		}
-		err := transferFiles(context.Background(), items, dstDir, move, noProgress{})
+		err := transferFiles(context.Background(), items, dstDir, move, copyOptions{}, noProgress{})
 		if !errors.Is(err, errAppeared) || !errors.Is(err, errNotOlder) {
 			t.Fatalf("move %v: %v", move, err)
 		}
@@ -406,7 +406,7 @@ func TestRenamedItemIsCreated(t *testing.T) {
 		srcDir, dstDir := conflictDirs(t, map[string]string{"b": "new b", "d/": ""}, map[string]string{"b": "old b", "d/": ""})
 		writeFiles(t, filepath.Join(srcDir, "d"), "inside", "x")
 		items := []transferItem{renamedItem(fileNamed(t, srcDir, "b"), "b (1)"), renamedItem(fileNamed(t, srcDir, "d"), "d (1)")}
-		if err := transferFiles(context.Background(), items, dstDir, move, noProgress{}); err != nil {
+		if err := transferFiles(context.Background(), items, dstDir, move, copyOptions{}, noProgress{}); err != nil {
 			t.Fatalf("move %v: %v", move, err)
 		}
 		equalContents(t, "destination", dirContents(t, dstDir), map[string]string{"b": "old b", "b (1)": "new b", "d/": "", "d (1)/": ""})
@@ -415,7 +415,7 @@ func TestRenamedItemIsCreated(t *testing.T) {
 	// A new name that would lead out of the destination is refused, whatever made it.
 	srcDir, dstDir := conflictDirs(t, map[string]string{"b": "new b"}, nil)
 	for _, name := range []string{"../b", ".", "..", "a/b"} {
-		err := transferFiles(context.Background(), []transferItem{renamedItem(fileNamed(t, srcDir, "b"), name)}, dstDir, false, noProgress{})
+		err := transferFiles(context.Background(), []transferItem{renamedItem(fileNamed(t, srcDir, "b"), name)}, dstDir, false, copyOptions{}, noProgress{})
 		if err == nil || !strings.Contains(err.Error(), "is not a file name") {
 			t.Errorf("%q: %v", name, err)
 		}
@@ -553,7 +553,7 @@ func TestMoveAcrossRealDevicesRenamedAndOlder(t *testing.T) {
 	}
 	g := transferItem{file: fileNamed(t, src, "g"), replace: true, dstID: fileNamed(t, dst, "g").ID, ifOlder: true}
 	items := []transferItem{renamedItem(fileNamed(t, src, "f"), "f (1)"), renamedItem(fileNamed(t, src, "d"), "d (1)"), g}
-	err := transferFiles(context.Background(), items, dst, true, noProgress{})
+	err := transferFiles(context.Background(), items, dst, true, copyOptions{}, noProgress{})
 	if lines := errorLines(err); len(lines) != 1 || lines[0] != "g at the destination is no longer older than the source; nothing was overwritten" {
 		t.Fatalf("error lines %q", lines)
 	}
@@ -817,7 +817,7 @@ func TestOverwriteRefusesDestinationEditedDuringTheCopy(t *testing.T) {
 					t.Fatal(err)
 				}
 			}}
-			err := transferFiles(context.Background(), []transferItem{it}, dstDir, false, prog)
+			err := transferFiles(context.Background(), []transferItem{it}, dstDir, false, copyOptions{}, prog)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("got %v, want %v", err, tt.want)
 			}
@@ -853,7 +853,7 @@ func TestMoveAcrossRealDevicesRefusesEditedDestination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}}
-	err := transferFiles(context.Background(), []transferItem{it}, dstDir, true, prog)
+	err := transferFiles(context.Background(), []transferItem{it}, dstDir, true, copyOptions{}, prog)
 	if !errors.Is(err, errNotOlder) {
 		t.Fatalf("got %v", err)
 	}

@@ -119,7 +119,7 @@ func pausedCopy(t *testing.T, jm *jobManager, src, dst string) (*job, <-chan tea
 	var id atomic.Int64
 	var once sync.Once
 	paused := make(chan int64, 1)
-	spec := hook(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "big")), localFS{}, dst, false), func(p progress) progress {
+	spec := hook(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "big")), localFS{}, dst, false, copyOptions{}), func(p progress) progress {
 		return &hooked{progress: p,
 			onBytes: func(int64) { once.Do(func() { jm.pause(int(id.Load())) }) },
 			onWait: func(total int64) {
@@ -215,7 +215,7 @@ func TestCancelMidCopyLeavesTheDestinationUntouched(t *testing.T) {
 	jm := newJobManager(1)
 	var id atomic.Int64
 	items := []transferItem{{file: fileNamed(t, src, "f"), replace: true, dstID: localID(filepath.Join(dst, "f"), false)}}
-	spec := hook(transferJob(localFS{}, items, localFS{}, dst, false), func(p progress) progress {
+	spec := hook(transferJob(localFS{}, items, localFS{}, dst, false, copyOptions{}), func(p progress) progress {
 		return &hooked{progress: p, onBytes: func(total int64) {
 			if total >= copyChunk {
 				jm.cancel(int(id.Load()))
@@ -575,7 +575,7 @@ func TestJobAfterStopDoesNothing(t *testing.T) {
 	writeFiles(t, src, "data", "a")
 	jm := newJobManager(2)
 	jm.stop(time.Minute)
-	_, cmd := jm.add(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, dst, false))
+	_, cmd := jm.add(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, dst, false, copyOptions{}))
 	msg := cmd().(jobDoneMsg)
 	if err := msg.res.(fileOperationMsg).err; err == nil || !strings.Contains(err.Error(), "cancelled") {
 		t.Fatalf("error %v", err)
@@ -761,7 +761,7 @@ func TestNoGoroutineOutlivesTheJobs(t *testing.T) {
 	before := runtime.NumGoroutine()
 	var cmds []tea.Cmd
 	for _, n := range []string{"a", "b", "c"} {
-		cmds = append(cmds, m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, n)), localFS{}, dst, false)))
+		cmds = append(cmds, m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, n)), localFS{}, dst, false, copyOptions{})))
 	}
 	cmds = append(cmds, m.startJob(deleteJob(localFS{}, dst, []file{{Name: "none", Path: filepath.Join(dst, "none")}})))
 	m = drive(t, m, tea.Batch(cmds...))

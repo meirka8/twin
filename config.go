@@ -30,6 +30,34 @@ type config struct {
 	View viewConfig `toml:"view"`
 	// Jobs sets how copies, moves and deletes run; see jobs.go.
 	Jobs jobsConfig `toml:"jobs"`
+	// Copy sets what a copy keeps and checks; see copy.go.
+	Copy copyConfig `toml:"copy"`
+}
+
+// copyConfig is the [copy] section. A job takes it when it is made, so a change applies to
+// the jobs started after it.
+type copyConfig struct {
+	// Symlinks is "link" (the default: a symlink is copied as a link) or "follow" (what it
+	// points at is copied).
+	Symlinks string `toml:"symlinks"`
+	// PreserveOwner gives each copy its source's owner and group, where permitted.
+	PreserveOwner bool `toml:"preserve_owner"`
+	// Verify reads each copied file back and compares its sha256 with the source's.
+	Verify bool `toml:"verify"`
+}
+
+// check reports a [copy] setting Twin does not know.
+func (c copyConfig) check() error {
+	switch c.Symlinks {
+	case "", "link", "follow":
+		return nil
+	}
+	return fmt.Errorf("copy.symlinks: %q is not a choice; write \"link\" or \"follow\"", c.Symlinks)
+}
+
+// options are the settings a copy or move job runs with.
+func (c copyConfig) options() copyOptions {
+	return copyOptions{follow: c.Symlinks == "follow", preserveOwner: c.PreserveOwner, verify: c.Verify}
 }
 
 // jobsConfig is the [jobs] section.
@@ -111,7 +139,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil

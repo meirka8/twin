@@ -371,12 +371,12 @@ func TestUndoCancelled(t *testing.T) {
 	dst := t.TempDir()
 	src := t.TempDir()
 	writeFiles(t, src, "data", "a", "b")
-	res, err := transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, noProgress{})
+	res, err := transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "a"), fileNamed(t, src, "b")), dst, true, copyOptions{}, noProgress{})
 	placed := res.placed
 	if err != nil || len(placed) != 2 {
 		t.Fatalf("placed %+v, %v", placed, err)
 	}
-	done, err := moveBack(ctx, placed, noProgress{})
+	done, _, err := moveBack(ctx, placed, copyOptions{}, noProgress{})
 	if done != 0 || !isCancel(err) || err.Error() != "undo cancelled: 2 items not moved back" {
 		t.Fatalf("done %d, %v", done, err)
 	}
@@ -393,7 +393,7 @@ func TestUndoCancelled(t *testing.T) {
 	assertGone(t, filepath.Join(dir, "c"))
 
 	// Cancelled in the queue: the job's result says so, and nothing moved.
-	j, run := m.jobs.add(moveUndo(placed, 0).job())
+	j, run := m.jobs.add(moveUndo(placed, 0).job(copyOptions{}))
 	m.jobs.cancel(j.id)
 	got := run().(jobDoneMsg).res.(undoDoneMsg)
 	if got.done != 0 || !strings.Contains(got.err.Error(), "cancelled before it started") {
@@ -500,7 +500,7 @@ func TestUndoWaitsForARunningJob(t *testing.T) {
 	m = typeText(t, m, "older")
 	m = send(t, m, press(tea.KeyEnter))
 
-	cmd := m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, dst, true))
+	cmd := m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, dst, true, copyOptions{}))
 	next, _ := m.Update(undoKey)
 	m = next.(model)
 	if top(m) != nil || m.notice != "Undo waits until this is over: Move a to "+dst {
@@ -596,7 +596,7 @@ func TestTransferBatchReportsWhatWasPlaced(t *testing.T) {
 		renamedItem(fileNamed(t, src, "c"), "c2"),
 		{file: fileNamed(t, src, "m"), replace: true, dstID: localID(filepath.Join(dst, "m"), false)}, // Merged
 	}
-	res, err := transferBatch(context.Background(), items, dst, true, noProgress{})
+	res, err := transferBatch(context.Background(), items, dst, true, copyOptions{}, noProgress{})
 	placed := res.placed
 	if lines := errorLines(err); len(lines) != 1 || !strings.HasPrefix(lines[0], "b appeared") || res.merged != 1 {
 		t.Fatalf("errors %q, merged %d", lines, res.merged)
@@ -618,11 +618,11 @@ func TestTransferBatchReportsWhatWasPlaced(t *testing.T) {
 		_, _ = f.WriteString("more")
 		_ = f.Close()
 	})
-	res, err = transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "d")), dst, true, appender)
+	res, err = transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "d")), dst, true, copyOptions{}, appender)
 	if err == nil || len(res.placed) != 0 {
 		t.Fatalf("placed %+v, %v", res.placed, err)
 	}
-	res, err = transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "e")), dst, true, noProgress{})
+	res, err = transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "e")), dst, true, copyOptions{}, noProgress{})
 	if err != nil || len(res.placed) != 1 || res.placed[0].id != localID(filepath.Join(dst, "e"), false) {
 		t.Fatalf("placed %+v, %v", res.placed, err)
 	}
@@ -632,7 +632,7 @@ func TestTransferBatchReportsWhatWasPlaced(t *testing.T) {
 	syncFS = func(*os.File) error { return fs.ErrInvalid }
 	t.Cleanup(func() { syncFS = old })
 	writeFiles(t, src, "data", "g")
-	res, err = transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "g")), dst, true, noProgress{})
+	res, err = transferBatch(context.Background(), cleanBatch(fileNamed(t, src, "g")), dst, true, copyOptions{}, noProgress{})
 	if err == nil || len(res.placed) != 0 {
 		t.Fatalf("placed %+v, %v", res.placed, err)
 	}
@@ -709,7 +709,7 @@ func TestUndoPromptSaysWhatCannotComeBack(t *testing.T) {
 		cleanItem(fileNamed(t, src, "b")),
 		{file: fileNamed(t, src, "m"), replace: true, dstID: localID(filepath.Join(dst, "m"), false)},
 	}
-	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, true))))
+	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, true, copyOptions{}))))
 	m = next.(model)
 	m = undoConfirmed(t, m, "Undo: move 2 items back to "+src+"; the 1 item it overwrote cannot be brought back (1 merged folder cannot be undone)?")
 	if len(m.errLog) != 0 || readFile(t, filepath.Join(src, "a")) != "new" || readFile(t, filepath.Join(src, "b")) != "new" {
@@ -724,7 +724,7 @@ func TestUndoPromptSaysWhatCannotComeBack(t *testing.T) {
 	mkdirs(t, src, "m")
 	writeFiles(t, filepath.Join(src, "m"), "y", "more")
 	items = []transferItem{{file: fileNamed(t, src, "m"), replace: true, dstID: localID(filepath.Join(dst, "m"), false)}}
-	next, _ = m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, true))))
+	next, _ = m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, true, copyOptions{}))))
 	if m = next.(model); len(m.undo.entries) != 0 {
 		t.Errorf("stack %+v", m.undo.entries)
 	}
@@ -744,7 +744,7 @@ func TestUndoMkdirAfterEntriesCameAndWent(t *testing.T) {
 	m.undo.entries = slices.Clone(m.undo.entries)
 	m.undo.entries[0].folderID.btime = 0 // As on a filesystem without birth times
 
-	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, path, true))))
+	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, path, true, copyOptions{}))))
 	m = next.(model)
 	m = undoConfirmed(t, m, "Undo: move a back to "+src+"?")
 	if readFile(t, filepath.Join(src, "a")) != "data" {
@@ -786,7 +786,7 @@ func TestMoveBackProgressAndCancel(t *testing.T) {
 		for _, n := range []string{"a", "b", "c"} {
 			src := t.TempDir()
 			writeFiles(t, src, strings.Repeat(n, 2), n)
-			res, err := transferBatch(context.Background(), cleanBatch(fileNamed(t, src, n)), dst, true, noProgress{})
+			res, err := transferBatch(context.Background(), cleanBatch(fileNamed(t, src, n)), dst, true, copyOptions{}, noProgress{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -795,7 +795,7 @@ func TestMoveBackProgressAndCancel(t *testing.T) {
 		return placed
 	}
 	p := &recordedProgress{}
-	if done, err := moveBack(context.Background(), moved(t), p); done != 3 || err != nil {
+	if done, _, err := moveBack(context.Background(), moved(t), copyOptions{}, p); done != 3 || err != nil {
 		t.Fatalf("done %d, %v", done, err)
 	}
 	if len(p.starts) != 1 || p.starts[0] != [2]int64{6, 3} {
@@ -805,7 +805,7 @@ func TestMoveBackProgressAndCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p = &recordedProgress{cancelAt: 2, cancel: cancel}
-	done, err := moveBack(ctx, moved(t), p)
+	done, _, err := moveBack(ctx, moved(t), copyOptions{}, p)
 	lines := errorLines(err)
 	cancels := 0
 	for _, l := range lines {

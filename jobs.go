@@ -767,8 +767,9 @@ func countItems(files []file) string {
 	return fmt.Sprintf("%d items", len(files))
 }
 
-// transferJob is the job that copies or moves items from src into destDir of dst.
-func transferJob(src Source, items []transferItem, dst Source, destDir string, move bool) jobSpec {
+// transferJob is the job that copies or moves items from src into destDir of dst, with the
+// [copy] settings opts.
+func transferJob(src Source, items []transferItem, dst Source, destDir string, move bool, opts copyOptions) jobSpec {
 	files := make([]file, len(items))
 	paths := make([]string, 0, 2*len(items))
 	for i, it := range items {
@@ -789,8 +790,8 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, m
 			if err := transferSources(move, src, dst); err != nil {
 				return fileOperationMsg{err: err}, err
 			}
-			res, err := transferBatch(ctx, items, destDir, move, prog)
-			return fileOperationMsg{err: err, move: move, placed: res.placed, merged: res.merged}, err
+			res, err := transferBatch(ctx, items, destDir, move, opts, prog)
+			return fileOperationMsg{err: err, move: move, placed: res.placed, merged: res.merged, notice: res.notice}, err
 		},
 		skipped: func(err error) result { return fileOperationMsg{err: err} },
 	}

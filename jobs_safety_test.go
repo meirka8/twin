@@ -96,7 +96,7 @@ func TestCopyAndMoveSkipMounts(t *testing.T) {
 	}
 
 	dst := t.TempDir()
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "d")), dst, false, noProgress{})
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, src, "d")), dst, false, copyOptions{}, noProgress{})
 	if err == nil || !strings.Contains(err.Error(), "d/m is a mount point; skipped") {
 		t.Fatalf("copy: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestCopyAndMoveSkipMounts(t *testing.T) {
 	for _, item := range []string{"d", "d/m"} { // A tree holding a mount, and the mount itself
 		dst := t.TempDir()
 		dir, name := filepath.Split(filepath.Join(src, item))
-		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, dir, name)), dst, true, noProgress{})
+		err := transferFiles(context.Background(), cleanBatch(fileNamed(t, dir, name)), dst, true, copyOptions{}, noProgress{})
 		if err == nil || !strings.Contains(err.Error(), "is a mount point; skipped") {
 			t.Fatalf("move %s: %v", item, err)
 		}
@@ -181,19 +181,19 @@ func TestRealMountsUnderUnshare(t *testing.T) {
 		}
 	}
 
-	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, root, "tree")), at("dst"), false, noProgress{})
+	err := transferFiles(context.Background(), cleanBatch(fileNamed(t, root, "tree")), at("dst"), false, copyOptions{}, noProgress{})
 	if err == nil || !strings.Contains(err.Error(), "tree/m is a mount point") || !strings.Contains(err.Error(), "tree/b is a mount point") {
 		t.Fatalf("copy: %v", err)
 	}
 	assertGone(t, at("dst/tree/m"))
 
-	err = transferFiles(context.Background(), cleanBatch(fileNamed(t, root, "tree")), at("dst2"), true, noProgress{})
+	err = transferFiles(context.Background(), cleanBatch(fileNamed(t, root, "tree")), at("dst2"), true, copyOptions{}, noProgress{})
 	if err == nil {
 		t.Fatal("moved a tree holding mounts")
 	}
 	intact("move")
 	assertGone(t, at("dst2/tree"))
-	err = transferFiles(context.Background(), cleanBatch(fileNamed(t, at("tree"), "m")), at("dst2"), true, noProgress{})
+	err = transferFiles(context.Background(), cleanBatch(fileNamed(t, at("tree"), "m")), at("dst2"), true, copyOptions{}, noProgress{})
 	if err == nil || !strings.Contains(err.Error(), "m is a mount point") {
 		t.Fatalf("move of a mount point: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestSubscriptionStopsAndStartsAgain(t *testing.T) {
 	writeFiles(t, src, "data", "a", "b")
 	m := newTestModel(t, src, dst)
 	for _, name := range []string{"a", "b"} {
-		cmd := m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, name)), localFS{}, dst, false))
+		cmd := m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, name)), localFS{}, dst, false, copyOptions{}))
 		if !m.jobs.listening {
 			t.Fatalf("%s: no subscription with a job", name)
 		}

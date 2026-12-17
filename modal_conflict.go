@@ -273,7 +273,11 @@ func (c conflictModal) run(m *model) tea.Cmd {
 	if len(items) == 0 {
 		return nil
 	}
-	return m.startJob(transferJob(c.src, items, c.dst, c.dest, c.move))
+	opts := m.cfg.Copy.options()
+	if _, ok := c.src.(trashSource); ok {
+		opts = opts.noFollow() // Links in the trash are what was trashed: copy them as links
+	}
+	return m.startJob(transferJob(c.src, items, c.dst, c.dest, c.move, opts))
 }
 
 // startRename opens the field for the new name of the file shown, filled in with the first

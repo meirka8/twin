@@ -259,7 +259,7 @@ func stoppedCopy(t *testing.T, r *jobRunner, src, dst string) (id int, release c
 	var once sync.Once
 	var jobID atomic.Int64
 	jm := r.m.jobs
-	spec := hook(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "big")), localFS{}, dst, false), func(p progress) progress {
+	spec := hook(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "big")), localFS{}, dst, false, copyOptions{}), func(p progress) progress {
 		return &hooked{progress: p,
 			onBytes: func(int64) {
 				once.Do(func() {
