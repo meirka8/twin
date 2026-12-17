@@ -508,7 +508,7 @@ func TestViewerHint(t *testing.T) {
 	}
 	saved := viewerKeys
 	t.Cleanup(func() { viewerKeys = saved })
-	viewerKeys = append(viewerKeys[:len(viewerKeys):len(viewerKeys)], viewerKey{keys: "z", short: "Never", applies: func(previewModal) bool { return false }})
+	viewerKeys = append(viewerKeys[:len(viewerKeys):len(viewerKeys)], viewerKey{keys: "z", short: "Never", applies: func(*model, previewModal) bool { return false }})
 	m.notice = ""
 	if got := ansi.Strip(m.statusBarView()); strings.Contains(got, "Never") {
 		t.Fatalf("a key that does not apply: %q", got)

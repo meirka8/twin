@@ -91,10 +91,11 @@ const (
 // previewOptions are the settings a document depends on besides the file, part of the
 // cache key: keep it small and comparable.
 type previewOptions struct {
-	sort  sortSpec // A folder's order, the pane's; the zero value for a file
-	icons bool     // A folder's entries with their icons (the pane draws icons); false for a file
-	ascii bool     // A folder's tree and bars in ASCII (terminalEnv.asciiOnly); false for a file
-	hex   bool     // A file in hex (preview_hex.go), whatever it is
+	sort  sortSpec    // A folder's order, the pane's; the zero value for a file
+	icons bool        // A folder's entries with their icons (the pane draws icons); false for a file
+	ascii bool        // A folder's tree and bars in ASCII (terminalEnv.asciiOnly); false for a file
+	hex   bool        // A file in hex (preview_hex.go), whatever it is
+	diff  gitDiffSpec // The git diff to show in place of the file (preview_diff.go); none for the file
 }
 
 // previewRequest is what a previewer makes a document of.
@@ -505,6 +506,9 @@ type produced struct {
 // previewer. A broken link that cannot be read gives the line on where it points with the
 // read's error, which the viewer reports and quick view shows the line for.
 func (r *previewRunner) produce(req previewRequest) produced {
+	if req.opts.diff.mode != diffNone {
+		return r.produceDiff(req)
+	}
 	f := req.file
 	if !f.IsDir {
 		limit := previewLimit

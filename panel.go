@@ -59,6 +59,11 @@ type panelKey struct {
 	// Quick view's text area, compared only while the document shown was made for its size
 	// (sidePanel.sized; see sameAs): then a new size reads it again.
 	width, height int
+	// In quick view's diff mode, the diff of the entry (none for one with no diff), and the
+	// number of the listing whose git status gave it (pane.gitSeq), so that a new status
+	// reads the diff again.
+	diff   gitDiffSpec
+	gitSeq int
 }
 
 // sameAs reports whether k and o are the same request, their sizes compared only if sized.
@@ -81,7 +86,8 @@ type sidePanel struct {
 	file    file     // The entry shown, as listed
 	quick   string   // Quick view's text, made safe to draw (see safePreview)
 	info    entryInfo
-	scrollY int // First line shown
+	diff    bool // Quick view shows the git diff of a changed file (d; see togglePanelDiff)
+	scrollY int  // First line shown
 	// lines is quick wrapped to wrapWidth, kept so that a key does not wrap the whole text
 	// again; see wrapped.
 	lines     []string
@@ -116,6 +122,9 @@ func (m *model) panelWant() panelKey {
 	k := panelKey{mode: m.panel.mode, source: p.source, path: f.Path, id: f.ID, mod: f.ModTime.UnixNano(), size: f.Size, ok: true}
 	if m.panel.mode == panelQuick {
 		k.hex, k.width, k.height = m.panel.hex, m.panelTextWidth(), m.inactivePane().height
+		if spec, why := diffSpecFor(p, f); m.panel.diff && why == "" {
+			k.diff, k.gitSeq = spec, p.gitSeq
+		}
 	}
 	return k
 }
@@ -194,6 +203,9 @@ func (m *model) quickRequest(f file) previewRequest {
 	req := previewRequest{source: p.source, file: f, width: m.panelTextWidth(), height: m.inactivePane().height,
 		styles: &st, styleGen: m.styleGen}
 	req.opts.hex = m.panel.hex
+	if want := m.panelWant(); m.panel.diff && want.path == f.Path {
+		req.opts.diff = want.diff
+	}
 	return m.folderOptions(p, req)
 }
 
@@ -331,6 +343,8 @@ func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		pn.hex = !pn.hex // syncPanel, after this message, reads it again
 		return nil
+	case "d":
+		return m.togglePanelDiff(msg)
 	default:
 		cmd, _ := m.runKey(msg)
 		return cmd
