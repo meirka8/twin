@@ -74,10 +74,15 @@ func (msg toastExpiredMsg) apply(m *model) tea.Cmd {
 // Where a command comes from a method of m, it is assigned before returning because Go does
 // not order the evaluation of m against the method call in `return m, m.f()`.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	graphics := m.graphics()
 	m, cmd := m.route(msg)
+	var refit tea.Cmd
+	if m.graphics() != graphics { // Quick view's follow through its panelKey (syncPanel)
+		refit = m.refitPictures()
+	}
 	flash := m.syncJobs()
 	read := m.syncPanel()
-	return m, tea.Batch(cmd, flash, read)
+	return m, tea.Batch(cmd, refit, flash, read, m.syncImages())
 }
 
 // route is Update without the jobs' snapshot.
@@ -89,7 +94,12 @@ func (m model) route(msg tea.Msg) (model, tea.Cmd) {
 		return m, cmd
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
-		return m, m.refitViewers()
+		return m, tea.Batch(m.refitViewers(), m.cellSizeCmd())
+	case tea.RawMsg:
+		if _, ok := msg.Msg.(kittyWrite); ok { // Written: the next may go (preview_kitty.go)
+			m.written()
+			return m, nil
+		}
 	case tea.ColorProfileMsg, tea.BackgroundColorMsg:
 		m.setTerminalColors(msg)
 		return m, nil

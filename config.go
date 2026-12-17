@@ -55,8 +55,10 @@ type previewConfig struct {
 	// Programs lets a preview run a program on the file (pdftotext for a PDF, ffprobe for
 	// audio and video): false never runs one. nil is true. See preview_tools.go.
 	Programs *bool `toml:"programs"`
-	// Images is how a picture is drawn: "auto" (the default; half blocks for now),
-	// "halfblocks", or "none" (a line on it, no picture). See preview_image.go.
+	// Images is how a picture is drawn: "auto" (the default: the Kitty graphics protocol on
+	// kitty and Ghostty, else half blocks), "kitty" (the protocol on any terminal),
+	// "halfblocks", or "none" (a line on it, no picture). See preview_image.go and
+	// preview_kitty.go.
 	Images string `toml:"images"`
 }
 
@@ -69,10 +71,10 @@ func (c previewConfig) options() previewOptions {
 // check reports a [preview] setting Twin does not know.
 func (c previewConfig) check() error {
 	switch c.Images {
-	case "", "auto", "halfblocks", "none":
+	case "", "auto", "kitty", "halfblocks", "none":
 		return nil
 	}
-	return fmt.Errorf("preview.images: %q is not a choice; write \"auto\", \"halfblocks\" or \"none\"", c.Images)
+	return fmt.Errorf("preview.images: %q is not a choice; write \"auto\", \"kitty\", \"halfblocks\" or \"none\"", c.Images)
 }
 
 // copyConfig is the [copy] section. A job takes it when it is made, so a change applies to
@@ -461,7 +463,7 @@ func (msg configMsg) apply(m *model) tea.Cmd {
 	} else if msg.changed {
 		was, watched, branches := m.cfg.View.gitOn(), m.cfg.View.watchOn(), m.cfg.View.folderBranchesOn()
 		m.setConfig(msg.cfg, msg.actions)
-		cmd = tea.Batch(m.setGit(was), m.setWatch(watched), m.setFolderBranches(branches), m.importZoxide())
+		cmd = tea.Batch(m.setGit(was), m.setWatch(watched), m.setFolderBranches(branches), m.importZoxide(), m.cellSizeCmd())
 	}
 	m.configStamp = msg.stamp // A mistake is reported once, not at every check
 	return tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp))

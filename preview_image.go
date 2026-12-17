@@ -36,6 +36,9 @@ import (
 //     terminal has (256 or 16 colours). A terminal without colour, one with ASCII only, and
 //     [preview] images = "none" get the line alone (previewOptions.noImage), and the file is
 //     read only as far as its size needs.
+//   - On a terminal with the Kitty graphics protocol (previewOptions.graphics), the picture
+//     is a *kittyImage, sent to the terminal and drawn as placeholders, its half blocks kept
+//     for a box too small for it: see preview_kitty.go.
 //   - Transparent parts, and the lower half of an odd last row, are drawn over the
 //     terminal's background as it reported it, else the theme's (styles.imageBg).
 //   - Decompression bombs: the size the header declares is read first (image.DecodeConfig),
@@ -142,7 +145,24 @@ func (imagePreviewer) preview(req previewRequest) (previewStage, error) {
 		return imageFailed(ctx, info, "Could not scale it", err)
 	}
 	stage := info.note("")
-	stage.doc.image = halfBlockImage{px: px, bg: rgbOf(bg)}
+	hb := halfBlockImage{px: px, bg: rgbOf(bg)}
+	stage.doc.image = hb
+	if g := req.opts.graphics; g.kitty && px != nil {
+		var k *kittyImage
+		err = guarded(func() (err error) {
+			k, err = newKittyImage(ctx, img, hb, req.width, max(req.height-imageHeaderLines, 0), g, bg)
+			return err
+		})
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			return imageFailed(ctx, info, "Could not encode it", err)
+		}
+		if k != nil {
+			stage.doc.image = k
+		}
+	}
 	return stage, nil
 }
 
@@ -394,7 +414,7 @@ func (im halfBlockImage) halfBlocks(width, height int) []string {
 	return lines
 }
 
-// payload is nil: the half blocks are all there is until a graphics protocol is drawn.
+// payload is nil: the half blocks are all there is (see kittyImage for the Kitty protocol).
 func (halfBlockImage) payload() (string, []byte) { return "png", nil }
 
 // rgbAt is the colour of the pixel at x, y of an opaque px.
@@ -416,14 +436,22 @@ func appendSGRColor(b []byte, which int, c [3]byte) []byte {
 }
 
 // imageLines are lines, a document's, with its picture, if it has one, drawn under them in
-// the rest of a text area of width×height cells and made safe (sgrLines). lines is never
-// changed: a cached document's lines are shared.
-func imageLines(lines []string, img previewImage, width, height int) []string {
+// the rest of a text area of width×height cells: as Kitty placeholders when it is a
+// *kittyImage whose grid fits and g, the terminal now, can draw it (placed is then the
+// picture, which syncImages sends), else in half blocks made safe (sgrLines). lines is
+// never changed: a cached document's lines are shared.
+func imageLines(lines []string, img previewImage, g graphicsSpec, width, height int) (out []string, placed *kittyImage) {
 	if img == nil {
-		return lines
+		return lines, nil
 	}
-	out := append([]string(nil), lines...)
-	return append(out, sgrLines(img.halfBlocks(width, max(height-len(lines), 0)))...)
+	out = append([]string(nil), lines...)
+	rest := max(height-len(lines), 0)
+	if k, ok := img.(*kittyImage); ok && g.placeable(k) {
+		if grid, ok := k.placeholders(width, rest); ok {
+			return append(out, grid...), k
+		}
+	}
+	return append(out, sgrLines(img.halfBlocks(width, rest))...), nil
 }
 
 // imagesOn reports whether pictures are drawn: [preview] images is not "none", and the

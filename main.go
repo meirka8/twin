@@ -74,7 +74,18 @@ func main() {
 	// and running jobs are cancelled and clean up.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
 	final, err := runTwin(ctx, initialModel(), os.Stderr)
+	hungUp := ctx.Err() != nil // A signal: the terminal may be gone
 	stop()
+	// The pictures sent through the Kitty protocol go with Twin (preview_kitty.go). After a
+	// panic recovered in Update there is no final model, and no goodbye: they stay until
+	// the terminal's quota evicts them.
+	if fm, ok := final.(model); ok {
+		if bye := fm.graphicsGoodbye(); bye != "" {
+			if _, werr := io.WriteString(os.Stdout, bye); werr != nil && !hungUp {
+				fmt.Fprintf(os.Stderr, "twin: could not delete the pictures shown: %v\n", werr)
+			}
+		}
+	}
 	if err := saveOnExit(final); err != nil {
 		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
 	}

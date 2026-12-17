@@ -137,7 +137,7 @@ func TestImageHalfBlocks(t *testing.T) {
 	if got := strings.Join(msg.doc.lines, "\n"); got != "Image, 4×4, PNG, "+formatBytes(int64(len(tinyPNG(t)))) {
 		t.Fatalf("header %q", got)
 	}
-	lines := imageLines(msg.doc.lines, msg.doc.image, 10, 3) // 2 rows of 4×4 pixels, 3 cells in
+	lines, _ := imageLines(msg.doc.lines, msg.doc.image, graphicsSpec{}, 10, 3) // 2 rows of 4×4 pixels, 3 cells in
 	if len(lines) != 3 {
 		t.Fatalf("%d lines: %q", len(lines), lines)
 	}
@@ -311,7 +311,7 @@ func TestImageFollowsTheSize(t *testing.T) {
 }
 
 func TestPreviewConfigImages(t *testing.T) {
-	for _, v := range []string{"", "auto", "halfblocks", "none"} {
+	for _, v := range []string{"", "auto", "kitty", "halfblocks", "none"} {
 		if err := (previewConfig{Images: v}).check(); err != nil {
 			t.Errorf("%q: %v", v, err)
 		}
@@ -321,7 +321,7 @@ func TestPreviewConfigImages(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(path, []byte("[preview]\nimages = \"kitty\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("[preview]\nimages = \"sixel\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := loadConfig(path); err == nil {
@@ -519,7 +519,7 @@ func TestImageTerminalBackground(t *testing.T) {
 	m := newTestModel(t, dir, dir)
 	m = send(t, m, tea.BackgroundColorMsg{Color: color.RGBA{1, 2, 3, 255}})
 	msg := previewLocal(t, m, dir, "odd.png", 4, 3) // 4×3 pixels: two rows, the second half empty
-	lines := imageLines(msg.doc.lines, msg.doc.image, 4, 3)
+	lines, _ := imageLines(msg.doc.lines, msg.doc.image, graphicsSpec{}, 4, 3)
 	if len(lines) != 3 || !strings.HasPrefix(lines[1], "\x1b[38;2;1;2;3m") || !strings.Contains(lines[2], "\x1b[48;2;1;2;3m") {
 		t.Fatalf("%q", lines)
 	}
