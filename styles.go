@@ -96,6 +96,10 @@ type styles struct {
 	barDone   lipgloss.Style
 	barLeft   lipgloss.Style
 
+	// imageBg is what a picture's transparent parts are drawn over (preview_image.go): the
+	// terminal's background when it said (restyle), else the theme's; nil without colour.
+	imageBg color.Color
+
 	// The preview's highlighted text (preview_text.go), by syntaxClass, and the colours of
 	// its Markdown (preview_markdown.go). plain says there is no colour: the preview then
 	// highlights nothing and draws Markdown without colour.
@@ -235,6 +239,7 @@ func newStyles(p palette, plain bool) styles {
 	}
 	s.markdown = markdownColors{heading: p.Accent, link: p.Info, linkText: p.Accent, code: p.Success,
 		quote: p.Subtle, rule: p.Muted, image: p.Muted}
+	s.imageBg = p.Bg
 	return s
 }
 

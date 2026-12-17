@@ -230,6 +230,7 @@ func (m *model) quickRequest(f file) previewRequest {
 	t := m.textOptions(m.panel.raw, m.panel.noWrap)
 	req.opts.raw, req.opts.noWrap, req.opts.noSyntax, req.opts.noMarkdown = t.raw, t.noWrap, t.noSyntax, t.noMarkdown
 	req.opts.noPrograms = m.cfg.Preview.options().noPrograms
+	req.opts.noImage = !m.imagesOn()
 	return m.folderOptions(p, req)
 }
 
@@ -261,9 +262,11 @@ func (m *model) folderOptions(p *pane, req previewRequest) previewRequest {
 	return req
 }
 
-// showQuick shows doc, quick view's document of f, the entry the panel wants (quickLines).
+// showQuick shows doc, quick view's document of f, the entry the panel wants (quickLines),
+// with its picture drawn in the panel's text area under the lines (imageLines).
 func (m *model) showQuick(f file, doc previewDoc) {
-	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(quickLines(doc, f), "\n")})
+	lines := imageLines(quickLines(doc, f), doc.image, m.panelTextWidth(), m.inactivePane().height)
+	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(lines, "\n")})
 	m.panel.sized = doc.sized
 }
 

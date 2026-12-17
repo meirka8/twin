@@ -347,6 +347,9 @@ func (v themeVariants) mode(mode string, lightBG bool) palette {
 func (m *model) restyle() {
 	p, plain, dropped := m.cfg.Theme.pick(m.profile, m.lightBG)
 	m.styles = newStyles(p, plain)
+	if m.termBg != nil && !plain {
+		m.styles.imageBg = m.termBg // What the panes are drawn on (preview_image.go)
+	}
 	m.styleGen++
 	if m.cfg.Theme.LSColors && !plain {
 		m.styles.ls = parseLSColors(m.env.lsColors)
@@ -369,6 +372,7 @@ func (m *model) setTerminalColors(msg tea.Msg) {
 		m.profile = msg.Profile
 	case tea.BackgroundColorMsg:
 		m.lightBG = !msg.IsDark()
+		m.termBg = msg.Color
 	}
 	m.restyle()
 }

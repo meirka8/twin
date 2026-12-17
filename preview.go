@@ -104,6 +104,9 @@ type previewOptions struct {
 	noSyntax, noMarkdown bool
 	// noPrograms: [preview] programs is off, so no previewer runs a program (preview_tools.go)
 	noPrograms bool
+	// noImage draws no picture of an image, only a line on it (preview_image.go): [preview]
+	// images = "none", a terminal without colour, or one with ASCII only.
+	noImage bool
 }
 
 // previewRequest is what a previewer makes a document of.
@@ -247,6 +250,8 @@ type previewImage interface {
 	// payload is the picture encoded for a terminal graphics protocol, and its format
 	// ("png"); nil data when there is none.
 	payload() (format string, data []byte)
+	// cost is about how many bytes it holds, besides its payload: what the cache counts.
+	cost() int64
 }
 
 // previewStage is a document and, if a richer one is to follow, the func that makes it,
@@ -813,6 +818,7 @@ func cacheKey(req previewRequest, width, height int) previewCacheKey {
 	opts := req.opts
 	if width == 0 && height == 0 {
 		opts.noWrap = false
+		opts.noImage = false // Only pictures depend on it, and they are made for a size
 	}
 	return previewCacheKey{source: cacheSource(req.source), path: f.Path, id: f.ID, mod: f.ModTime.UnixNano(), size: f.Size,
 		styleGen: req.styleGen, opts: opts, width: width, height: height}
@@ -826,7 +832,7 @@ func docCost(d previewDoc) int64 {
 	}
 	if d.image != nil {
 		_, data := d.image.payload()
-		cost += 64 + int64(len(data))
+		cost += 64 + int64(len(data)) + d.image.cost()
 	}
 	return cost
 }
