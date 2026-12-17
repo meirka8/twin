@@ -6,7 +6,8 @@ pick files in one pane and act on them towards the other. It is Linux-focused.
 ## Requirements
 
 - Linux. Mounted drives are read from `/proc/mounts`, and unmounting runs `umount`.
-- `xdg-open` to open files with their default application.
+- `xdg-open` to open files with their default application, and an editor to edit them: `$VISUAL`,
+  `$EDITOR`, or `vi`.
 - For Copy Path: `wl-copy` (Wayland), `xclip` or `xsel`. Without any of them Twin sends the path
   to the terminal with the OSC 52 escape sequence, which most current terminals put on the
   clipboard.
@@ -159,10 +160,12 @@ action as in the last column.
 | `Ctrl+P` | `F9` | Command palette: find any action by name and run it | `palette` |
 | `Tab` | | Switch the active pane | `switch_pane` |
 | `Alt+V` | `F3` | View the file under the cursor | `preview` |
+| `Alt+E` | `F4` | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
 | `Shift+F6` `Alt+R` | | Rename the entry under the cursor in place | `rename` |
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
+| `Shift+F4` | | Create an empty file in the active pane, never over an existing one, and edit it | `new_file` |
 | `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
 | `Shift+F8` `Shift+Delete` | | Delete permanently, after asking | `delete_permanently` |
 | `Ctrl+Z` | | Undo the last move, rename, trash or new folder, after asking | `undo` |
@@ -220,7 +223,7 @@ Terminal opens its own help); the command palette lists Help too.
 | `←` `→` | In Brief mode, move a column left or right |
 | `PgUp` `PgDn` | Move the cursor by the entries a pane shows: a page (all visible columns in Brief mode) |
 | `Home` `End` | First or last entry |
-| `Enter` | Enter a directory, or open a file with `xdg-open`. On `..`, go up with the cursor on the directory you came from |
+| `Enter` | Enter a directory, or open a file with the first matching [`[[open]]` rule](#opening-and-editing-files), else `xdg-open`. On `..`, go up with the cursor on the directory you came from |
 | `Shift+↑` `Shift+↓` | Select a range: each press selects the entry under the cursor and moves on. If that entry is already selected, the range deselects instead. `..` is skipped; any other key ends the range |
 | any letter, digit or symbol, in any script | Quick search. `+` `-` `*` (the keypad ones too) are commands while the quick search is empty: see [Selecting](#selecting) |
 | `Esc` | Clear the quick search |
@@ -654,6 +657,33 @@ at once, since it has touched nothing. A held job does not start until it is rel
 Enter replaces the list with the job's errors, which scroll with the keys above; Esc, Enter or
 Backspace go back to the list.
 
+### Opening and editing files
+
+Enter on a file opens it with the program of the first `[[open]]` rule that matches it (see
+[Open rules](#open-rules)), or else with `xdg-open`. A program with a window starts
+detached: Twin does not wait for it. If it fails within a second, the error log says so, and for
+`xdg-open` it explains the exit code: 2 is "not there", 3 is "no program to open it with (add an
+[[open]] rule)", 4 is "the program that opens it failed". A program that fails later is not
+noticed. A rule with `terminal = true` runs in Twin's terminal instead, like the editor.
+
+F4 and Alt+E edit the file under the cursor with `$VISUAL`, else `$EDITOR`, else `vi`. The editor
+runs in Twin's terminal; Twin is suspended meanwhile, and when the editor exits Twin comes back
+and reads both panes again. A non-zero exit is reported in the error log.
+
+- The variable may carry arguments (`code -w`, `emacs -nw`). They are split into words like a
+  shell does, with quotes and backslashes, but the line never runs through a shell: nothing is
+  expanded, so `$HOME`, `~` and `*` reach the editor as written.
+- Only a regular file on the local disk can be edited. A folder, a FIFO, a device, a file of
+  another source and anything in the trash are refused; copy a trashed file out first.
+- The path goes to the editor as an absolute path, without `--` before it: not every program
+  accepts `--`, and a path that starts with `/` is never taken for an option.
+
+Shift+F4 asks for a name in the status bar, creates an empty file with that name in the active
+pane's directory, puts the cursor on it and opens the editor. It never replaces anything: a name
+that is taken, also by a broken symlink or by a file that appears while the prompt is open, is
+refused. There is no Alt alias, because some terminals (the Linux console) do not send Shift+F4.
+Bind it with `new_file = ["..."]` in `[keys]`, or use the command palette.
+
 ### New folder
 
 Alt+N (F7) asks for a name in the status bar. Enter creates the folder in the active pane's
@@ -714,7 +744,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view, the panes, the jobs and the copy options. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view, the panes, the jobs, the copy options and the programs that open files. Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -824,6 +854,46 @@ verify = false                   # Read each copied file back and compare its sh
   as they were. A mistake is invalid TOML, an unknown setting or action, an unknown key or
   modifier, a key that stays with the pane, a key given to two actions, or Quit left without a
   key. The same goes for a mistake in the [theme](#theme).
+
+#### Open rules
+
+`[[open]]` rules choose the program that Enter runs on a file. Each is a table in the file, and
+the order is the order of trying:
+
+```toml
+[[open]]
+match = "*.pdf"
+command = ["zathura"]            # the path is added as the last argument
+
+[[open]]
+mime = "video/*"
+command = ["mpv", "--vo=tct", "{}"]
+terminal = true                  # runs in Twin's terminal, then Twin reads the panes again
+```
+
+- `match` is a pattern for the file's name, case-insensitive, with no `/`.
+- `mime` is a content type (`application/pdf`) or a family (`image/*`), detected from the first
+  3 KiB of the file. Parent types count: `text/plain` matches HTML and Go source.
+  `application/octet-stream` matches only files of an unknown type. `*` is allowed only as the
+  whole subtype.
+- A rule with both `match` and `mime` needs both to match. The first rule that matches wins.
+- `command` is the program and its arguments. `{}` is replaced by the file's path, anywhere in
+  an argument (`--file={}`); a command without `{}` gets the path as its last argument.
+- The command never runs through a shell. `{}` cannot be the program itself, so the path is
+  never run.
+- `terminal = true` runs the program in Twin's terminal and reads the panes when it exits.
+  Otherwise it starts detached, in its own session with its input and output on `/dev/null`.
+- A mistake in a rule (neither `match` nor `mime`, a `match` with `/`, an invalid pattern or type, no command, `{}` as the program) is
+  reported as `open[N]`, N counting from 1, and the whole file is then ignored.
+
+Never put `{}` inside the script of `sh -c '...'`: a name with a quote or `$(...)` would run as
+code. Pass the path as an argument instead, where the shell reads it as data:
+
+```toml
+[[open]]
+match = "*.pdf"
+command = ["sh", "-c", "prog \"$1\"", "sh", "{}"]
+```
 
 ## Theme
 

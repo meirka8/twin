@@ -11,9 +11,9 @@
 │ Open in Other                  Alt+O ││                                      │
 │ Sync Panes                     Alt+I ││                                      │
 │ Invert Selection                   * ││                                      │
+│ Edit                        Alt+E F4 ││                                      │
 │ Filter                        Ctrl+F ││                                      │
 │ Brief/Full                     Alt+T ││                                      │
-│                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
@@ -21,4 +21,4 @@
 │ Copy to the other pane               ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
-1Help     3View     5Copy     6Move     7MkDir    8Trash    9Palette  10Quit
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit

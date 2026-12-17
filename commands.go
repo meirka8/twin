@@ -23,28 +23,7 @@ import (
 // sources with localOnly themselves, although the shortcuts refuse earlier for the user's
 // sake: a path of another source must never reach the disk.
 
-// launch opens path with its default application. Tests replace it, so that they never start
-// one.
-var launch = func(path string) error { return exec.Command("xdg-open", path).Run() }
-
-type fileOpenedMsg struct {
-	err error
-}
-
-func (msg fileOpenedMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
-
-// openFileCmd opens the file at path of src with its default application.
-func openFileCmd(src Source, path string) tea.Cmd {
-	return func() tea.Msg {
-		if err := localOnly("Open", src); err != nil {
-			return fileOpenedMsg{err: err}
-		}
-		if err := launch(path); err != nil {
-			return fileOpenedMsg{err: fmt.Errorf("open %s: %w", filepath.Base(path), err)}
-		}
-		return fileOpenedMsg{}
-	}
-}
+// launch, which starts a program detached, and openFileCmd are in open.go.
 
 type folderCreatedMsg struct {
 	err        error

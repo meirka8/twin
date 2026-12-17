@@ -1,0 +1,309 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// Edit (F4) runs the user's editor on the file under the cursor, in Twin's terminal: Twin
+// steps aside until it exits, then reads both panes again. New File (Shift+F4) creates an
+// empty file, never over an existing one, and edits it.
+
+// defaultEditor runs when neither $VISUAL nor $EDITOR is set.
+const defaultEditor = "vi"
+
+// The actions' names in their messages.
+const (
+	editAction    = "Edit"
+	newFileAction = "New File"
+)
+
+// execProcess runs a program in Twin's terminal while Twin is suspended. Tests replace it,
+// so that they never take over the terminal.
+var execProcess = tea.ExecProcess
+
+// noPane is the paneID of a program run for no pane in particular.
+const noPane = -1
+
+// editorCommand returns the user's editor as a program and its arguments: $VISUAL, else
+// $EDITOR, else vi. A variable with arguments ("code -w") is split into words as a shell
+// splits them (see splitCommand), without running a shell.
+func editorCommand() ([]string, error) {
+	for _, env := range []string{"VISUAL", "EDITOR"} {
+		value := os.Getenv(env)
+		if strings.TrimSpace(value) == "" {
+			continue
+		}
+		argv, err := splitCommand(value)
+		if err != nil {
+			return nil, fmt.Errorf("$%s: %w", env, err)
+		}
+		return argv, nil
+	}
+	return []string{defaultEditor}, nil
+}
+
+// splitCommand splits s into words the way a shell does, and does nothing else: blanks
+// separate words, 'single quotes' keep everything as it is, "double quotes" keep
+// everything but a backslash before $, `, ", \ or a newline, and a backslash outside
+// quotes keeps the next character. Nothing is expanded: $HOME, `cmd`, $(cmd), ~, * and
+// ; are kept as they are written. An unfinished quote or a backslash at the end is an
+// error, as is a command with no word.
+func splitCommand(s string) ([]string, error) {
+	var words []string
+	var word strings.Builder
+	inWord := false
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch r {
+		case ' ', '\t', '\n':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		case '\\':
+			i++
+			if i == len(runes) {
+				return nil, fmt.Errorf("%q ends in a backslash", s)
+			}
+			inWord = true
+			if runes[i] != '\n' { // A backslash and a newline go on the next line
+				word.WriteRune(runes[i])
+			}
+		case '\'':
+			end := indexRune(runes, i+1, '\'')
+			if end < 0 {
+				return nil, fmt.Errorf("%q has a ' that is not closed", s)
+			}
+			word.WriteString(string(runes[i+1 : end]))
+			inWord, i = true, end
+		case '"':
+			inWord = true
+			closed := false
+			for i++; i < len(runes); i++ {
+				c := runes[i]
+				if c == '"' {
+					closed = true
+					break
+				}
+				if c == '\\' && i+1 < len(runes) && strings.ContainsRune("$`\"\\\n", runes[i+1]) {
+					i++
+					if runes[i] != '\n' {
+						word.WriteRune(runes[i])
+					}
+					continue
+				}
+				word.WriteRune(c)
+			}
+			if !closed {
+				return nil, fmt.Errorf("%q has a \" that is not closed", s)
+			}
+		default:
+			inWord = true
+			word.WriteRune(r)
+		}
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	if len(words) == 0 || words[0] == "" {
+		return nil, fmt.Errorf("%q names no program", s)
+	}
+	return words, nil
+}
+
+// indexRune returns the index of the first r in runes at or after from, or -1.
+func indexRune(runes []rune, from int, r rune) int {
+	for i := from; i < len(runes); i++ {
+		if runes[i] == r {
+			return i
+		}
+	}
+	return -1
+}
+
+// programExitedMsg reports a program that ran in Twin's terminal (the editor, or an
+// [[open]] rule with terminal = true). ran says whether it started at all; if it did, it
+// may have changed any file, so both panes are read again.
+type programExitedMsg struct {
+	err    error
+	ran    bool
+	paneID int    // The pane to put the cursor on focus, or noPane
+	focus  string // A path, or "" for where the cursor is
+}
+
+func (msg programExitedMsg) apply(m *model) tea.Cmd {
+	cmds := []tea.Cmd{m.reportError(msg.err)}
+	if msg.ran {
+		for _, p := range m.panes() {
+			focus := ""
+			if p.id == msg.paneID {
+				focus = msg.focus
+			}
+			cmds = append(cmds, p.refreshCmd(focus))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// runInTerminal runs argv in directory dir in Twin's terminal, Twin suspended meanwhile,
+// and returns the message that starts it; what names it in an error. Called in a command,
+// since finding the program reads the disk. The arguments go to the program as they are,
+// never through a shell.
+func runInTerminal(what string, argv []string, dir string, paneID int, focus string) tea.Msg {
+	c := exec.Command(argv[0], argv[1:]...)
+	c.Dir = dir
+	if c.Err != nil { // Not found: nothing to suspend Twin for
+		return programExitedMsg{err: fmt.Errorf("%s: %w", what, c.Err), paneID: paneID}
+	}
+	return execProcess(c, func(err error) tea.Msg {
+		if err != nil {
+			err = fmt.Errorf("%s: %s: %w", what, argv[0], err)
+		}
+		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus}
+	})()
+}
+
+// checkAbsolute refuses a path that is not absolute. The file goes to the editor or the
+// opener without "--" before it, since not every program takes "--" and an [[open]] rule
+// may put the path inside an option ("--file={}"); a path that starts with "/" is never
+// taken for an option, even for a file named "-rf".
+func checkAbsolute(action, path string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("%s: %q is not an absolute path", action, path)
+	}
+	return nil
+}
+
+// editFileCmd runs the editor on the file at path of src, for the pane with paneID, whose
+// cursor stays on the file.
+func editFileCmd(paneID int, src Source, path string) tea.Cmd {
+	return func() tea.Msg {
+		if err := localOnly(editAction, src); err != nil {
+			return programExitedMsg{err: err}
+		}
+		if err := checkAbsolute(editAction, path); err != nil {
+			return programExitedMsg{err: err}
+		}
+		// Checked before Twin steps aside: an editor would hang on a FIFO, or read a device
+		// for ever.
+		info, err := os.Stat(path)
+		if err != nil {
+			return programExitedMsg{err: fmt.Errorf("%s: %w", editAction, err)}
+		}
+		if !info.Mode().IsRegular() {
+			return programExitedMsg{err: fmt.Errorf("%s: %s is not a regular file", editAction, filepath.Base(path))}
+		}
+		argv, err := editorCommand()
+		if err != nil {
+			return programExitedMsg{err: fmt.Errorf("%s: %w", editAction, err)}
+		}
+		argv = append(argv, path)
+		return runInTerminal(fmt.Sprintf("%s %s", editAction, filepath.Base(path)), argv, filepath.Dir(path), paneID, path)
+	}
+}
+
+// edit edits the file under the cursor of the active pane. Only a local file: a folder,
+// a file of the trash (copy it out first) or of another source is refused.
+func (m *model) edit() tea.Cmd {
+	p := m.activePane()
+	f, ok := p.cursorFile()
+	if err := localOnly(editAction, p.source); err != nil {
+		return m.reportError(err)
+	}
+	if !ok || f.IsDir || f.IsParent {
+		return m.reportError(fmt.Errorf("%s: only a file can be edited", editAction))
+	}
+	return editFileCmd(p.id, p.source, f.Path)
+}
+
+// newFile asks for a name and creates an empty file of that name in the active pane's
+// directory, then edits it.
+func (m *model) newFile() tea.Cmd {
+	p := m.activePane()
+	if err := localOnly(newFileAction, p.source); err != nil {
+		return m.reportError(err)
+	}
+	id, src, dir := p.id, p.source, p.path
+	m.openModal(newInputModal("New file: ", func(m *model, name string) tea.Cmd {
+		if name == "" {
+			return nil // Nothing typed: as good as Esc
+		}
+		if err := checkFileName(name); err != nil {
+			return m.reportError(fmt.Errorf("%s: %w", newFileAction, err))
+		}
+		return createFileCmd(id, src, dir, name)
+	}))
+	return nil
+}
+
+// fileCreatedMsg reports a file made by New File.
+type fileCreatedMsg struct {
+	err    error
+	paneID int    // The pane that asked for the file
+	source Source // Where it was created
+	dirID  fileID // Identity of the directory it was created in
+	path   string
+}
+
+// apply reloads every pane on the directory the file was created in, with the cursor of
+// the pane that asked on it, and edits it.
+func (msg fileCreatedMsg) apply(m *model) tea.Cmd {
+	if msg.err != nil {
+		return m.reportError(msg.err)
+	}
+	var cmds []tea.Cmd
+	for _, p := range m.panesShowing(msg.source, filepath.Dir(msg.path), msg.dirID) {
+		focus := ""
+		if p.id == msg.paneID {
+			focus = msg.path
+		}
+		cmds = append(cmds, p.reloadCmd(focus))
+	}
+	return tea.Batch(append(cmds, editFileCmd(msg.paneID, msg.source, msg.path))...)
+}
+
+// createFileCmd creates the empty file name in directory dir of src for the pane with
+// paneID. It never replaces anything: if an entry of that name is there, even one that
+// appeared after the name was typed, it is an error. The name is checked here as well
+// as where it is typed.
+func createFileCmd(paneID int, src Source, dir, name string) tea.Cmd {
+	return func() tea.Msg {
+		path := filepath.Join(dir, name)
+		msg := fileCreatedMsg{paneID: paneID, source: src, path: path}
+		if err := localOnly(newFileAction, src); err != nil {
+			msg.err = err
+			return msg
+		}
+		if err := checkFileName(name); err != nil {
+			msg.err = fmt.Errorf("%s: %w", newFileAction, err)
+			return msg
+		}
+		// O_EXCL: the file is created here or the call fails; a symlink of that name,
+		// even a broken one, is not followed.
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+		switch {
+		case errors.Is(err, fs.ErrExist):
+			msg.err = fmt.Errorf("%s: %s already exists; nothing was replaced", newFileAction, name)
+			return msg
+		case err != nil:
+			msg.err = fmt.Errorf("%s: %w", newFileAction, err)
+			return msg
+		}
+		if err := f.Close(); err != nil {
+			msg.err = fmt.Errorf("%s: %w", newFileAction, err)
+			return msg
+		}
+		msg.dirID = localID(dir, true)
+		return msg
+	}
+}

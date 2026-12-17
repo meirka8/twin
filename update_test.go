@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +17,10 @@ import (
 
 func init() {
 	toastDuration = 0 // send runs every command synchronously, including the toast timer
-	launch = func(path string) error { return fmt.Errorf("tests never start programs: %s", path) }
+	launch = func(_ string, argv []string) error { return fmt.Errorf("tests never start programs: %q", argv) }
+	execProcess = func(c *exec.Cmd, _ tea.ExecCallback) tea.Cmd {
+		panic("tests never take over the terminal: " + c.String())
+	}
 	mountsFile = os.DevNull                            // No drives, unless a test writes its own list (fakeMounts)
 	writeClipboard = func(string) error { return nil } // Never the user's clipboard
 	// The same owner and free space on every machine, for the status bar and the headers.

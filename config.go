@@ -34,6 +34,8 @@ type config struct {
 	Copy copyConfig `toml:"copy"`
 	// Panes sets how the panes sort and whether they show hidden files; see sort.go.
 	Panes panesConfig `toml:"panes"`
+	// Open are the [[open]] rules: which program opens which files; see open.go.
+	Open []openRule `toml:"open"`
 }
 
 // copyConfig is the [copy] section. A job takes it when it is made, so a change applies to
@@ -141,7 +143,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open)); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil
