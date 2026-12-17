@@ -1,7 +1,7 @@
 ┌─ /home/user/projects ────────────────┐┌─ Quick view: docs ───────────────────┐
 │ ..                                   ││ 0 folders, 1 file of 7 B             │
 │ docs                          -   2d ││                                      │
-│ locked                        -   2d ││ readme.md                            │
+│ locked                        -   2d ││ └── readme.md                        │
 │ src                           -   2d ││                                      │
 │ go.mod                       15   2d ││                                      │
 │ notes.txt                   153   2d ││                                      │

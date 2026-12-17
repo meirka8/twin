@@ -301,7 +301,7 @@ func keyCell(t *testing.T, m model, number string) (x, y int) {
 // while it is disabled.
 func TestClickOnTheKeyBar(t *testing.T) {
 	m := fixtureModel(t)
-	m = cursorTo(t, m, "docs") // View needs a file
+	m = cursorTo(t, m, "..") // View needs a file or a folder, not ".."
 	x, y := keyCell(t, m, "3")
 	m = send(t, m, clickAt(x, y, 0))
 	if top(m) != nil {

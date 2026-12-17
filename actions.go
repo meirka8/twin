@@ -46,7 +46,7 @@ func defaultActions() []action {
 		{name: "help", title: "Help", help: "Show every key", group: groupTwin, keys: []string{"f1"}, run: opens(helpModal{})},
 		{name: "palette", title: "Palette", help: "Command palette: find any action by name and run it", group: groupTwin, keys: []string{"ctrl+p", "f9"}, run: (*model).openPalette},
 		{name: "switch_pane", title: "Switch Pane", help: "Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back", group: groupPanes, keys: []string{"tab"}, run: (*model).switchPane},
-		{name: "preview", title: "View", help: "View the file under the cursor", group: groupFiles, keys: []string{"alt+v", "f3"}, enabled: onFile, needs: "a file under the cursor", run: (*model).preview},
+		{name: "preview", title: "View", help: "View the file or folder under the cursor", group: groupFiles, keys: []string{"alt+v", "f3"}, enabled: onViewable, needs: "a file or folder under the cursor", run: (*model).preview},
 		{name: "edit", title: "Edit", help: "Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after", group: groupFiles, keys: []string{"alt+e", "f4"}, enabled: onFile, needs: "a file under the cursor", run: (*model).edit},
 		{name: "copy", title: "Copy", help: "Copy to the other pane", group: groupFiles, keys: []string{"alt+c", "f5"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(false) }},
 		{name: "move", title: "Move", help: "Move to the other pane", group: groupFiles, keys: []string{"alt+m", "f6"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(true) }},
@@ -208,6 +208,12 @@ func onEntry(m *model) bool {
 	return ok
 }
 
+// onViewable: the cursor is on an entry other than "..": a file, or a folder (its tree).
+func onViewable(m *model) bool {
+	f, ok := m.activePane().cursorFile()
+	return ok && !f.IsParent
+}
+
 func onFile(m *model) bool {
 	f, ok := m.activePane().cursorFile()
 	return ok && !f.IsDir
@@ -281,7 +287,7 @@ func (m *model) switchPane() tea.Cmd {
 	return nil
 }
 
-// preview opens the viewer (F3) on the file under the cursor; see viewFile.
+// preview opens the viewer (F3) on the file or folder under the cursor; see viewFile.
 func (m *model) preview() tea.Cmd {
 	f, _ := m.activePane().cursorFile()
 	return m.viewFile(f)

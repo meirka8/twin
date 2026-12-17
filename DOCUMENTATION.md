@@ -188,7 +188,7 @@ action as in the last column.
 | | `F1` | Show every key | `help` |
 | `Ctrl+P` | `F9` | Command palette: find any action by name and run it | `palette` |
 | `Tab` | | Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back | `switch_pane` |
-| `Alt+V` | `F3` | View the file under the cursor | `preview` |
+| `Alt+V` | `F3` | View the file or folder under the cursor | `preview` |
 | `Alt+E` | `F4` | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
