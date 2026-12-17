@@ -171,7 +171,8 @@ action as in the last column.
 | `Alt+E` | `F4` | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
-| `Shift+F6` `Alt+R` | | Rename the entry under the cursor in place | `rename` |
+| `Shift+F6` `Alt+R` | | Rename the entry under the cursor in place; with two or more selected, Multi-Rename | `rename` |
+| `Ctrl+M` | | Rename many entries by a pattern ([N] name, [E] extension, [C] counter, find and replace, case), with a table of the new names first; Ctrl+M needs the Kitty keyboard protocol, elsewhere use Rename on two or more selected | `multi_rename` |
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
 | `Shift+F4` | | Create an empty file in the active pane, never over an existing one, and edit it | `new_file` |
 | `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
@@ -621,8 +622,66 @@ error says what the entry is now called.
 [Undo](#undo) renames it back (`Undo: rename b back to a? (y/n)`). It is refused if the old name is
 taken or the item is no longer the one that was renamed.
 
-With two or more entries selected, Rename says `Multi-rename comes in a later version; rename one
-item at a time`.
+With two or more entries selected, Rename opens [Multi-rename](#multi-rename) instead.
+
+### Multi-rename
+
+Ctrl+M opens a dialog in place of the active pane that gives new names to the selected entries, or
+to the one under the cursor, all in one folder. Ctrl+M needs the Kitty keyboard protocol: a
+terminal without it sends Enter for it, so there use Rename (Shift+F6, Alt+R) with two or more
+entries selected, or the palette entry "Multi-Rename". It works on the local filesystem only.
+
+The dialog has a name mask and an extension mask (both start as `[N]` and `[E]`, which keep every
+name), find and replace, a Regex box, a Case setting and the counter's start, step and width. Under
+them a table lists each old name and the new one, made again at every key.
+
+Placeholders in the masks:
+
+| Placeholder | Is |
+| --- | --- |
+| `[N]` | The name without its extension |
+| `[E]` | The extension, without its dot |
+| `[C]` | A counter: the start for the first entry, plus the step for each next one, in the pane's order |
+| `[P]` | The name of the folder; empty in the root |
+| `[N3]` `[N2-5]` `[N4-]` | The 3rd character, the 2nd to the 5th, the 4th to the end; `[E]` takes them too |
+| `[[]` `[]]` | A literal `[` and `]` |
+
+Characters are counted as Unicode code points, not terminal cells or grapheme clusters. The
+extension is what follows the last dot. A folder has none, nor has a name like `.bashrc` whose
+only dot starts it, nor `file.`, which keeps its dot in `[N]`. The new name is the name mask, then a
+dot and the extension mask if that is not empty. Find and replace then work on that whole name:
+plain text, or with the Regex box a Go regular expression, whose replacement may use `${1}` for
+group 1. Case is `unchanged`, `lower`, `UPPER` or `Title`; Title makes a capital at the start and
+after a space, `_`, `-`, `(` or `[`, never after a dot, and the rest small. The counter's start and
+step go from -1000000000 to 1000000000 and its width, the digits it is padded to with zeros, from
+0 to 10.
+
+A new name that cannot be used is marked `!` in the table, with the reason: not a valid name (empty,
+`.`, `..`, a `/`, over 255 bytes), the same as another entry's new name in the batch, the name of an
+entry that is not renamed (an unchanged name keeps its name), a name taken by another entry of the
+folder, or a rule that would change a name that is not valid UTF-8, whose bytes Twin cannot show. A
+mistake in the rule itself (a placeholder it does not know, a regular expression that does not
+compile) is said above the table. Enter runs only when nothing is marked; otherwise it says so
+and the dialog stays open. Entries whose name does not change are left out.
+
+Keys in the dialog:
+
+| Key | Does |
+| --- | --- |
+| `Tab` `Down` / `Shift+Tab` `Up` | Next / previous field |
+| `Space` `Left` `Right` | Switch the Regex box; cycle the Case |
+| `PgUp` `PgDn` | Scroll the table |
+| `Enter` | Rename, when no name is marked |
+| `Esc` | Close without renaming |
+
+The rename is one [job](#jobs). Nothing is replaced: every entry is renamed with no-replace
+semantics and checked against the listing again right before. Swaps and cycles (`a` to `b` and `b`
+to `a`) go through a temporary `.twin-rename-*` name. If a rename fails, an entry changed, or the job
+is cancelled, every rename already done is put back, in reverse, and the error says so; what could
+not be put back is named, for example `a is now called .twin-rename-x`. The cursor and selection
+follow the entries to their new names in every pane and tab that shows the folder.
+
+[Undo](#undo) is one step for the whole batch: all the entries go back, or none do.
 
 ### Trash
 
@@ -1267,6 +1326,7 @@ the list showing.
 | `trash_source.go`, `trash_browser.go` | The trash as a source, and restoring, deleting and emptying from it |
 | `undo.go` | The undo stack and the jobs that put a move, a trash or a new folder back |
 | `rename.go` | Rename in place, and the job that undoes it |
+| `multirename.go`, `modal_multirename.go` | Multi-rename: the rule, the plan and the job; the dialog |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
 | `state.go` | Saving and reading the state: favorites, visit counts and the right pane's directory |

@@ -126,6 +126,18 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		selected = send(t, selected, press(tea.KeyInsert))
 	}
 	screen("footer with a selection", selected)
+	// Multi-rename: the table of old and new names, and errors about a mask and a pattern.
+	mr := send(t, selected, ctrl('m'))
+	if _, ok := top(mr).(multiRenameModal); !ok {
+		t.Fatalf("no multi-rename dialog: %T", top(mr))
+	}
+	screen("multi-rename", mr)
+	screen("multi-rename, new names", setField(t, mr, mrName, "[N]\u202e\x1b[2J"))
+	screen("multi-rename, bad mask", setField(t, mr, mrName, "[\x1b]0;x\a]"))
+	bad := setField(t, mr, mrFind, "(\x1b]52;c;x\a\u202e")
+	bad.modals[len(bad.modals)-1] = func() modal { d := top(bad).(multiRenameModal); d.regex = true; return d.refresh() }()
+	screen("multi-rename, bad pattern", bad)
+	screen("multi-rename, Enter refused", send(t, bad, press(tea.KeyEnter)))
 
 	screen("panes", m)
 	for _, name := range hostileNames {

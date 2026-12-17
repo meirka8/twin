@@ -467,6 +467,42 @@ func TestGoldenLocal(t *testing.T) {
 		golden.RequireEqual(t, frame(m))
 	})
 
+	// The multi-rename dialog: names in several scripts, a counter, one name taken by an
+	// entry outside the batch; at three widths.
+	for _, size := range [][2]int{{80, 24}, {50, 24}, {120, 30}, {20, 5}} {
+		t.Run(fmt.Sprintf("multi_rename_%dx%d", size[0], size[1]), func(t *testing.T) {
+			base := longTempDir(t)
+			mkdirs(t, base, "work/photos")
+			work := filepath.Join(base, "work")
+			writeFiles(t, work, "x", "Annual report — Отчёт за 2026 год.pdf", "שלום עולם.txt", "日本語のファイル.txt", "🎉 party plan.md", "notes.txt", "photos_01")
+			fixLocal(t, base)
+			m := newTestModel(t, work, work)
+			m.home = filepath.Dir(base)
+			m = send(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+			m = selectAll(m)
+			m = cursorTo(t, m, "photos_01")
+			m.leftPane.toggleSelection() // Not in the batch: its name is taken
+			m = cursorTo(t, m, "notes.txt")
+			m = send(t, m, ctrl('m'))
+			m = send(t, m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+			m = typeText(t, m, "[N1-8]_[C]")
+			m = send(t, m, press(tea.KeyTab))
+			m = send(t, m, press(tea.KeyTab))
+			m = typeText(t, m, "notes")
+			m = send(t, m, press(tea.KeyTab))
+			m = typeText(t, m, "Notes")
+			for range mrWidth - mrReplace {
+				m = send(t, m, press(tea.KeyTab))
+			}
+			m = send(t, m, press(tea.KeyBackspace))
+			m = typeText(t, m, "2")
+			if _, ok := top(m).(multiRenameModal); !ok {
+				t.Fatalf("no dialog, got %T", top(m))
+			}
+			golden.RequireEqual(t, frame(m))
+		})
+	}
+
 	t.Run("mkdir_prompt", func(t *testing.T) {
 		base := longTempDir(t)
 		mkdirs(t, base, "work/sub")

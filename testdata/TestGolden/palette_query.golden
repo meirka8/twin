@@ -8,12 +8,12 @@
 │ Select Group                       + ││                                      │
 │ Unselect Group                     - ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
-│ Rename                Shift+F6 Alt+R ││                                      │
 │ Open in Other                  Alt+O ││                                      │
 │ Sync Panes                     Alt+I ││                                      │
 │ Close Tab                     Ctrl+W ││                                      │
 │ Back                  Alt+Left Alt+Y ││                                      │
 │ Invert Selection                   * ││                                      │
+│ Rename                Shift+F6 Alt+R ││                                      │
 │ Edit                        Alt+E F4 ││                                      │
 │ Previous Tab Ctrl+Shift+Tab Alt+PgUp ││                                      │
 │ Filter                        Ctrl+F ││                                      │
