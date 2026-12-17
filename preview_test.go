@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,9 +259,17 @@ func fakeKind(t *testing.T, kind previewKind, p previewer, exts ...string) {
 	})
 }
 
-// fakeMIME registers p as the previewer of kind for the MIME types, until the test ends.
+// fakeMIME registers p as the previewer of kind for the MIME types, in place of the kinds
+// they have, until the test ends.
 func fakeMIME(t *testing.T, kind previewKind, p previewer, types ...string) {
 	t.Helper()
+	had := map[string]previewKind{}
+	for _, ty := range types {
+		if k, ok := kindsByMIME[ty]; ok {
+			had[ty] = k
+			delete(kindsByMIME, ty)
+		}
+	}
 	registerPreviewer(kind, p)
 	registerMIMEs(kind, types...)
 	t.Cleanup(func() {
@@ -268,6 +277,7 @@ func fakeMIME(t *testing.T, kind previewKind, p previewer, types ...string) {
 		for _, ty := range types {
 			delete(kindsByMIME, ty)
 		}
+		maps.Copy(kindsByMIME, had)
 	})
 }
 

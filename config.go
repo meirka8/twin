@@ -55,12 +55,24 @@ type previewConfig struct {
 	// Programs lets a preview run a program on the file (pdftotext for a PDF, ffprobe for
 	// audio and video): false never runs one. nil is true. See preview_tools.go.
 	Programs *bool `toml:"programs"`
+	// Images is how a picture is drawn: "auto" (the default; half blocks for now),
+	// "halfblocks", or "none" (a line on it, no picture). See preview_image.go.
+	Images string `toml:"images"`
 }
 
 // options are the preview options the section sets.
 func (c previewConfig) options() previewOptions {
 	return previewOptions{noSyntax: c.Syntax != nil && !*c.Syntax, noMarkdown: c.Markdown != nil && !*c.Markdown,
 		noPrograms: c.Programs != nil && !*c.Programs}
+}
+
+// check reports a [preview] setting Twin does not know.
+func (c previewConfig) check() error {
+	switch c.Images {
+	case "", "auto", "halfblocks", "none":
+		return nil
+	}
+	return fmt.Errorf("preview.images: %q is not a choice; write \"auto\", \"halfblocks\" or \"none\"", c.Images)
 }
 
 // copyConfig is the [copy] section. A job takes it when it is made, so a change applies to
@@ -168,7 +180,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu)); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), c.Preview.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil

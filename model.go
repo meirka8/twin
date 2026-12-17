@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"io/fs"
 	"log"
 	"os"
@@ -184,6 +185,7 @@ type model struct {
 	styleGen int
 	profile  colorprofile.Profile // Colours the terminal has; Unknown counts as true colour
 	lightBG  bool                 // The terminal said its background is light; dark until then
+	termBg   color.Color          // The terminal's background as it said; nil until then
 	// colorsDropped: the log says already that this config's [theme.colors] are not used.
 	colorsDropped bool
 

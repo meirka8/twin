@@ -12,7 +12,8 @@ import (
 // previewModal, the viewer (F3), shows a file in place of the active pane, wrapped to its
 // width: the document of the preview pipeline's viewer slot (preview.go). A document made
 // for a width (fixedWidth: hex) is cut rather than wrapped, and asked for again when the
-// width changes (refitViewers). A paged document (previewDoc.pager) is not wrapped either:
+// width changes (refitViewers); a picture (previewDoc.image) is drawn for the text area
+// under the document's lines, cut too, and asked for again when its width or height changes. A paged document (previewDoc.pager) is not wrapped either:
 // its lines are fetched a page at a time as the view reaches them, and a line not fetched
 // yet is drawn empty. The viewer's own keys are in viewerKeys.
 type previewModal struct {
@@ -34,7 +35,9 @@ type previewModal struct {
 	lines      []string
 	wrapWidth  int
 	fixedWidth bool // The document's lines are made for a width (hex): cut, never wrapped
+	picture    bool // The document is a picture, drawn for the text area (imageLines)
 	docWidth   int  // The text width the document was asked for
+	docHeight  int  // And the text height
 	// A paged document: its pager, its length, the pages fetched by number (a new map at
 	// every change, as the modal is a value) and the page asked for last, -1 for none.
 	pager  previewPager
@@ -301,9 +304,10 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 	cfg := m.cfg.Preview.options()
 	req.opts.noSyntax, req.opts.noMarkdown = cfg.noSyntax, cfg.noMarkdown
 	req.opts.noPrograms = cfg.noPrograms
+	req.opts.noImage = !m.imagesOn()
 	req = m.folderOptions(m.activePane(), req)
 	p = p.reset()
-	p.seq, p.docWidth = m.viewSeq, width
+	p.seq, p.docWidth, p.docHeight = m.viewSeq, width, height
 	cmd := m.previews.start(slotViewer, m.viewSeq, req) // Cancels the one before
 	if doc, ok := m.previews.lookup(req); ok {
 		var fetch tea.Cmd
@@ -317,17 +321,20 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 // reset is p without its document: what a new request (a toggle, a new size) clears. The
 // file, the toggles and the scroll stay.
 func (p previewModal) reset() previewModal {
-	p.content, p.lines, p.wrapWidth, p.fixedWidth, p.kind, p.filled = nil, nil, 0, false, "", false
+	p.content, p.lines, p.wrapWidth, p.fixedWidth, p.kind, p.filled, p.picture = nil, nil, 0, false, "", false, false
 	p.pager, p.total, p.pages, p.asking = nil, 0, nil, -1
 	return p
 }
 
 // refitViewers asks again for the document of every viewer whose document was made for
-// another text width (fixedWidth), after the terminal's size changed.
+// another text width (fixedWidth), or a picture for another text area, after the
+// terminal's size changed.
 func (m *model) refitViewers() tea.Cmd {
 	var cmds []tea.Cmd
+	width, height := previewArea(m)
 	for i, md := range m.modals {
-		if p, ok := md.(previewModal); ok && p.fixedWidth && p.docWidth != previewTextWidth(m) {
+		p, ok := md.(previewModal)
+		if ok && (p.fixedWidth && p.docWidth != width || p.picture && p.docHeight != height) {
 			p, cmd := p.reread(m)
 			m.setModal(i, p)
 			cmds = append(cmds, cmd)
@@ -342,11 +349,18 @@ func (p previewModal) withDoc(m *model, doc previewDoc, f file) (previewModal, t
 	width, height := previewArea(m)
 	p = p.reset()
 	p.content, p.fixedWidth, p.kind = viewerLines(doc, f), doc.kind == hexKind, doc.kind
+	if doc.image != nil {
+		p.content = imageLines(p.content, doc.image, width, height)
+		p.fixedWidth, p.picture = true, true
+	}
 	if doc.pager != nil {
 		p.pager, p.total, p.pages = doc.pager, doc.pager.lines(), map[int][]string{}
 	}
 	p = p.wrapped(width)
 	p.scrollY = max(min(p.scrollY, p.lineCount()-height), 0)
+	if p.picture && (p.docWidth != width || p.docHeight != height) {
+		return p.reread(m) // The terminal was resized while it was read: one for this box
+	}
 	return p.fetchShown(m, height)
 }
 
