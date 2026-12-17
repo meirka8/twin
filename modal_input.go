@@ -58,7 +58,15 @@ func (in inputModal) paneView(*model, int, int) string { return "" }
 
 // statusView draws the field with the styles of the moment, so that a theme changed while
 // it is open applies to it too.
+// The value is drawn through safeText: a name prefilled or pasted may hold a control or
+// bidi character, which the field keeps (it is what an operation acts on) but never draws.
+// safeText puts one rune in place of one, so the cursor stays where it is.
 func (in inputModal) statusView(m *model) string {
 	in.input.SetStyles(m.styles.input)
+	if v := in.input.Value(); !isSafe(v) {
+		pos := in.input.Position()
+		in.input.SetValue(safeText(v))
+		in.input.SetCursor(pos)
+	}
 	return m.styles.inputPrompt.Render(in.input.View())
 }
