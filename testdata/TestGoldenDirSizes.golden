@@ -1,0 +1,16 @@
+3 folders, 2 files of 110 B
+
+├── big/
+│   ├── a.bin
+│   └── sub/
+├── empty/
+├── link → big
+├── small.txt
+└── zz.log
+
+Size 4.0K, by entry:
+big/      █████████████████████████████████████    3.9K  97%
+small.txt ▉                                       100 B   2%
+zz.log    ▏                                        10 B   0%
+link      ▏                                         3 B   0%
+empty/                                              0 B   0%

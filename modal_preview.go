@@ -159,7 +159,7 @@ func (m *model) viewFile(f file) tea.Cmd {
 	m.viewSeq++
 	width, height := previewArea(m)
 	st := m.styles
-	req := previewRequest{source: p.source, file: f, width: width, height: height, styles: &st, styleGen: m.styleGen}
+	req := m.folderOptions(p, previewRequest{source: p.source, file: f, width: width, height: height, styles: &st, styleGen: m.styleGen})
 	pv := previewModal{source: p.source, path: f.Path, seq: m.viewSeq, asking: -1}
 	cmd := m.previews.start(slotViewer, m.viewSeq, req) // Cancels the one before
 	if doc, ok := m.previews.lookup(req); ok {

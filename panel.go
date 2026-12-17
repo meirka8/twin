@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,9 +44,6 @@ const (
 // panelDelay is how long the cursor has to rest on an entry before the panel reads it. Tests
 // set it to 0.
 var panelDelay = 80 * time.Millisecond
-
-// maxQuickNames is the most names quick view lists of a folder.
-const maxQuickNames = 1000
 
 // panelKey is what the panel is to show: the mode, and the entry under the active cursor as
 // listed, its size and time included, so that a reload that finds it changed reads it again.
@@ -177,8 +175,33 @@ func (m *model) quickRequest(f file) previewRequest {
 	st := m.styles
 	req := previewRequest{source: p.source, file: f, width: m.panelTextWidth(), height: m.inactivePane().height,
 		styles: &st, styleGen: m.styleGen}
-	if f.IsDir {
-		req.opts.sort = p.sort
+	return m.folderOptions(p, req)
+}
+
+// folderOptions is req, a preview of an entry of p, with what a folder's preview takes from
+// the model: the pane's order and icons, the terminal's glyphs, and the folder sizes the
+// panes counted inside it (see preview_dir.go). A file's request is left as it is.
+func (m *model) folderOptions(p *pane, req previewRequest) previewRequest {
+	f := req.file
+	if !f.IsDir {
+		return req
+	}
+	req.opts.sort, req.opts.icons, req.opts.ascii = p.sort, m.showIcons(), m.env.asciiOnly
+	if !isLocal(p.source) || f.IsSymlink {
+		return req
+	}
+	for _, q := range m.panes() {
+		if !isLocal(q.source) {
+			continue
+		}
+		for path, ds := range q.sizing.sizes {
+			if ds.state == sizeDone && filepath.Dir(path) == f.Path {
+				if req.counted == nil {
+					req.counted = make(map[string]dirSize)
+				}
+				req.counted[path] = ds
+			}
+		}
 	}
 	return req
 }
@@ -254,49 +277,6 @@ func panelReadCmd(seq int, k panelKey, f file) tea.Cmd {
 		}
 		return msg
 	}
-}
-
-// folderSummary is quick view's text of the folder dir of src: how many folders and files it
-// holds and the size of the files in it (not of the folders below), then their names in the
-// pane's order, folders ending in "/", at most maxQuickNames of them.
-func folderSummary(src Source, dir string, spec sortSpec) string {
-	files, err := src.List(dir)
-	if len(files) == 0 && err != nil {
-		return safeText("Cannot list the folder: " + strings.ReplaceAll(err.Error(), "\n", "; "))
-	}
-	files = sortFiles(files, spec)
-	folders, bytes := 0, int64(0)
-	for _, f := range files {
-		if f.IsDir {
-			folders++
-		} else {
-			bytes = saturatingAdd(bytes, f.Size)
-		}
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s, %s", plural(folders, "folder"), plural(len(files)-folders, "file"))
-	if len(files) > folders {
-		fmt.Fprintf(&b, " of %s", formatBytes(bytes))
-	}
-	b.WriteString("\n")
-	if err != nil {
-		b.WriteString("Some entries could not be read: " + strings.ReplaceAll(err.Error(), "\n", "; ") + "\n")
-	}
-	if len(files) > 0 {
-		b.WriteString("\n")
-	}
-	for i, f := range files {
-		if i == maxQuickNames {
-			fmt.Fprintf(&b, "… and %d more\n", len(files)-i)
-			break
-		}
-		b.WriteString(f.Name)
-		if f.IsDir {
-			b.WriteString("/")
-		}
-		b.WriteString("\n")
-	}
-	return safePreview(strings.TrimSuffix(b.String(), "\n"))
 }
 
 // panelKeyPress handles a key while the panel has the keyboard: the keys that scroll it

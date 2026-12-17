@@ -66,7 +66,7 @@ import (
 //     bySize kind, the text area's size. A document is stored only when every read was still
 //     the file listed (readMatchesListing: a symlink's listing describes the link, so a
 //     link's target is never cached; a source that is not local must vouch for its listing,
-//     exactSource), and never for a noCache kind (a folder's summary changes without its
+//     exactSource), and never for a noCache kind (a folder's tree changes without its
 //     time) nor for an error. A hit is checked against the file again (stillListed), in the
 //     command, before it is taken. The viewer always reads afresh: a hit only fills it at
 //     once.
@@ -86,7 +86,9 @@ const (
 // previewOptions are the settings a document depends on besides the file, part of the
 // cache key: keep it small and comparable.
 type previewOptions struct {
-	sort sortSpec // A folder's order, the pane's; the zero value for a file
+	sort  sortSpec // A folder's order, the pane's; the zero value for a file
+	icons bool     // A folder's entries with their icons (the pane draws icons); false for a file
+	ascii bool     // A folder's tree and bars in ASCII (terminalEnv.asciiOnly); false for a file
 }
 
 // previewRequest is what a previewer makes a document of.
@@ -104,7 +106,11 @@ type previewRequest struct {
 	styles        *styles // The model's styles when asked; never change them
 	styleGen      int     // Their generation (model.styleGen)
 	opts          previewOptions
-	check         *readCheck // What req.open found; set by the runner
+	// counted is the sizes the panes counted (dirSizing), by path, of the folders in a local
+	// folder previewed: the folder preview takes them rather than walk them again. Never
+	// changed once in a request; not part of the cache key (see preview_dir.go).
+	counted map[string]dirSize
+	check   *readCheck // What req.open found; set by the runner
 }
 
 // open opens req.file through its source for a previewer that reads it itself: reads stop
@@ -275,7 +281,6 @@ func init() {
 	registerPreviewer(textKind, textPreviewer{})
 	registerPreviewer(binaryKind, binaryPreviewer{})
 	registerPreviewer(emptyKind, emptyPreviewer{})
-	registerPreviewer(folderKind, folderPreviewer{})
 	registerPreviewer(brokenLinkKind, brokenLinkPreviewer{})
 }
 
@@ -375,16 +380,6 @@ func (emptyPreviewer) traits() previewTraits { return previewTraits{} }
 
 func (emptyPreviewer) preview(previewRequest) (previewStage, error) {
 	return previewStage{doc: previewDoc{kind: emptyKind}}, nil
-}
-
-// folderPreviewer shows a folder's summary and names (folderSummary). Never cached: the
-// sizes of the files in it change without the folder's time.
-type folderPreviewer struct{}
-
-func (folderPreviewer) traits() previewTraits { return previewTraits{noCache: true} }
-
-func (folderPreviewer) preview(req previewRequest) (previewStage, error) {
-	return previewStage{doc: previewDoc{kind: folderKind, lines: docLines(folderSummary(req.source, req.file.Path, req.opts.sort))}}, nil
 }
 
 // brokenLinkPreviewer says where a broken link points.

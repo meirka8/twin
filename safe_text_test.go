@@ -127,6 +127,11 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	up := newTestModel(t, base, dst)
 	screen("quick view of a folder of hostile names", send(t, cursorTo(t, up, "src"), ctrlQ))
 	screen("info of a folder with a hostile path", send(t, cursorTo(t, up, "src"), ctrlL))
+	// The folder preview: the tree two levels deep and the sizes, in quick view and F3.
+	tree := newTestModel(t, filepath.Dir(base), dst)
+	screen("quick view of a tree of hostile names", send(t, cursorTo(t, tree, filepath.Base(base)), ctrlQ))
+	screen("viewer on a tree of hostile names", send(t, cursorTo(t, tree, filepath.Base(base)), press(tea.KeyF3)))
+	screen("viewer on a folder of hostile names", send(t, cursorTo(t, up, "src"), press(tea.KeyF3)))
 	selected := m
 	for range hostileNames {
 		selected = send(t, selected, press(tea.KeyInsert))
