@@ -31,6 +31,39 @@ The left pane, active, starts in the current directory. The right pane reopens i
 it was in when Twin last quit, or in the current directory if that one is gone (see
 [State](#state)).
 
+`twin --help` lists the options; `twin --version` prints the version. Any other argument is an
+error.
+
+### Changing the shell's directory on exit
+
+A program cannot change the directory of the shell that started it, so Twin comes with a small
+shell function, `tw`, that runs Twin and then changes to the directory the active pane was in
+when Twin ended. In the trash or in search results, that is the folder the pane came from. Add
+one line to your shell's startup file:
+
+```bash
+eval "$(twin --shell-init bash)"     # ~/.bashrc
+eval "$(twin --shell-init zsh)"      # ~/.zshrc
+twin --shell-init fish | source      # ~/.config/fish/config.fish
+```
+
+Then start Twin as `tw` (arguments are passed on). `tw` makes a temporary file with `mktemp`,
+runs `twin --cwd-file FILE`, reads the folder from the file as data (never as a command, so
+any folder name works, even one with a newline at the end), changes to it if it is an absolute
+path to a folder, removes the file and returns Twin's exit status. The function is the same
+fixed text every time; `twin --shell-init bash` prints it for you to read first. Your own
+aliases and functions (of `cat`, `rm`, `printf`, `test`, zsh global aliases) do not change what
+it runs, and in fish it calls your `cd`, so a wrapper such as zoxide's keeps working. If the
+shell itself is killed while Twin runs, the empty temporary file stays in `$TMPDIR`.
+
+`--cwd-file PATH` (or the environment variable `TWIN_CWD_FILE`, which must be an absolute path) is the part Twin does: when it
+ends, whether by Quit, by its terminal closing or by `kill`, it writes the folder into `PATH`,
+with no newline. The file must be new or empty: Twin creates it with mode 0600 if it is
+missing, and otherwise writes only into an empty regular file of your own with no other hard
+link, never through a symbolic link and without opening a FIFO or a device at all. Anything
+else it leaves alone, saying why on the terminal. If the write fails, the file is emptied again, so the shell stays where it was. Twin removes `TWIN_CWD_FILE` from what it
+passes on, so a program started from Twin does not write the file.
+
 ## The screen
 
 - **Panes.** Each pane shows its directory path in its top border (see

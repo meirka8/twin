@@ -591,17 +591,24 @@ func (p *pane) leaveCmd() tea.Cmd {
 	if !ok {
 		return nil
 	}
-	back := p.back
-	if back == "" {
-		back, _ = os.UserHomeDir() // Never was on the local filesystem
-	}
-	if back == "" {
-		back = "/"
-	}
+	back := p.backDir()
 	// Where it was entered from may be gone since: then its nearest ancestor that is left.
 	p.loadSeq++
 	p.pending, p.pendingSrc = p.loadSeq, out
 	return p.listCmd(p.loadSeq, out, back, "", true)
+}
+
+// backDir is the local directory leaving the pane's nestedSource goes to: pane.back, else
+// the home directory (the pane never was on the local filesystem), else "/".
+func (p *pane) backDir() string {
+	back := p.back
+	if back == "" {
+		back, _ = os.UserHomeDir()
+	}
+	if back == "" {
+		back = "/"
+	}
+	return back
 }
 
 // pageSize is how many entries the pane shows at once: its rows, times its columns in
