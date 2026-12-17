@@ -6,5 +6,5 @@
 │ go.mod                       15   2d ││ wrap, because it is wider than the   │
 │ notes.txt                   153   2d ││ pane it is shown in.                 │
 └──────────────────────────── 9 items ─┘└─ → /home/user/backup ────────────────┘
- notes.txt | -rw-r--r-- | user | 153 B | 2026-03-14 15:09:26
+ [h] Hex  [r] Raw  [w] Wrap  [Esc] Back
 1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Quick view (Ctrl+Q) and info (Ctrl+L), as in Total Commander: a display mode of the
@@ -95,6 +96,7 @@ type sidePanel struct {
 	key     panelKey    // What the content shown is of; the zero value before the first read
 	file    file        // The entry shown, as listed
 	quick   string      // Quick view's text, made safe to draw (see safePreview)
+	kind    previewKind // Quick view's document's kind; empty for a note in its place
 	info    entryInfo
 	diff    bool // Quick view shows the git diff of a changed file (d; see togglePanelDiff)
 	scrollY int  // First line shown
@@ -271,7 +273,7 @@ func (m *model) folderOptions(p *pane, req previewRequest) previewRequest {
 func (m *model) showQuick(f file, doc previewDoc) {
 	lines, placed := m.pictureLines(quickLines(doc, f), doc.image, m.panel.placed, m.panelTextWidth(), m.inactivePane().height)
 	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(lines, "\n")})
-	m.panel.sized, m.panel.placed = doc.sized, placed
+	m.panel.sized, m.panel.placed, m.panel.kind = doc.sized, placed, doc.kind
 }
 
 // applyPanel shows quick view's document, if it is still the one the panel asked for last
@@ -327,7 +329,7 @@ func (m *model) showRead(msg panelReadMsg) {
 		pn.scrollY = 0
 	}
 	pn.key, pn.file, pn.quick, pn.info, pn.lines, pn.sized = msg.key, msg.file, msg.quick, msg.info, nil, false
-	pn.placed = nil
+	pn.placed, pn.kind = nil, ""
 	*pn = pn.wrapped(m.panelTextWidth())
 }
 
@@ -369,7 +371,7 @@ func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 	case "end":
 		pn.scrollY = maxScroll
 	case "h":
-		if pn.mode != panelQuick {
+		if pn.mode != panelQuick || !m.panelViewer().hexable() {
 			cmd, _ := m.runKey(msg)
 			return cmd
 		}
@@ -397,4 +399,27 @@ func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	pn.scrollY = max(min(pn.scrollY, maxScroll), 0)
 	return nil
+}
+
+// panelViewer is quick view's document as a viewer of it, for the viewer keys' applies:
+// the file shown, its kind and the panel's toggles.
+func (m *model) panelViewer() previewModal {
+	pn := m.panel
+	return previewModal{source: pn.key.source, path: pn.file.Path, file: pn.file, hex: pn.hex, raw: pn.raw,
+		noWrap: pn.noWrap, kind: pn.kind, diff: pn.key.diff}
+}
+
+// panelHint is the status bar's line while the panel has the keyboard: in quick view the
+// viewer keys that apply to its document (viewerHint), in info none, and then Esc, which
+// gives the keyboard back. Empty while the panel does not have it.
+func (m *model) panelHint() string {
+	pn := m.panel
+	if pn.mode == panelOff || !pn.focused {
+		return ""
+	}
+	hint := "[Esc] Back"
+	if pn.mode == panelQuick && pn.key.ok {
+		hint = viewerHint(m, m.panelViewer(), "Back")
+	}
+	return m.styles.statusBar.Render(ansi.Truncate(hint, max(m.width-m.styles.statusBar.GetHorizontalFrameSize(), 0), "…"))
 }

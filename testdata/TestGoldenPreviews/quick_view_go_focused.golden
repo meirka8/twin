@@ -12,5 +12,5 @@
 │                                      ││                                      │
 │                                      ││                                      │
 └──────────────────────────── 3 items ─┘└─ → /home/user/other ─────────────────┘
- main.go | -rw-r--r-- | user | 156 B | 2026-03-14 15:09:26
+ [h] Hex  [r] Raw  [w] Wrap  [Esc] Back
 1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

@@ -170,19 +170,13 @@ func escapeAt(s string, i int) (end int, keep bool) {
 }
 
 // stripControls readies a file's text for a renderer (chroma, glamour) that writes escape
-// sequences of its own: it drops ESC, the C0 controls but tab and line feed, DEL, the C1
-// controls and invalid UTF-8, so that nothing in the file reaches the renderer's output as
-// a sequence. The output still goes through sgrOnly (see preview.go).
+// sequences of its own: every character safeText would not draw (ESC, the C0 controls but
+// tab and line feed, DEL, the C1 controls, invalid UTF-8, the bidirectional and other marks
+// unsafeRune names) becomes "?", as in plain text, and a CR before a line feed goes, as in
+// safePreview. So nothing in the file reaches the renderer's output as a sequence: "?" starts
+// none. The output still goes through sgrOnly (see preview.go).
 func stripControls(s string) string {
-	clean := func(r rune, size int) bool {
-		switch {
-		case r == '\t', r == '\n':
-			return true
-		case r == utf8.RuneError && size <= 1, r < 0x20, r >= 0x7f && r <= 0x9f:
-			return false
-		}
-		return true
-	}
+	clean := func(r rune, size int) bool { return r == '\t' || r == '\n' || !unsafeRune(r, size) }
 	i := 0
 	for i < len(s) {
 		r, size := utf8.DecodeRuneInString(s[i:])
@@ -198,12 +192,21 @@ func stripControls(s string) string {
 	b.WriteString(s[:i])
 	for i < len(s) {
 		r, size := utf8.DecodeRuneInString(s[i:])
-		if clean(r, size) {
+		switch {
+		case r == '\r' && i+1 < len(s) && s[i+1] == '\n':
+		case clean(r, size):
 			b.WriteString(s[i : i+size])
+		default:
+			b.WriteRune(unsafeStandIn)
 		}
 		i += size
 	}
 	return b.String()
+}
+
+// standsIn reports whether stripControls draws r, a code point, as "?".
+func standsIn(r rune) bool {
+	return r != '\t' && r != '\n' && unsafeRune(r, utf8.RuneLen(r))
 }
 
 // isSafe reports whether s has nothing safeText would change.

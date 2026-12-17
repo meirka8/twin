@@ -132,6 +132,7 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	screen("quick view of a tree of hostile names", send(t, cursorTo(t, tree, filepath.Base(base)), ctrlQ))
 	screen("viewer on a tree of hostile names", send(t, cursorTo(t, tree, filepath.Base(base)), press(tea.KeyF3)))
 	screen("viewer on a folder of hostile names", send(t, cursorTo(t, up, "src"), press(tea.KeyF3)))
+	screen("viewer on a hostile file", send(t, cursorTo(t, m, hostileNames[0]), press(tea.KeyF3)))
 	selected := m
 	for range hostileNames {
 		selected = send(t, selected, press(tea.KeyInsert))

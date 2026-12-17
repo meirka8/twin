@@ -447,9 +447,13 @@ func TestQuickViewHexOnFoldersAndEmptyFiles(t *testing.T) {
 	mkdirs(t, dir, "folder")
 	writeFiles(t, filepath.Join(dir, "folder"), "x", "inside")
 	writeFiles(t, dir, "", "empty")
+	writeFiles(t, dir, "data", "full")
 	m := newTestModel(t, dir, dir)
-	m = send(t, cursorTo(t, m, "empty"), ctrlQ)
-	m = send(t, send(t, m, press(tea.KeyTab)), key('h'))
+	m = send(t, cursorTo(t, m, "full"), ctrlQ)
+	m = send(t, send(t, m, press(tea.KeyTab)), key('h')) // Hex on, over a file it shows
+	m = send(t, m, press(tea.KeyEscape))
+	m = send(t, cursorTo(t, m, "empty"), press(tea.KeyTab))
+	m = send(t, m, key('h')) // Not for an empty file: hex stays on, nothing toggles
 	if got := panelText(m); !m.panel.hex || !strings.Contains(got, "(empty file)") {
 		t.Fatalf("empty file:\n%s", got)
 	}
@@ -512,6 +516,85 @@ func TestViewerHint(t *testing.T) {
 	m.notice = ""
 	if got := ansi.Strip(m.statusBarView()); strings.Contains(got, "Never") {
 		t.Fatalf("a key that does not apply: %q", got)
+	}
+}
+
+// The viewer says an empty file is empty, as quick view does, and h does nothing there: no
+// hint for it, no hex view.
+func TestViewerEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, "", "empty")
+	m := newTestModel(t, dir, dir)
+	m = send(t, cursorTo(t, m, "empty"), press(tea.KeyF3))
+	if got := viewed(m); got != "(empty file)" {
+		t.Fatalf("viewer %q", got)
+	}
+	if got := ansi.Strip(m.statusBarView()); strings.Contains(got, "[h]") {
+		t.Errorf("hint %q", got)
+	}
+	m = send(t, m, key('h'))
+	if p := top(m).(previewModal); p.hex || viewed(m) != "(empty file)" {
+		t.Errorf("h on an empty file: hex %v, %q", p.hex, viewed(m))
+	}
+}
+
+// The viewer's top border names the file, cut in the middle to fit, safe to draw; a box too
+// narrow keeps its plain line.
+func TestViewerTitle(t *testing.T) {
+	dir := t.TempDir()
+	long := "a-rather-long-name-of-a-file-\x1b]0;x\x07-that-goes-on.txt"
+	writeFiles(t, dir, "text", "notes.txt", long)
+	m := newTestModel(t, dir, dir)
+	m = send(t, cursorTo(t, m, "notes.txt"), press(tea.KeyF3))
+	w, h := m.activePane().boxSize()
+	top0 := func(m model) string {
+		first, _, _ := strings.Cut(ansi.Strip(top(m).paneView(&m, w, h)), "\n")
+		return first
+	}
+	if got := top0(m); !strings.HasPrefix(got, "╔═ notes.txt ═") || ansi.StringWidth(got) != w {
+		t.Errorf("title %q, %d cells of %d", got, ansi.StringWidth(got), w)
+	}
+	m = send(t, m, press(tea.KeyEscape))
+	m = send(t, cursorTo(t, m, long), press(tea.KeyF3))
+	got := top0(m)
+	if !strings.Contains(got, "…") || strings.ContainsRune(got, 0x1b) || !strings.Contains(got, ".txt ") || ansi.StringWidth(got) != w {
+		t.Errorf("long title %q", got)
+	}
+	m = send(t, m, tea.WindowSizeMsg{Width: 20, Height: 5})
+	w, h = m.activePane().boxSize()
+	if got := top(m).paneView(&m, w, h); ansi.StringWidth(strings.Split(ansi.Strip(got), "\n")[0]) != w {
+		t.Errorf("tiny: %q", got)
+	}
+}
+
+// While quick view has the keyboard, the status line shows the viewer keys that apply to
+// its document, with Esc as Back; info shows Esc alone.
+func TestQuickViewHint(t *testing.T) {
+	m := fixtureModel(t)
+	m = send(t, cursorTo(t, m, "notes.txt"), ctrlQ)
+	if got := ansi.Strip(m.statusBarView()); strings.Contains(got, "[Esc]") {
+		t.Fatalf("hint without the keyboard: %q", got)
+	}
+	m = send(t, m, press(tea.KeyTab))
+	if got := ansi.Strip(m.statusBarView()); !strings.Contains(got, "[h] Hex  [r] Raw  [w] Wrap  [Esc] Back") {
+		t.Fatalf("hint %q", got)
+	}
+	m = send(t, m, key('h'))
+	if got := ansi.Strip(m.statusBarView()); !strings.Contains(got, "[h] Hex  [Esc] Back") || strings.Contains(got, "[r]") {
+		t.Fatalf("hex hint %q", got)
+	}
+	m.notice = "a notice"
+	if got := ansi.Strip(m.statusBarView()); !strings.Contains(got, "a notice") {
+		t.Fatalf("notice %q", got)
+	}
+	m.notice = ""
+	m = send(t, m, ctrlL)
+	if got := ansi.Strip(m.statusBarView()); strings.TrimSpace(got) != "[Esc] Back" {
+		t.Fatalf("info hint %q", got)
+	}
+	m = send(t, m, press(tea.KeyEscape))
+	if got := ansi.Strip(m.statusBarView()); strings.Contains(got, "[Esc]") {
+		t.Fatalf("hint after Esc: %q", got)
 	}
 }
 

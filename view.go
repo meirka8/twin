@@ -202,7 +202,8 @@ type hinter interface {
 
 // statusBarView shows the line of the modal on top, if it has one: a question from a modal
 // lower down is not shown, since its keys would not reach it. Then a toast or a notice, then
-// the top modal's hint (hinter), and last the entry under the cursor.
+// the top modal's hint (hinter) or, with no modal, the panel's while it has the keyboard
+// (panelHint), and last the entry under the cursor.
 func (m model) statusBarView() string {
 	if n := len(m.modals); n > 0 {
 		if s := m.modals[n-1].statusView(&m); s != "" {
@@ -223,6 +224,11 @@ func (m model) statusBarView() string {
 			if s := h.hintLine(&m); s != "" {
 				return s
 			}
+		}
+	}
+	if len(m.modals) == 0 {
+		if s := m.panelHint(); s != "" {
+			return s // The panel has the keyboard
 		}
 	}
 

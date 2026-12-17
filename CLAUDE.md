@@ -126,7 +126,7 @@ responsibility rather than by feature:
   under way, and `previewDoneMsg.applyPanel` installs the document. `folderSummary` lists a folder. `togglePanel` switches the mode, `switchPane`
   (Tab) moves the keyboard to the panel (`focused`), where `panelKeyPress` scrolls and Esc gives it
   back and any other key runs its action. The hidden pane is untouched and stays live, so Copy and
-  Move still go to its directory.
+  Move still go to its directory. While the panel has the keyboard the status line is its key hint (`m.panelHint`, from the viewer keys that apply to `m.panelViewer()`; `sidePanel.kind` is the kind shown).
 - `preview.go` — the preview pipeline under F3 and quick view (the header comment has the rules).
   Previewers register in `init`: `registerPreviewer(kind, p)`, `registerExts`, `registerMIMEs`
   (a duplicate panics; the header says which later step owns which extension, MIME type and

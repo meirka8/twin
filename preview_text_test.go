@@ -148,16 +148,33 @@ func TestHighlightLimits(t *testing.T) {
 		"/big.json":  "[" + strings.Repeat("1,", jsonLimit/2) + "1]",
 		"/mid.json":  "[" + strings.Repeat("1,", highlightLimit/2) + "1]", // Within jsonLimit; too long to lay out or colour
 		"/big.md":    strings.Repeat("# x\n", markdownLimit/4+1),
+		"/huge.md":   strings.Repeat("# x\n", highlightLimit/4+1),
 		"/short.go":  "package main\nvar s = \"" + strings.Repeat("é", highlightLineLimit-20) + "\"\n",
 		"/binary.go": "package main\x00\xff",
 	}}
-	for _, path := range []string{"/big.go", "/big.json", "/big.md"} {
-		s := stages(t, src, path, colourStyles(), previewOptions{}, 60)
-		if len(s) != 1 || !s[0].doc.partial || s[0].doc.note == "" || strings.Contains(s[0].doc.text(), "\x1b") {
-			t.Errorf("%s: %d stages, partial %v, note %q", path, len(s), s[0].doc.partial, s[0].doc.note)
+	// The start of a file over the limit is highlighted, in whole lines, and told as partial.
+	s := stages(t, src, "/big.go", colourStyles(), previewOptions{}, 60)
+	doc := s[len(s)-1].doc
+	if len(s) != 2 || !doc.partial || doc.note != "the first 511 KB" || !strings.Contains(doc.text(), "\x1b[") {
+		t.Errorf("big.go: %d stages, partial %v, note %q", len(s), doc.partial, doc.note)
+	}
+	if n := len(doc.lines); n != highlightLimit/len("x := 1\n") || plainText(doc) != strings.TrimSuffix(strings.Repeat("x := 1\n", n), "\n") {
+		t.Errorf("big.go: %d lines, the last %q", n, doc.lines[n-1])
+	}
+	// One line over the limit: cut, and too long to highlight.
+	s = stages(t, src, "/big.json", colourStyles(), previewOptions{}, 60)
+	if len(s) != 1 || !s[0].doc.partial || s[0].doc.note == "" || s[0].doc.lines[0] != "--- Not highlighted: a line is too long ---" {
+		t.Errorf("big.json: %d stages, partial %v, note %q, %.40q", len(s), s[0].doc.partial, s[0].doc.note, s[0].doc.text())
+	}
+	// Markdown over markdownLimit is its source, highlighted, under a notice; past
+	// highlightLimit its start.
+	for _, path := range []string{"/big.md", "/huge.md"} {
+		doc := last(t, src, path, colourStyles(), previewOptions{})
+		if doc.kind != syntaxKind || doc.lines[0] != "--- Not rendered: too large ---" || doc.partial != (path == "/huge.md") {
+			t.Errorf("%s: %s, partial %v, %.60q", path, doc.kind, doc.partial, doc.text())
 		}
 	}
-	s := stages(t, src, "/mid.json", colourStyles(), previewOptions{}, 60)
+	s = stages(t, src, "/mid.json", colourStyles(), previewOptions{}, 60)
 	if len(s) != 1 || s[0].doc.partial || s[0].doc.lines[0] != "--- Not highlighted: too large ---" || !strings.HasPrefix(s[0].doc.lines[1], "[1,1,") {
 		t.Errorf("mid.json: %d stages, %.40q", len(s), s[0].doc.text())
 	}
@@ -722,5 +739,21 @@ func TestHighlightPanicReported(t *testing.T) {
 	}
 	if _, ok := r.lookup(req); ok {
 		t.Error("cached")
+	}
+}
+
+// A head is cut back to its last whole line only when that drops no more than a long line:
+// a licence line before a minified bundle keeps the bundle, shown plain.
+func TestHeadLines(t *testing.T) {
+	short := "a\nb\nc"
+	if got := string(headLines([]byte(short), 4)); got != "a\nb" {
+		t.Errorf("short: %q", got)
+	}
+	bundle := []byte("/*! licence */\n" + strings.Repeat("y", highlightLimit))
+	if got := headLines(bundle, highlightLimit); len(got) != highlightLimit {
+		t.Errorf("bundle: %d bytes kept, want %d", len(got), highlightLimit)
+	}
+	if got := headLines([]byte(strings.Repeat("z", 100)), 10); len(got) != 10 {
+		t.Errorf("no line feed: %d bytes", len(got))
 	}
 }
