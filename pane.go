@@ -76,6 +76,9 @@ type pane struct {
 	back string
 	// history is the pane's Back and Forward list; see history.go.
 	history dirHistory
+	// sizing is the sizes of the folders counted (Space, Size All Folders) and the walk
+	// counting them; see dirsize.go.
+	sizing dirSizing
 }
 
 // newPane returns an empty pane on dir of src; loadDirectoryCmd fills it.
@@ -174,6 +177,7 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 			if note := p.hiddenFocus(msg.focusPath); note != "" {
 				cmds = append(cmds, m.notify(note)) // A new folder, say, that the filter hides
 			}
+			cmds = append(cmds, p.sizeNext()) // The folder being counted may have gone
 		}
 		switch {
 		case replaced:
@@ -312,6 +316,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		msg.dirID.known() && p.dirID.known() && !msg.dirID.same(p.dirID)
 	switch {
 	case replaced:
+		p.dropSizes()
 		p.selectionLost = len(p.selected) > 0
 		p.selected = make(map[string]fileID)
 		p.git, p.gitRoot, p.gitMarks = nil, "", nil
@@ -324,6 +329,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		}
 		p.selected = make(map[string]fileID)
 		p.selectionLost = false
+		p.dropSizes() // Folders of another directory: their walk ends
 		// The header keeps the branch while the pane stays in its repository, until the
 		// status of the new directory comes; the marks were the old directory's.
 		if p.gitRoot != "" && (msg.source != p.source || !insideDir(msg.path, p.gitRoot)) {
@@ -341,6 +347,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 	case !msg.listed:
 		p.selectionLost = p.selectionLost || len(p.selected) > 0
 		p.selected = make(map[string]fileID)
+		p.dropSizes()
 	default:
 		if f, ok := p.cursorFile(); ok && focus == "" {
 			focus = f.Path
@@ -355,6 +362,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 	p.countItems()
 	p.dirID = msg.dirID
 	p.free, p.freeKnown = msg.free, msg.freeKnown
+	p.keepSizes() // Only the folders that are still the ones counted keep their sizes
 	if len(p.selected) > 0 {
 		listed := make(map[string]file, len(p.all))
 		for _, f := range p.all {

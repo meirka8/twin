@@ -220,27 +220,46 @@ func (p pane) gitSpans(st *styles) (full, short []span) {
 }
 
 // footer is the text of the pane's bottom border, fitted to inner cells: the selection
-// with the size of its files (and how many selected entries are hidden), and how many
+// with the size of its files and of its folders counted (see dirsize.go; "≥" while a
+// selected folder is not counted, waiting, being counted, or could not be counted whole;
+// a file hard-linked into two selected folders counts twice), and how many selected entries
+// are hidden, and how many
 // entries the directory has (how many of them are shown, when some are hidden). As the pane
 // narrows, the count goes first, then the size, then the selection.
 func (p pane) footer(st *styles, inner int) borderText {
 	var sel, size, items []span
-	n, bytes, files := 0, int64(0), 0
+	n, bytes, sized := 0, int64(0), 0 // sized: entries with a size
+	partial, over := false, false
 	if len(p.selected) > 0 { // Otherwise there is nothing to walk the listing for
 		for _, f := range p.selectedFiles() {
 			n++
-			if !f.IsDir {
-				bytes += f.Size
-				files++
+			if f.IsSymlink && f.IsDir { // The link itself, as a copy takes it: its size is its target's text
+				bytes = saturatingAdd(bytes, int64(len(f.LinkTarget)))
+				sized++
+				continue
 			}
+			if !f.IsDir {
+				bytes = saturatingAdd(bytes, f.Size)
+				sized++
+				continue
+			}
+			ds, ok := p.sizing.sizes[f.Path]
+			if !ok || ds.state == sizeFailed {
+				partial = true // A folder not counted: the total is less than it holds
+				continue
+			}
+			bytes = saturatingAdd(bytes, ds.bytes)
+			sized++
+			partial = partial || ds.partial || ds.state != sizeDone
+			over = over || ds.over
 		}
 	}
 	if hidden := p.hiddenSelected(); hidden > 0 {
 		sel = []span{{fmt.Sprintf("%d selected", n), st.selectCount}, {fmt.Sprintf("+%d hidden", hidden), st.borderNote}}
 	} else if n > 0 {
 		sel = []span{{fmt.Sprintf("%d selected", n), st.selectCount}}
-		if files > 0 {
-			size = []span{{"·", st.borderNote}, {formatBytes(bytes), st.borderNote}}
+		if sized > 0 {
+			size = []span{{"·", st.borderNote}, {sizeMark(partial, over) + formatBytes(bytes), st.borderNote}}
 		}
 	}
 	items = []span{{plural(p.itemCount, "item"), st.borderNote}}
