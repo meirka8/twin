@@ -199,7 +199,21 @@ responsibility rather than by feature:
   in Twin's terminal through `execProcess` (`tea.ExecProcess`; tests stub it and the default
   panics, so a test that forgets to stub it fails) and ends in `programExitedMsg`, which
   rereads both panes. Paths go to the program absolute and without `--` (`checkAbsolute`).
-  `new_file` creates the file with `O_EXCL`, so nothing is replaced.
+  `new_file` creates the file with `O_EXCL`, so nothing is replaced. `runShown(what, argv, dir, env,
+  ..., shown)` is `runInTerminal` with an environment (nil: Twin's) for the user menu;
+  `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
+  status is only logged, with no toast.
+- `menu.go` — the user menu (F2; the header comment has the rules). `menuEntry` is a `[[menu]]`
+  entry, checked by `checkMenu` (errors read `menu[N]`). `parseMenuCommand` splits a command into
+  text and placeholders with a quote-state scan and, for a command with a placeholder, refuses
+  `menuRefused` / `menuRefusedWords` (`refusedIn`): defence in depth, not the protection.
+  `expandMenuCommand` writes `"${N}"` references for each placeholder occurrence and returns the
+  values, which never enter the command text; `menuArgv` makes `/bin/sh -c` of it, under the
+  constant `menuPauseScript` when pausing. `menuName` always puts `./` before a name; `menuEnv`
+  drops `CDPATH`. `menuApplies` is the `when` and placeholder check; `runMenuEntry` takes the
+  values from the pane and, with `confirm`, asks through an armed `confirmModal` (`keyGuard`);
+  `menuRunCmd` checks `dirID` and `unchanged` right before running through `runShown`.
+- `modal_menu.go` — `menuModal`, the F2 list of the entries that apply, a `paneView`.
 - `open.go` — Enter on a file. `openRule` is one `[[open]]` entry of the config, checked by
   `checkOpenRules` (errors read `open[N]`); `pickOpener` returns the first rule matching by name
   and by `detectMIME` (gabriel-vasile/mimetype on the first 3 KiB, read lazily); `argv` puts the
@@ -428,7 +442,7 @@ responsibility rather than by feature:
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
 - `config.go` — `config.toml` (sections `[keys]`, `[theme]` and `[panes]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
-  it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`. `config.actions()` applies its
+  it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
   could match: names come from `keyNames`, built from Bubble Tea's own, and a keypad name

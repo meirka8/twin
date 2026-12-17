@@ -21,4 +21,4 @@
  ✗ copy 1/3 → /mnt/full  2 errors — Alt+J
  ✓ copy 1/1 → ~/backup   done
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
-1Help         3View         4Edit        5Copy        6Move        7MkDir       8Trash       9Palette     10Quit
+1Help       2Menu       3View       4Edit       5Copy       6Move       7MkDir      8Trash      9Palette    10Quit

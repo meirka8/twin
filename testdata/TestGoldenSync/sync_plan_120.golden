@@ -27,4 +27,4 @@
 │ [←/→] Direction  [s] Skip  [d] Trash  [Space] Default  [1-3] Show  [c] Contents  [Enter] Run  [Esc] Close            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  Synchronize: ←/→ choose the way, Enter runs, Esc closes
-1Help         3View         4Edit        5Copy        6Move        7MkDir       8Trash       9Palette     10Quit
+1Help       2Menu       3View       4Edit       5Copy       6Move       7MkDir      8Trash      9Palette    10Quit

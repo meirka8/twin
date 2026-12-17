@@ -21,4 +21,4 @@
 │ [←/→] Way [s]kip [d] Trash [1-3] Show [c]ontents [Enter] Run                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  Synchronize: ←/→ choose the way, Enter runs, Esc closes
-1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

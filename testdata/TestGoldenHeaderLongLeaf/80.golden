@@ -3,4 +3,4 @@
 │ main.go                       0   2d ││ main.go                       0   2d │
 └───────────────────────────── 1 item ─┘└───────────────────────────── 1 item ─┘
  .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
-1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

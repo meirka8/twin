@@ -21,4 +21,4 @@
 │ Enter rename  Esc cancel             ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 7 items ─┘
  notes.txt | -rw-r--r-- | user | 1 B | 2026-03-14 15:09:26
-1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

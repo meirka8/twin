@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -231,6 +232,30 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		}
 		screen("tab strip with "+name, tabbed)
 	}
+
+	// The user menu names what it acts on, and so does its question; its entries' titles
+	// come from the config. None of it runs: the question is never answered.
+	stubExec(t, func(*exec.Cmd) error { t.Error("a command ran"); return nil })
+	m.cfg.Menu = []menuEntry{
+		{Title: "title\x1b]0;pwned\x07\u202e", Key: "c", Command: "cat %f", Confirm: true},
+		{Title: "all\x1b[2J", Key: "\u202e", Command: "ls %s", Confirm: true},
+	}
+	unselected := m
+	unselected.leftPane.selected = map[string]fileID{} // m shares its selection with selected's
+	for _, name := range hostileNames {
+		menu := send(t, cursorTo(t, unselected, name), menuKey)
+		if _, ok := top(menu).(menuModal); !ok {
+			t.Fatalf("no user menu, top %T, log %v", top(menu), menu.errLog)
+		}
+		screen("user menu on "+name, menu)
+		screen("user menu question for "+name, send(t, menu, press(tea.KeyEnter)))
+	}
+	selected.cfg.Menu = m.cfg.Menu
+	question := send(t, send(t, selected, menuKey), key('\u202e'))
+	if _, ok := top(question).(confirmModal); !ok {
+		t.Errorf("no question for a selection, top %T", top(question))
+	}
+	screen("user menu question for a selection", question)
 }
 
 // Drawing a name safely never changes it: operations act on the real file.

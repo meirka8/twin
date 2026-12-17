@@ -196,6 +196,7 @@ action as in the last column.
 | | | Select the entries shown whose names the other pane has too | `select_same` |
 | `Shift+F2` | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
 | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
+| | `F2` | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
@@ -978,6 +979,96 @@ that is taken, also by a broken symlink or by a file that appears while the prom
 refused. There is no Alt alias, because some terminals (the Linux console) do not send Shift+F4.
 Bind it with `new_file = ["..."]` in `[keys]`, or use the command palette.
 
+### User menu
+
+F2 opens a menu of shell commands from the `[[menu]]` entries of the config (see
+[Menu entries](#menu-entries)), in place of the active pane. Only the entries that apply to the
+entry under the cursor or the selection are listed, as they were when the menu opened. The panel
+says what they act on (a name, or `3 selected`).
+
+| Key | Does |
+| --- | --- |
+| Up, Down, Home, End, PgUp, PgDn | move the cursor |
+| Enter | run the entry under the cursor |
+| an entry's `key` | run that entry at once |
+| Esc, F2 | close the menu |
+
+The command runs as `/bin/sh -c` in the active pane's folder, in Twin's terminal, with Twin
+suspended meanwhile and without `CDPATH` in its environment. Both panes are read again when it
+ends. It needs the active pane to be on the local filesystem, and `%D` the other pane too. Right
+before it runs, Twin checks that the folder and the files it is given are still the ones that
+were listed, and refuses otherwise.
+
+With `pause = true` (the default) the output stays on the screen and Twin waits for Enter,
+saying `Press Enter to return to Twin`, or `Exit status N. Press Enter to return to Twin` when
+the command failed. Ctrl+C stops the command but not the wait, so its output stays on the screen
+until Enter. A failure is then written to the error log without a toast, since you have
+seen it. With `pause = false` Twin returns at once and a failure is reported as a toast, as for
+the editor.
+
+#### Placeholders
+
+| Placeholder | Stands for |
+| --- | --- |
+| `%f` | the name of the file or folder under the cursor, as `./name` |
+| `%F` | its absolute path |
+| `%s` | the names of the selected entries as `./name`, or of the entry under the cursor |
+| `%S` | the absolute paths of the same |
+| `%d` | the active pane's folder |
+| `%D` | the other pane's folder |
+| `%%` | a percent sign |
+
+Any other `%` is an error. Names get `./` in front so that a program never takes `-rf` for an
+option, `host:path` for a remote file, or a name for something in `$CDPATH` or `$PATH`.
+Hidden or filtered entries that are selected are not given to `%s` and `%S`; Twin says how many
+were left out. `..` is never a file or a target. `%s` with too many names for one command is
+refused with "select fewer".
+
+A name never becomes part of the command text. Each placeholder is replaced by references to
+the shell's positional parameters (`"${1}" "${2}"` ...) and the values go to `sh` as arguments of
+their own. So a file called `$(touch pwned)` is only the value of a parameter, which the shell
+expands once and does not read as code. For that to hold, write a placeholder bare: not inside
+quotes, `${...}`, a comment, or right after a `\` or a `$`. Twin refuses a command that does
+otherwise.
+
+```toml
+[[menu]]
+title = "Archive"
+key = "a"
+command = "tar czf %D/archive.tar.gz %s"     # the selection, into the other pane's folder
+confirm = true
+
+[[menu]]
+title = "Convert"
+key = "c"
+command = "myscript %s"
+when = "*.png"
+```
+
+#### Staying safe with names
+
+The names reach the command as values, but the command can still turn a value into code if it
+asks to. Keep these rules:
+
+- Keep every variable that holds a name quoted: `"$f"`, in loops too (`for f in %s; do rm "$f"; done`
+  is fine, `for f in %s; do rm $f; done` is not).
+- Never use such a variable inside `${...}`, in arithmetic or as an indirection (`${!x}`).
+- Never hand one to `sh -c`, `ssh`, `watch` or `xargs` without `-0`, nor put it in a
+  here-document that a shell reads.
+- For anything more than a line, write a script that takes its names as `"$@"` and call it as
+  `myscript %s`.
+
+As defence in depth, a command that has a placeholder is refused when it has: a backslash before a
+newline, `((`, `$[`, `[[`, `${!`, a `@P}` prompt expansion, a `$'...'` or `$"..."` quote (a `$`
+that ends a pattern, as in `grep 'foo$' %f`, is fine), a here-document (`<<`, whose body would
+show `"${1}"` as text when its word is quoted) or a here-string (`<<<`), `printf`, `test` or `[`
+with `-v`, an assignment of a placeholder (`X=%f`, `env X=%f`), a `[` earlier in the
+placeholder's word, or any of the words `eval`, `trap`, `alias`, `let`, `declare`, `typeset`,
+`local`, `readonly`, `export`, `read`, `unset` and `compgen`, also inside backquotes. These words
+are refused anywhere in the command, even as a plain argument: `mv %s export` is refused too,
+the price of not telling a command from its arguments. The error suggests a script. This list is
+not the protection (the argument passing is), and it cannot catch everything.
+
 ### New folder
 
 Alt+N (F7) asks for a name in the status bar. Enter creates the folder in the active pane's
@@ -1246,6 +1337,38 @@ code. Pass the path as an argument instead, where the shell reads it as data:
 match = "*.pdf"
 command = ["sh", "-c", "prog \"$1\"", "sh", "{}"]
 ```
+
+#### Menu entries
+
+`[[menu]]` entries make up the [user menu](#user-menu) (F2). Each is a table, and the order is
+the order in the menu:
+
+```toml
+[[menu]]
+title = "Compress"
+key = "c"
+command = "tar czf %f.tar.gz %s"
+confirm = true
+when = "selection"
+pause = false
+```
+
+- `title` is the text in the menu. Required.
+- `key` is one printable character that runs the entry from the menu. Optional; each key may be
+  used once.
+- `command` is the shell command, with the [placeholders](#placeholders). Required.
+- `confirm` asks "Run <title> on <what>?" before it runs. Default `false`. The question ignores a
+  key typed at once, as the other dialogs do.
+- `when` limits where the entry is listed: `file` (the cursor is on a file), `dir` (on a
+  folder), `selection` (something is selected), or a pattern for the name under the cursor, which
+  ignores case (`*.png` takes `A.PNG`) and has no `/`. With `%s` or `%S` every entry they give
+  must match the pattern. To match a file literally named `file`, write `[f]ile`. Without `when`
+  the entry is listed whenever its placeholders have something to stand for: `%f` and `%F` need an
+  entry under the cursor, `%s` and `%S` a selection or one.
+- `pause` is `true` by default; see [User menu](#user-menu).
+- A mistake (an empty title or command, a key that is not one character or is used twice, a
+  command the placeholder rules refuse, an invalid `when`) is reported as `menu[N]`, N counting
+  from 1, and the whole file is then ignored.
 
 ## Theme
 

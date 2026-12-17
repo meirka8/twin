@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -139,10 +140,19 @@ type programExitedMsg struct {
 	ran    bool
 	paneID int    // The pane to put the cursor on focus, or noPane
 	focus  string // A path, or "" for where the cursor is
+	// shown: the program's exit status was shown in the terminal already (the user menu's
+	// pause), so a failing status goes to the log without a toast.
+	shown bool
 }
 
 func (msg programExitedMsg) apply(m *model) tea.Cmd {
-	cmds := []tea.Cmd{m.reportError(msg.err)}
+	var exit *exec.ExitError
+	cmds := []tea.Cmd{}
+	if msg.shown && errors.As(msg.err, &exit) {
+		m.logNotice(msg.err.Error())
+	} else {
+		cmds = append(cmds, m.reportError(msg.err))
+	}
 	if msg.ran {
 		for _, p := range m.panes() {
 			focus := ""
@@ -160,16 +170,34 @@ func (msg programExitedMsg) apply(m *model) tea.Cmd {
 // since finding the program reads the disk. The arguments go to the program as they are,
 // never through a shell.
 func runInTerminal(what string, argv []string, dir string, paneID int, focus string) tea.Msg {
+	return runWith(what, argv, dir, paneID, focus, runOptions{})
+}
+
+// runOptions are what runWith may change about how a program runs in Twin's terminal.
+type runOptions struct {
+	env   []string // The program's environment; nil for Twin's
+	shown bool     // It shows its own exit status before it returns (see programExitedMsg.shown)
+	// tooBig, if set, is what a failure to start for too long an argument list (E2BIG)
+	// says, after what.
+	tooBig string
+}
+
+// runWith is runInTerminal with opts.
+func runWith(what string, argv []string, dir string, paneID int, focus string, opts runOptions) tea.Msg {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Dir = dir
+	c.Env = opts.env
 	if c.Err != nil { // Not found: nothing to suspend Twin for
 		return programExitedMsg{err: fmt.Errorf("%s: %w", what, c.Err), paneID: paneID}
 	}
 	return execProcess(c, func(err error) tea.Msg {
-		if err != nil {
+		switch {
+		case errors.Is(err, syscall.E2BIG) && opts.tooBig != "":
+			err = fmt.Errorf("%s: %s (%w)", what, opts.tooBig, err)
+		case err != nil:
 			err = fmt.Errorf("%s: %s: %w", what, argv[0], err)
 		}
-		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus}
+		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus, shown: opts.shown}
 	})()
 }
 
