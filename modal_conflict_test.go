@@ -599,12 +599,13 @@ func overwritten(t *testing.T, dir string) int {
 }
 
 // The dialog comes up by itself, once the batch is checked: for surfaceDelay after, no key
-// answers it, whatever it is; and after each answer a key counts only keyGap after the one
-// before it.
+// that acts answers it; and after each answer a key counts only keyGap after the one before
+// it. Skipping and cancelling act on nothing, and are never held back (see
+// TestConflictDialogTakesSafeKeysAtOnce).
 func TestConflictDialogIgnoresEarlyKeys(t *testing.T) {
 	m, now, dstDir := guardedConflicts(t, 2)
 	left := func() int { return len(top(m).(conflictModal).conflicts) }
-	for _, k := range []tea.Msg{key('y'), key('o'), key('O'), key('U'), key('s'), key('r'), press(tea.KeyTab), press(tea.KeyEnter), press(tea.KeyEscape)} {
+	for _, k := range []tea.Msg{key('y'), key('o'), key('O'), key('U'), key('r'), press(tea.KeyTab)} {
 		*now = now.Add(50 * time.Millisecond) // Still within surfaceDelay at the last one
 		m = send(t, m, k)
 		if c, ok := top(m).(conflictModal); !ok || len(c.conflicts) != 2 || c.renaming || c.all {
@@ -975,8 +976,8 @@ func TestConflictDialogRearmsAfterARefusal(t *testing.T) {
 		t.Fatalf("%d conflicts left", conflictsLeft())
 	}
 	now = now.Add(300 * time.Millisecond)
-	m = send(t, m, key('s')) // Typed on: not an answer to notes yet
-	if conflictsLeft() != 2 {
+	m = send(t, m, key('r')) // Typed on: not an answer to notes yet
+	if conflictsLeft() != 2 || top(m).(conflictModal).renaming {
 		t.Fatal("a key right after the note answered")
 	}
 	now = now.Add(time.Second)
@@ -994,8 +995,8 @@ func TestConflictDialogRearmsAfterARefusal(t *testing.T) {
 		t.Fatal("z was not refused")
 	}
 	now = now.Add(300 * time.Millisecond)
-	m = send(t, m, press(tea.KeyEscape)) // Typed on: ignored, the field stays
-	if c := top(m).(conflictModal); !c.renaming {
+	m = send(t, m, key('q')) // Typed on: ignored, the field stays as it is
+	if c := top(m).(conflictModal); !c.renaming || c.input.Value() != "z" {
 		t.Fatal("a key right after the refusal was taken")
 	}
 	now = now.Add(time.Second)
@@ -1009,4 +1010,36 @@ func TestConflictDialogRearmsAfterARefusal(t *testing.T) {
 		t.Fatalf("%T still open", top(m))
 	}
 	equalContents(t, "destination", dirContents(t, dstDir), map[string]string{"a": "old a", "notes/": "", "z": "old z"})
+}
+
+// Esc and the skip keys change nothing on disk, so the guard never holds them back: a
+// "no" pressed right after a stray key always counts.
+func TestConflictDialogTakesSafeKeysAtOnce(t *testing.T) {
+	t.Run("esc", func(t *testing.T) {
+		m, now, dstDir := guardedConflicts(t, 2)
+		m = send(t, m, key('x')) // Stray, within the quiet spell
+		*now = now.Add(50 * time.Millisecond)
+		m = send(t, m, press(tea.KeyEscape))
+		if top(m) != nil || overwritten(t, dstDir) != 0 {
+			t.Fatalf("%T open, %d overwritten", top(m), overwritten(t, dstDir))
+		}
+	})
+	t.Run("skip", func(t *testing.T) {
+		m, now, dstDir := guardedConflicts(t, 2)
+		m = send(t, m, key('x'))
+		*now = now.Add(50 * time.Millisecond)
+		m = send(t, m, key('s'))
+		if c, ok := top(m).(conflictModal); !ok || len(c.conflicts) != 1 {
+			t.Fatalf("s not taken: %#v", top(m))
+		}
+		m = send(t, m, key('o')) // Acting, too soon: held back
+		if c, ok := top(m).(conflictModal); !ok || len(c.conflicts) != 1 || overwritten(t, dstDir) != 0 {
+			t.Fatalf("o taken at once: %#v", top(m))
+		}
+	})
+	for k, choice := range conflictKeys {
+		if (choice == chooseSkip) != slices.Contains(conflictSkipKeys, k) {
+			t.Errorf("%s: skip keys out of step with conflictKeys", k)
+		}
+	}
 }

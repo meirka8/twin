@@ -386,8 +386,8 @@ func TestUndoCancelled(t *testing.T) {
 
 	_, dir, m := trashFixture(t, "c", "e")
 	m = send(t, selectAll(m), trashKey)
-	n, err := restoreItems(ctx, lastTrashed(m), noProgress{})
-	if n != 0 || !isCancel(err) || err.Error() != "undo cancelled: 2 of 2 items not restored" {
+	out := restoreItems(ctx, lastTrashed(m), "", "undo", noProgress{})
+	if n, err := out.restored, out.err; n != 0 || !isCancel(err) || err.Error() != "undo cancelled: 2 of 2 items not restored" {
 		t.Fatalf("restored %d, %v", n, err)
 	}
 	assertGone(t, filepath.Join(dir, "c"))

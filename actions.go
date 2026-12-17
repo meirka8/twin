@@ -52,6 +52,8 @@ func defaultActions() []action {
 		{name: "trash", title: "Trash", help: fmt.Sprintf("Move to the trash; asks first for more than %d items", trashAskAbove), group: groupFiles, keys: []string{"alt+d", "f8", "delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).trashTargets},
 		{name: "delete_permanently", title: "Delete", help: "Delete permanently, after asking", group: groupFiles, keys: []string{"shift+f8", "shift+delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).deleteTargets},
 		{name: "undo", title: "Undo", help: "Undo the last move, trash or new folder, after asking", group: groupFiles, keys: []string{"ctrl+z"}, run: (*model).undoLast},
+		{name: "restore", title: "Restore", help: "In the trash: put the items back where they were", group: groupFiles, keys: []string{"alt+z"}, enabled: inTrashPane, needs: "items in the trash pane", run: (*model).restoreTargets},
+		{name: "empty_trash", title: "Empty Trash", help: "Delete everything in the trash for good, after asking", group: groupFiles, run: (*model).emptyTrash},
 		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", group: groupFiles, keys: []string{"alt+p"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).copyPath},
 		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", group: groupFiles, keys: []string{"insert"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).toggleSelection},
 		{name: "favorites", title: "Favorites", help: "Favorites and drives", group: groupPlaces, keys: []string{"alt+f"}, run: (*model).openFavorites},
@@ -223,13 +225,16 @@ func (m *model) preview() tea.Cmd {
 // transfer copies or moves the targets of the active pane to the other one.
 func (m *model) transfer(move bool) tea.Cmd {
 	p, dst := m.activePane(), m.inactivePane()
-	if err := localOnly(transferAction(move), p.source, dst.source); err != nil {
+	if err := transferSources(move, p.source, dst.source); err != nil {
 		return m.reportError(err)
 	}
 	if err := p.checkSelection(transferAction(move)); err != nil {
 		return m.reportError(err)
 	}
 	files := p.targets()
+	if err := uniqueNames(transferAction(move), files); err != nil {
+		return m.reportError(err) // Possible in the trash, whose items keep their own names
+	}
 	p.selected = make(map[string]fileID) // Clear selection
 	return planTransferCmd(p.source, files, dst.source, dst.path, move)
 }
@@ -260,6 +265,9 @@ const trashAskAbove = 100
 // undone from the trash. Only a batch of more than trashAskAbove items asks first.
 func (m *model) trashTargets() tea.Cmd {
 	p := m.activePane()
+	if isTrash(p.source) {
+		return m.notify(alreadyInTrash(m))
+	}
 	if err := localOnly("Trash", p.source); err != nil {
 		return m.reportError(err)
 	}
@@ -281,6 +289,9 @@ func (m *model) trashTargets() tea.Cmd {
 // deleteTargets deletes the targets of the active pane for good, as a job, after asking.
 func (m *model) deleteTargets() tea.Cmd {
 	p := m.activePane()
+	if isTrash(p.source) {
+		return m.deleteFromTrash()
+	}
 	if err := localOnly("Delete", p.source); err != nil {
 		return m.reportError(err)
 	}

@@ -18,7 +18,7 @@ func TestActionsAreComplete(t *testing.T) {
 	names := make(map[string]bool)
 	keys := make(map[string]string) // Key -> the action it runs
 	for _, a := range defaultActions() {
-		if a.name == "" || a.title == "" || a.help == "" || len(a.keys) == 0 || a.run == nil {
+		if a.name == "" || a.title == "" || a.help == "" || (len(a.keys) == 0) != slices.Contains(paletteOnly, a.name) || a.run == nil {
 			t.Errorf("%q lacks a name, title, help line, key or run function", a.name)
 		}
 		if (a.enabled == nil) != (a.needs == "") {
@@ -44,6 +44,9 @@ func TestActionsAreComplete(t *testing.T) {
 		}
 	}
 }
+
+// paletteOnly are the actions without a default key: they run from the palette.
+var paletteOnly = []string{"empty_trash"}
 
 func TestKeysReachTheirActions(t *testing.T) {
 	dir := t.TempDir()

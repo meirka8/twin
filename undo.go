@@ -452,40 +452,14 @@ func restoreJob(items []trashedItem, what string) jobSpec {
 		paths:    paths,
 		undoWait: true,
 		work: func(ctx context.Context, prog progress) (result, error) {
-			done, err := restoreItems(ctx, items, prog)
-			return undoDoneMsg{done: done, total: len(items), name: name, verb: "restored from the trash", err: err}, err
+			out := restoreItems(ctx, items, "", "undo", prog) // The trash browser's own
+			err := errors.Join(out.err, out.goneErr)
+			return undoDoneMsg{done: out.restored, total: len(items), name: name, verb: "restored from the trash", err: err}, err
 		},
 		skipped: func(err error) result {
 			return undoDoneMsg{total: len(items), name: name, verb: "restored from the trash", err: err}
 		},
 	}
-}
-
-// restoreItems untrashes items one by one, reporting to prog and stopping before the next
-// once ctx is cancelled. It returns how many were restored, and one error line per item
-// that was not.
-func restoreItems(ctx context.Context, items []trashedItem, prog progress) (int, error) {
-	prog.start(0, int64(len(items)))
-	var errs []error
-	done := 0
-	for i, it := range items {
-		if err := prog.wait(ctx); err != nil {
-			errs = append(errs, cancelLine("undo cancelled: %d of %d items not restored", len(items)-i, len(items)))
-			break
-		}
-		prog.current(filepath.Base(it.originalPath))
-		if _, err := os.Lstat(it.filesPath()); errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("restore %s: it is no longer in the trash", it.originalPath))
-			continue
-		}
-		if err := untrash(it); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		done++
-		prog.addFiles(1)
-	}
-	return done, errors.Join(errs...)
 }
 
 // New folders.

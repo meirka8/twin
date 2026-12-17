@@ -216,6 +216,17 @@ func entryStatus(f file, width int) string {
 		name = ".." + statusSep + "parent directory"
 	}
 	var fields []string
+	if f.Trash != nil { // In the trash: what is wrong with it, where it was and when it left
+		if f.Trash.err != nil {
+			fields = append(fields, "! "+safeText(strings.ReplaceAll(f.Trash.err.Error(), "\n", "; ")))
+		}
+		if f.Trash.originalPath != "" {
+			fields = append(fields, "from "+safeText(f.Trash.originalPath))
+		}
+		if !f.Trash.deleted.IsZero() {
+			fields = append(fields, "trashed "+f.Trash.deleted.Format("2006-01-02 15:04:05"))
+		}
+	}
 	if !f.IsParent || !f.ModTime.IsZero() { // Its source could not describe the parent
 		fields = append(fields, permissions(f.Mode))
 	}

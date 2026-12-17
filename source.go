@@ -54,6 +54,21 @@ type spaceReporter interface {
 	FreeSpace(dir string) (int64, error)
 }
 
+// A localBacked source lists real local paths (the trash, search results): its files may
+// be read like local ones, so copied out, viewed and previewed, but it is never a
+// destination, and nothing else changes them through it (see transferSources).
+type localBacked interface {
+	Source
+	localBacked()
+}
+
+// A nestedSource is entered from the local filesystem, and left at its top: ".." there,
+// Esc or Backspace take the pane back to out, in the directory it entered from (see
+// pane.back and pane.leaveCmd). ok is false anywhere but at its top.
+type nestedSource interface {
+	Leave(dir string) (out Source, ok bool)
+}
+
 // assertComparable does not compile for a type that is not comparable.
 func assertComparable[T comparable]() {}
 
@@ -121,9 +136,26 @@ func notRegular(path string, err error) error {
 // the only place where Twin changes files or hands them to other programs for now.
 func localOnly(action string, sources ...Source) error {
 	for _, src := range sources {
+		if _, ok := src.(trashSource); ok {
+			return fmt.Errorf("%s: %w", action, errTrashReadOnly)
+		}
 		if _, ok := src.(localFS); !ok {
 			return fmt.Errorf("%s works on the local filesystem only", action)
 		}
 	}
 	return nil
+}
+
+// transferSources returns an error unless files of src may be copied (or, if move, moved)
+// into a directory of dst: dst must be the local filesystem, and src too, except that a
+// copy may read from a localBacked source.
+func transferSources(move bool, src, dst Source) error {
+	action := transferAction(move)
+	if err := localOnly(action, dst); err != nil {
+		return err
+	}
+	if _, ok := src.(localBacked); ok && !move {
+		return nil
+	}
+	return localOnly(action, src)
 }

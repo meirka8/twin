@@ -67,6 +67,8 @@ const (
 	jobMove
 	jobDelete
 	jobTrash
+	jobRestore // Out of the trash
+	jobCount   // Counts what an operation would act on, before it asks: Empty Trash
 )
 
 func (k jobKind) String() string {
@@ -77,6 +79,10 @@ func (k jobKind) String() string {
 		return "move"
 	case jobTrash:
 		return "trash"
+	case jobRestore:
+		return "restore"
+	case jobCount:
+		return "count"
 	default:
 		return "delete"
 	}
@@ -780,7 +786,7 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, m
 		paths:    paths,
 		undoWait: move,
 		work: func(ctx context.Context, prog progress) (result, error) {
-			if err := localOnly(transferAction(move), src, dst); err != nil {
+			if err := transferSources(move, src, dst); err != nil {
 				return fileOperationMsg{err: err}, err
 			}
 			res, err := transferBatch(ctx, items, destDir, move, prog)

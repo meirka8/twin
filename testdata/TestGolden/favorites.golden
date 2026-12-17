@@ -1,14 +1,14 @@
                                         ┌─ /home/user/backup ──────────────────┐
                                         │ ..                                   │
                                         │ 2025                          -   2d │
-                                        │ notes.txt                    10   2d │
-   ╭───────────────────────────────╮    │                                      │
+   ╭───────────────────────────────╮    │ notes.txt                    10   2d │
    │                               │    │                                      │
    │  Favorites                    │    │                                      │
    │                               │    │                                      │
    │  > /home/user                 │    │                                      │
    │    /home/user/projects        │    │                                      │
    │    /home/user/Downloads       │    │                                      │
+   │    Trash                      │    │                                      │
    │  ──────────────────────       │    │                                      │
    │    /run/media/user/USB STICK  │    │                                      │
    │                               │    │                                      │

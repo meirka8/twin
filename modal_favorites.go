@@ -10,9 +10,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// favoritesModal lists the favorites, then the mounted drives, in place of the active pane.
-// Enter opens the entry under the cursor in the active pane; d asks to remove a favorite or
-// to unmount a drive.
+// favoritesModal lists the favorites, the trash, then the mounted drives, in place of the
+// active pane. Enter opens the entry under the cursor in the active pane; d asks to remove a
+// favorite or to unmount a drive.
 type favoritesModal struct {
 	cursor int // Index into the favorites followed by the drives
 }
@@ -22,7 +22,7 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	if !ok {
 		return f, nil
 	}
-	entries := slices.Concat(m.favorites, m.drives)
+	entries := favoriteEntries(m)
 	f.cursor = clampIndex(f.cursor, len(entries)) // An unmount or a removal shortens the list
 	if m.keyRuns(key, "favorites") {              // The key that opened it closes it
 		return nil, nil
@@ -39,12 +39,15 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	case "end":
 		f.cursor = len(entries) - 1
 	case "enter":
-		if len(entries) > 0 {
+		switch {
+		case f.cursor == len(m.favorites):
+			return nil, m.openTrash()
+		case len(entries) > 0:
 			return nil, m.activePane().loadDirectoryCmd(localFS{}, entries[f.cursor], "")
 		}
 	case "delete", "d":
-		if len(entries) == 0 {
-			break
+		if len(entries) == 0 || f.cursor == len(m.favorites) {
+			break // The trash is always there
 		}
 		path := entries[f.cursor]
 		if f.cursor < len(m.favorites) {
@@ -62,7 +65,7 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 }
 
 func (f favoritesModal) paneView(m *model, width, height int) string {
-	cursor := clampIndex(f.cursor, len(m.favorites)+len(m.drives))
+	cursor := clampIndex(f.cursor, len(favoriteEntries(m)))
 	// The popup's content is as wide as the box leaves it: a longer path loses its start,
 	// and the hint wraps.
 	room := max(width-m.styles.popup.GetHorizontalFrameSize(), 0)
@@ -80,20 +83,30 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 	for i, fav := range m.favorites {
 		item(i, fav)
 	}
+	item(len(m.favorites), trashRoot)
 	if len(m.drives) > 0 {
 		s.WriteString(m.styles.separator.Render(strings.Repeat("─", min(22, room))) + "\n")
 		for i, drive := range m.drives {
-			item(len(m.favorites)+i, drive)
+			item(len(m.favorites)+1+i, drive)
 		}
 	}
 
-	deleteHint := "[Delete/d] Remove"
-	if cursor >= len(m.favorites) {
-		deleteHint = "[d] Unmount"
+	hints := []string{"[Enter] Go", "[Esc] Close"}
+	switch {
+	case cursor < len(m.favorites):
+		hints = append(hints, "[Delete/d] Remove")
+	case cursor > len(m.favorites):
+		hints = append(hints, "[d] Unmount")
 	}
-	s.WriteString("\n" + strings.Join(wrapHints(room, "[Enter] Go", "[Esc] Close", deleteHint), "\n"))
+	s.WriteString("\n" + strings.Join(wrapHints(room, hints...), "\n"))
 
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, m.styles.popup.Render(s.String()))
+}
+
+// favoriteEntries are the entries of the favorites popup, in its order: the favorites, the
+// trash (at index len(m.favorites), named trashRoot) and the drives.
+func favoriteEntries(m *model) []string {
+	return slices.Concat(m.favorites, []string{trashRoot}, m.drives)
 }
 
 // wrapHints puts hints on as few lines of width cells as they fit on, two spaces apart.

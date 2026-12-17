@@ -55,6 +55,9 @@ type pane struct {
 	itemCount int
 	// freeKnown: the source reported free space for the directory shown.
 	freeKnown bool
+	// back is the local directory the pane was in when it entered a nestedSource (the
+	// trash), where leaving it takes the pane; "" for the home directory.
+	back string
 }
 
 // newPane returns an empty pane on dir of src; loadDirectoryCmd fills it.
@@ -273,6 +276,9 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 			p.git, p.gitRoot = nil, ""
 		}
 		p.gitMarks = nil
+		if _, nested := msg.source.(nestedSource); nested && isLocal(p.source) {
+			p.back = p.path // Where leaving it comes back to
+		}
 		p.source, p.path = msg.source, msg.path
 		p.cursor = 0
 		p.viewportY = 0
@@ -405,6 +411,9 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 			p.search.Reset() // Clear search on navigation
 			if f, ok := p.cursorFile(); ok {
 				switch {
+				case f.IsParent && p.leaves():
+					cmd := p.leaveCmd()
+					return p, cmd
 				case f.IsParent: // Back up with the cursor on the directory we leave
 					// Numbers the request in p before p is returned; TestEnterInstallsTheListing
 					cmd := p.loadDirectoryCmd(p.source, f.Path, p.path)
@@ -417,10 +426,17 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 				}
 			}
 		case "esc":
+			if p.search.Value() == "" && p.leaves() {
+				cmd := p.leaveCmd()
+				return p, cmd
+			}
 			p.search.Reset() // Clear search explicitly
 		case "backspace":
 			if p.search.Value() != "" {
 				p = p.quickSearch(msg)
+			} else if p.leaves() {
+				cmd := p.leaveCmd()
+				return p, cmd
 			}
 		default:
 			if msg.Text != "" { // A typed character, in any script
@@ -433,6 +449,41 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 
 	p.followCursor()
 	return p, nil
+}
+
+// leaves reports whether the pane is at the top of a nestedSource, which Esc, Backspace and
+// ".." leave.
+func (p pane) leaves() bool {
+	n, ok := p.source.(nestedSource)
+	if !ok {
+		return false
+	}
+	_, ok = n.Leave(p.path)
+	return ok
+}
+
+// leaveCmd takes the pane out of the nestedSource it is at the top of, back to where it was
+// entered from; nil if it is not at such a top.
+func (p *pane) leaveCmd() tea.Cmd {
+	n, ok := p.source.(nestedSource)
+	if !ok {
+		return nil
+	}
+	out, ok := n.Leave(p.path)
+	if !ok {
+		return nil
+	}
+	back := p.back
+	if back == "" {
+		back, _ = os.UserHomeDir() // Never was on the local filesystem
+	}
+	if back == "" {
+		back = "/"
+	}
+	// Where it was entered from may be gone since: then its nearest ancestor that is left.
+	p.loadSeq++
+	p.pending = p.loadSeq
+	return p.listCmd(p.loadSeq, out, back, "", true)
 }
 
 // pageSize is how many entries the pane shows at once: its rows, times its columns in

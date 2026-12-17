@@ -161,6 +161,8 @@ action as in the last column.
 | `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
 | `Shift+F8` `Shift+Delete` | | Delete permanently, after asking | `delete_permanently` |
 | `Ctrl+Z` | | Undo the last move, trash or new folder, after asking | `undo` |
+| `Alt+Z` | | In the trash: put the items back where they were | `restore` |
+| | | Delete everything in the trash for good, after asking | `empty_trash` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
 | `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
 | `Alt+F` | | Favorites and drives | `favorites` |
@@ -400,6 +402,41 @@ keystroke, and then only 0.2 s after the one before, so typing or a held key nev
 Trash jobs into the same trash run one after another, and wait behind any job that touches that
 trash. [Undo](#undo) puts trashed items back.
 
+#### Trash browser
+
+Alt+F, then `Trash`, opens the trash in the active pane. It is one merged listing of the home
+trash and of the trash of every local filesystem (`.Trash-$uid` or `.Trash/$uid` at the top of
+the mount); network and FUSE mounts are not searched. The age column is the time since the item
+was trashed, and an origin column, the folder it came from, replaces the permissions at the top.
+A `!` marks a broken record, for example a `.trashinfo` that cannot be read or one without its
+file; the status line says what is wrong, and for any item it adds `from <path>` and
+`trashed <date>`. A trashed folder can be entered and its files viewed. Esc, Backspace or `..` at
+the top go back to the directory the pane came from. The trash panes are not watched: press
+Ctrl+R to read the trash again.
+
+| Key | In the trash |
+| --- | --- |
+| `Alt+Z` | Restore the items to where they were. Nothing is overwritten: an item whose place is taken stays in the trash and is an error. If its folder is gone, Twin offers the other pane's folder instead, in a `y`/`n` question |
+| `F5` | Copy out to the other pane's folder |
+| `F3` | View |
+| `Shift+F8` | Delete from the trash for good, after asking |
+| `F6` `F7` `F8` | Refused or explained: move and new folder say the trash is read-only, Trash says the items are in the trash already |
+
+Nothing can be copied or moved into the trash. Restore and delete work only on whole items at
+the top of the trash, not on what is inside a trashed folder. Restore and delete run as
+[jobs](#jobs).
+
+The action `empty_trash` (in the command palette; bind a key to it in `[keys]`) counts what is
+in the trash first, as a job that the jobs panel can cancel. It then opens a panel with the number
+of items, their size and the trashes, which only Shift+Delete or Shift+F8 confirms. It removes
+only what it counted: an item trashed since stays. Items deleted, restored or emptied from the
+browser are dropped from the [undo](#undo) stack, so Undo never offers them.
+
+Every `y`/`n` question ignores a `y` typed within 0.5 s after a key it ignored, so a key typed
+on never answers one that came up by itself. Saying no is never held back: `n` and Esc always
+answer at once (in the conflict dialog Esc and the skip keys do; in the "Delete for good?" panel
+Esc, Enter and `n` do).
+
 ### Delete permanently
 
 Shift+Delete (Shift+F8) always asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. For a
@@ -526,7 +563,7 @@ not previewed.
 
 Alt+F opens a list in place of the active pane: the favorites first (at first, your home
 directory and whichever of Documents, Downloads, Desktop, Pictures, Music and Videos exist in
-it), then the drives mounted under `/media`, `/mnt` and `/run/media`.
+it), then `Trash` (see [Trash browser](#trash-browser)), then the drives mounted under `/media`, `/mnt` and `/run/media`.
 
 | Key | Action |
 | --- | --- |
@@ -761,7 +798,7 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
-- There is no trash browser yet: a trashed file that Undo no longer offers is restored by hand from `Trash/files`, with its `.trashinfo` in `Trash/info`.
+- The trash panes are not watched: after a change from outside, press Ctrl+R.
 - The time taken of a job in the jobs panel includes the time it was paused.
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
@@ -819,6 +856,7 @@ the list showing.
 | `jobs.go`, `jobpaths.go` | The job manager: queue, progress, cancel; which paths two jobs share |
 | `delete.go`, `mount.go` | The delete engine; telling mount points apart |
 | `trash.go` | The freedesktop trash: finding the right trash, moving items into it |
+| `trash_source.go`, `trash_browser.go` | The trash as a source, and restoring, deleting and emptying from it |
 | `undo.go` | The undo stack and the jobs that put a move, a trash or a new folder back |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
