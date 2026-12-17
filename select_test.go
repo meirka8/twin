@@ -235,6 +235,11 @@ func TestShiftArrowsSelectARange(t *testing.T) {
 		if m.leftPane.ranging != rangeNone {
 			t.Fatal("the range outlived an action")
 		}
+		m = send(t, m, shiftDown)
+		m = send(t, m, space) // Disabled on a file, and still ends the range
+		if m.leftPane.ranging != rangeNone {
+			t.Fatal("the range outlived a disabled action's key")
+		}
 	})
 
 	t.Run("filtered entries are skipped", func(t *testing.T) {

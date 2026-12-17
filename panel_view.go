@@ -34,7 +34,7 @@ func (m *model) panelLines(width int) []string {
 	if pn.mode == panelQuick {
 		return pn.wrapped(width).lines // Wrapped already, unless the width changed since
 	}
-	fields := infoFields(pn.file, pn.info, m.activePane(), m.keyOf("select_size"), m.env.asciiOnly)
+	fields := infoFields(pn.file, pn.info, m.activePane(), m.keyOf("folder_size"), m.env.asciiOnly)
 	labelWidth := 0
 	for _, f := range fields {
 		labelWidth = max(labelWidth, ansi.StringWidth(f.label))

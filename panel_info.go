@@ -246,7 +246,7 @@ func sizeText(f file, size int64, p *pane, sizeKey string, ascii bool) string {
 	ds, ok := p.sizing.sizes[f.Path]
 	switch {
 	case f.IsParent || !ok:
-		if sizeKey == "" || f.IsParent {
+		if sizeKey == "" || f.IsParent || !isLocal(p.source) {
 			return "not counted"
 		}
 		return "not counted; " + keyLabel(sizeKey) + " counts it"

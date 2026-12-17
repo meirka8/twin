@@ -203,7 +203,8 @@ func inFile(path string, err error) error {
 // renamedActions are the names actions had in earlier versions, with what replaced them,
 // for the error a config that still uses one gets.
 var renamedActions = map[string]string{
-	"delete": `"trash" (move to the trash) or "delete_permanently"`,
+	"delete":      `"trash" (move to the trash) or "delete_permanently"`,
+	"select_size": `"folder_size" (Space no longer selects; "select" is Insert)`,
 }
 
 // actions returns the default actions with the keys c gives them. An action c names gets

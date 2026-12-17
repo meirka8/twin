@@ -188,7 +188,7 @@ action as in the last column.
 | | | Delete everything in the trash for good, after asking | `empty_trash` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
 | `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
-| `Space` | | Select or deselect the entry under the cursor, then move down; a folder selected has its size counted | `select_size` |
+| `Space` | | Count the size of the folder under the cursor, or count it again | `folder_size` |
 | | | Count the size of every folder shown: files once however many hard links they have, symlinks not followed, other filesystems not entered | `size_all` |
 | `+` | | Select the files shown that match a pattern like *.go (folders: end it with /) | `select_group` |
 | `-` | | Deselect the files shown that match a pattern like *.go (folders: end it with /) | `unselect_group` |
@@ -273,9 +273,8 @@ and when the entry it found leaves the listing or the filter hides it.
 
 ### Selecting
 
-Insert selects or deselects the entry under the cursor and moves down. Space does the same and
-also counts a folder it selects (see [Folder sizes](#folder-sizes)); Space on a selected folder
-deselects it, and its size stays, or the count goes on. Space acts only while the quick search is
+Insert selects or deselects the entry under the cursor and moves down. Space does not select:
+it counts the size of a folder (see [Folder sizes](#folder-sizes)). Space acts only while the quick search is
 empty; with text in it, Space types. These select many at once:
 
 - `+` (Select Group) and `-` (Unselect Group) ask for a pattern, starting with `*`. The pattern
@@ -385,9 +384,10 @@ are here.
 
 ### Folder sizes
 
-Space on a folder selects it and counts what is in it; Size All Folders (palette only) counts
-every folder the pane shows. Only local folders are counted. A symlink to a folder is only
-selected, never counted.
+Space on a folder counts what is in it, again if it was counted before; it leaves the cursor
+and the selection as they are. Size All Folders (palette only) counts every folder the pane
+shows. Only local folders are counted; Space on a file, a symlink to a folder or `..` does
+nothing. The footer adds the size of a selected folder once it is counted.
 
 A pane counts one folder at a time and queues the rest. Space on a folder that is waiting, or
 stuck (a hung network or FUSE mount), starts it again first; a stuck call keeps its open folders
@@ -1153,7 +1153,7 @@ Info shows the name, path, type, size (with the exact bytes), mode (as `ls` writ
 octal), owner and group with their ids, the modified, accessed, changed and born times, the
 device, inode and link count, the target of a symlink (or why it could not be read), the mount
 point and filesystem type, the MIME type of a file and its git status. A folder's size is the one
-[Space](#folder-sizes) counted, and says how to count it until then. For a trashed item it shows
+[Space](#folder-sizes) counted, and for a local folder says how to count it until then. For a trashed item it shows
 where it came from and when it was deleted. On a source other than the local filesystem it shows
 only what the listing has.
 
