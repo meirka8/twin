@@ -151,7 +151,8 @@ type renamedMsg struct {
 // apply pushes the undo entry and reloads every pane on the folder, whichever pane is
 // active by then: the pane that asked, and any other whose cursor was on the entry, get
 // the cursor on its new name, and a selected entry stays selected under it. A pane inside
-// a renamed folder goes to the same place under the new name.
+// a renamed folder goes to the same place under the new name. A hidden tab follows the
+// rename too (see followRename).
 func (msg renamedMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		cmd := m.reportError(msg.err)
@@ -181,6 +182,11 @@ func (msg renamedMsg) apply(m *model) tea.Cmd {
 			cmds = append(cmds, p.reloadCmd(focus))
 		case p.source == msg.source && (p.path == msg.oldPath || strings.HasPrefix(p.path, msg.oldPath+string(filepath.Separator))):
 			cmds = append(cmds, p.loadDirectoryCmd(p.source, msg.newPath+strings.TrimPrefix(p.path, msg.oldPath), ""))
+		}
+	}
+	for _, p := range m.hiddenTabs() { // Read when shown, already under the new name
+		if p.source == msg.source {
+			p.followRename(msg.oldPath, msg.newPath)
 		}
 	}
 	return tea.Batch(cmds...)

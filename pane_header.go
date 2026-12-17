@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -116,8 +117,73 @@ func borderStyle(box lipgloss.Style) lipgloss.Style {
 }
 
 // header is the text of the pane's top border, fitted to inner cells (see the top of the
-// file for what goes first).
+// file for what goes first). With two or more tabs on its side, the tab strip comes before
+// the path. With the tabs' names, whole or cut short, it gives way first: it is shown only
+// when the rest of the header fits as it would without it. The numbers alone, or else "2/5",
+// win over the free space and over the path's directories shrinking to their first letter,
+// never over anything else (see keepsWithTabs).
 func (p pane) header(st *styles, l listing, inner int) borderText {
+	plain := p.pathHeader(st, l, inner)
+	if len(l.tabs.labels) < 2 || plain.bare {
+		return plain
+	}
+	for level := range stripLevels {
+		strip := l.tabs.spans(st, l.ascii, level)
+		rest := inner - spansWidth(strip, 1) - 1 // A space between the strip and the path
+		t := p.pathHeader(st, l, rest)
+		if t.bare || !sameText(t, plain) && (level < stripNumbers || !p.keepsWithTabs(t, plain, l)) {
+			continue
+		}
+		t.title = append(strip, t.title...)
+		t.sep = " "
+		return t
+	}
+	return plain
+}
+
+// keepsWithTabs reports whether t, a header with less room than plain, has made room for the
+// numbers of the tabs only as they may: the same branch and git details, the same order
+// mark, at most without the free space, and the path whole or with its directories shrunk
+// to their first letter, the last one whole.
+func (p pane) keepsWithTabs(t, plain borderText, l listing) bool {
+	text := func(spans []span) []string {
+		var out []string
+		for _, s := range spans {
+			out = append(out, strings.TrimSpace(s.text))
+		}
+		return out
+	}
+	if len(t.title) == 0 || len(plain.title) == 0 || !slices.Equal(text(t.title[1:]), text(plain.title[1:])) {
+		return false
+	}
+	var order []string
+	if label := p.sort.label(l.ascii); label != "" {
+		order = []string{label}
+	}
+	if note := text(t.note); !slices.Equal(note, text(plain.note)) && !slices.Equal(note, order) {
+		return false
+	}
+	path, whole := strings.TrimSpace(t.title[0].text), strings.TrimSpace(plain.title[0].text)
+	if path == whole {
+		return true
+	}
+	home := l.home
+	if !isLocal(p.source) {
+		home = ""
+	}
+	full, _ := breadcrumb(p.path, home, math.MaxInt)
+	leaf := full[strings.LastIndex(full, "/")+1:]
+	return !strings.HasPrefix(path, "…") && strings.HasSuffix(path, "/"+leaf)
+}
+
+// sameText reports whether a and b show the same text.
+func sameText(a, b borderText) bool {
+	eq := func(x, y span) bool { return x.text == y.text }
+	return a.bare == b.bare && slices.EqualFunc(a.title, b.title, eq) && slices.EqualFunc(a.note, b.note, eq)
+}
+
+// pathHeader is header without the tab strip.
+func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 	home := l.home
 	pathStyle := st.headerPath[activeIndex(p.active)]
 	var order, free []span

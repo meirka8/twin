@@ -27,6 +27,11 @@ type state struct {
 	// Frecency counts the visits to each local directory, for the favorites' Recent section
 	// (see history.go). Saves add a session's visits to it (mergeState), never replace it.
 	Frecency map[string]frecencyEntry `json:"frecency,omitempty"`
+	// Tabs are both sides' tabs as Twin last quit (see tabs.go); nil before any Twin saved
+	// them, when the right pane reopens on RightDir. RightDir is still written, the right
+	// side's tab shown, for an older Twin. Like RightDir, the last Twin to quit writes them:
+	// between two Twins, the last writer wins.
+	Tabs *savedTabs `json:"tabs,omitempty"`
 }
 
 // statePath returns $XDG_STATE_HOME/twin/state.json, or ~/.local/state/twin/state.json.
@@ -210,7 +215,7 @@ func (m *model) setFavorites(favs []string) tea.Cmd {
 }
 
 // saveOnExit saves the state of the model Twin ended with, final, as the program's Run
-// returned it: the right pane's directory, the visits not saved yet (see frecencyState),
+// returned it: the right pane's directory, both sides' tabs, the visits not saved yet (see frecencyState),
 // and the favorites if their last save has not been written. Once it has, they stay as they are in the file, which another Twin may have
 // changed since. A directory of another source than the local filesystem is not saved,
 // since a new session starts on the local one.
@@ -223,6 +228,7 @@ func saveOnExit(final tea.Model) error {
 		if _, local := m.rightPane.source.(localFS); local {
 			st.RightDir = m.rightPane.path
 		}
+		st.Tabs = m.savedTabs()
 		if m.favoritesSave > written {
 			st.Favorites = slices.Clone(m.favorites)
 		}

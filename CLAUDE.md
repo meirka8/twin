@@ -245,7 +245,20 @@ responsibility rather than by feature:
   descriptor on the `fdwalk.go` helpers and runs in slices as commands (`dirSizeMsg`); each
   result is checked against the pane's `seq` and path, and a stale one closes its walk.
   `applyListing` calls `keepSizes` / `dropSizes`, which keep a size only for the same identity
-  and modification time. A pane that is hidden or closed must call `p.sizing.stop()`.
+  and modification time. `pane.hide()` (tabs) calls `p.sizing.stop()`, so a pane that goes out of sight or is closed stops its count.
+- `tabs.go` — tabs per side (the header comment has the rules). `m.tabs[side]` is a `tabSet`:
+  `saved` holds every tab of the side as `pane` values (nil with one tab) and `current`; the
+  live shown tab stays `m.leftPane` / `m.rightPane`, and `saved[current]` is out of date while
+  it is shown. Copy `saved` before changing it (`hiddenTab(id)`, `hiddenTabs`, `everyPane`; an
+  older model shares the slice). Pane ids are never reused (`newPaneID`), so a result for a
+  closed tab reaches nothing. `showTab` / `closeTab` call `pane.hide()`, which ends typing, drops
+  the watch burst and the folder-size count and marks the tab `stale`, so `shownCmd` reads it
+  again (`refreshCmd`) and `retargetWatch` watches the two shown directories only. A hidden tab
+  takes only its own directory listings; `followRename` makes it follow a rename. `tabStrip` and
+  `tabLabel` give the header's strip (levels in `spans`; drawn by `pane_header.go`). The state:
+  `savedTab` (only the parts of the order that differ from the config, `savedTabOf` with the base
+  `sortSpec`, `savedTab.spec`), `m.savedTabs` on quit, and `restoreTabs` / `restoreSide` at start
+  (`isDir` is injected).
 - `undo.go` — Ctrl+Z (the header comment has the rules). `m.undo` is an `undoStack` (replaces
   `m.lastTrash`): `entries` bounded by `maxUndo` (50), `waits` for `undoWait`. An `undoEntry` is
   data (`kind` `undoMove`, `undoTrash`, `undoMkdir` or `undoRename`, `what`, `caveat` and the items) and
