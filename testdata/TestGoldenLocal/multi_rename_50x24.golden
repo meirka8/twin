@@ -1,0 +1,24 @@
+╭───────────────────────╮┌─ ~/x/work ─ 41G free ─┐
+│ Rename 6 items        ││ ..                    │
+│ Name    [N1-8]_[C]    ││ photos              - │
+│ Ext     [E]           ││ Annual r…год.pdf    1 │
+│ Find    notes         ││ notes.txt           1 │
+│ Replace Notes         ││ photos_01           1 │
+│ Regex [ ]             ││ שלום עולם.txt       1 │
+│ Case unchanged        ││ 日本語の…ル.txt     1 │
+│ Counter 1             ││ 🎉 party plan.md    1 │
+│ Step    1             ││                       │
+│ Width   2             ││                       │
+│ ───────────────────── ││                       │
+│ ! photos_01           ││                       │
+│   Annual r_02.pdf     ││                       │
+│   Notes_03.txt        ││                       │
+│   שלום עול_04.txt     ││                       │
+│ ! photos_01 already … ││                       │
+│ Tab next field        ││                       │
+│ Space change          ││                       │
+│ Enter rename          ││                       │
+│ Esc cancel            ││                       │
+╰───────────────────────╯└───────────── 7 items ─┘
+ notes.txt | -rw-r--r-- | user | 1 B | 2026-03-1…
+1Help 3View 4Edit 5Copy 6Move7MkDi8Tras9Pale10Quit

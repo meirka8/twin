@@ -9,6 +9,7 @@
 │ Copy                        Alt+C F5 ││                                      │
 │ Move                        Alt+M F6 ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
+│ Multi-Rename                  Ctrl+M ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
 │ New File                    Shift+F4 ││                                      │
 │ Trash                Alt+D F8 Delete ││                                      │
@@ -16,7 +17,6 @@
 │ Undo                          Ctrl+Z ││                                      │
 │ Restore                        Alt+Z ││                                      │
 │ Empty Trash                          ││                                      │
-│ Copy Path                      Alt+P ││                                      │
 │                                      ││                                      │
 │ Quit; asks first while jobs run      ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

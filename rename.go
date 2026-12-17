@@ -128,10 +128,29 @@ func (m *model) renameTargets() tea.Cmd {
 	return nil
 }
 
-// multiRename is the rename action on two or more entries, files of the pane p. Multi-rename
-// (4.5) opens here; until then it says how to go on.
-func (m *model) multiRename(_ *pane, _ []file) tea.Cmd {
-	return m.notify("Multi-rename comes in a later version; rename one item at a time")
+// multiRename is the rename action on two or more entries, files of the pane p, and the
+// multi-rename action on any number: it opens the multi-rename dialog for them (see
+// multirename.go). The caller checked the source and the selection.
+func (m *model) multiRename(p *pane, files []file) tea.Cmd {
+	files = slices.DeleteFunc(slices.Clone(files), func(f file) bool { return f.IsParent })
+	if len(files) == 0 {
+		return nil
+	}
+	m.openModal(newMultiRenameModal(m, p, files))
+	return nil
+}
+
+// multiRenameTargets is the multi-rename action: the dialog for the targets of the active
+// pane, however many.
+func (m *model) multiRenameTargets() tea.Cmd {
+	p := m.activePane()
+	if err := localOnly("Rename", p.source); err != nil {
+		return m.reportError(err)
+	}
+	if err := p.checkSelection("Rename"); err != nil {
+		return m.reportError(err)
+	}
+	return m.multiRename(p, p.targets())
 }
 
 // renamedMsg is the result of a rename job.
@@ -148,11 +167,7 @@ type renamedMsg struct {
 	err      error
 }
 
-// apply pushes the undo entry and reloads every pane on the folder, whichever pane is
-// active by then: the pane that asked, and any other whose cursor was on the entry, get
-// the cursor on its new name, and a selected entry stays selected under it. A pane inside
-// a renamed folder goes to the same place under the new name. A hidden tab follows the
-// rename too (see followRename).
+// apply pushes the undo entry and lets the panes follow the entry (see followRenames).
 func (msg renamedMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		cmd := m.reportError(msg.err)
@@ -162,34 +177,78 @@ func (msg renamedMsg) apply(m *model) tea.Cmd {
 		m.undo.push(renameUndo(msg.placed))
 	}
 	cmds := []tea.Cmd{m.notify(fmt.Sprintf("Renamed %s to %s", safeText(filepath.Base(msg.oldPath)), safeText(filepath.Base(msg.newPath))))}
-	showing := m.panesShowing(msg.source, msg.dir, msg.dirID)
-	for _, p := range m.panes() {
-		switch {
-		case slices.Contains(showing, p):
-			focus := ""
-			if f, ok := p.cursorFile(); p.id == msg.paneID || (ok && f.Path == msg.oldPath) {
-				focus = msg.newPath
-			}
-			if id, ok := p.selected[msg.oldPath]; ok {
-				sel := make(map[string]fileID, len(p.selected)) // A new map: older models share the old one
-				for path, id := range p.selected {
-					sel[path] = id
-				}
-				delete(sel, msg.oldPath)
-				sel[msg.newPath] = id // Its identity did not change: still selected after the reload
-				p.selected = sel
-			}
-			cmds = append(cmds, p.reloadCmd(focus))
-		case p.source == msg.source && (p.path == msg.oldPath || strings.HasPrefix(p.path, msg.oldPath+string(filepath.Separator))):
-			cmds = append(cmds, p.loadDirectoryCmd(p.source, msg.newPath+strings.TrimPrefix(p.path, msg.oldPath), ""))
-		}
-	}
-	for _, p := range m.hiddenTabs() { // Read when shown, already under the new name
-		if p.source == msg.source {
-			p.followRename(msg.oldPath, msg.newPath)
-		}
-	}
+	cmds = append(cmds, m.followRenames(msg.paneID, msg.source, msg.dir, msg.dirID, map[string]string{msg.oldPath: msg.newPath})...)
 	return tea.Batch(cmds...)
+}
+
+// followRenames reloads every pane on the folder dir of src (dirID) after entries were
+// renamed in it, renames old path → new path, whichever pane is active by then: a pane
+// whose cursor was on a renamed entry gets the cursor on its new name (the pane paneID,
+// which asked, gets it on the entry renamed when there was only one, wherever its cursor
+// was), and a selected entry stays selected under its new name. A pane inside a renamed
+// folder goes to the same place under the new name. A hidden tab follows the renames too
+// (see pane.followRenames). paneID -1 is no pane: an undo.
+func (m *model) followRenames(paneID int, src Source, dir string, dirID fileID, renames map[string]string) []tea.Cmd {
+	var cmds []tea.Cmd
+	showing := m.panesShowing(src, dir, dirID)
+	for _, p := range m.panes() {
+		if slices.Contains(showing, p) {
+			focus := ""
+			if f, ok := p.cursorFile(); ok && renames[f.Path] != "" {
+				focus = renames[f.Path]
+			} else if p.id == paneID && len(renames) == 1 {
+				for _, to := range renames {
+					focus = to
+				}
+			}
+			p.followSelection(renames)
+			cmds = append(cmds, p.reloadCmd(focus))
+			continue
+		}
+		if p.source != src {
+			continue
+		}
+		for from, to := range renames {
+			if p.path == from || strings.HasPrefix(p.path, from+string(filepath.Separator)) {
+				cmds = append(cmds, p.loadDirectoryCmd(p.source, to+strings.TrimPrefix(p.path, from), ""))
+				break
+			}
+		}
+	}
+	for _, p := range m.hiddenTabs() { // Read when shown, already under the new names
+		if p.source == src {
+			p.followRenames(renames)
+		}
+	}
+	return cmds
+}
+
+// followSelection keeps the selected entries that were renamed, renames old path → new
+// path, selected under their new names: their identity did not change, so they are still
+// selected after the reload.
+func (p *pane) followSelection(renames map[string]string) {
+	moved := false
+	for path := range p.selected {
+		if _, ok := renames[path]; ok {
+			moved = true
+			break
+		}
+	}
+	if !moved {
+		return
+	}
+	sel := make(map[string]fileID, len(p.selected)) // A new map: older models share the old one
+	for path, id := range p.selected {
+		if _, ok := renames[path]; !ok {
+			sel[path] = id
+		}
+	}
+	for path, id := range p.selected {
+		if to, ok := renames[path]; ok {
+			sel[to] = id
+		}
+	}
+	p.selected = sel
 }
 
 // renameJob is the job that renames f, an entry of src listed in the pane paneID, whose
@@ -388,10 +447,27 @@ func renameThroughTemp(d *dirHandle, oldName, newName string, taken error) error
 	return err
 }
 
-// renameUndo is the undo entry of a rename that left it.
-func renameUndo(it placedItem) undoEntry {
-	what := fmt.Sprintf("rename %s back to %s", filepath.Base(it.dst), filepath.Base(it.src))
-	return undoEntry{kind: undoRename, moved: []placedItem{it}, what: what}
+// renameUndo is the undo entry of a rename, or a multi-rename, that left items.
+func renameUndo(items ...placedItem) undoEntry {
+	if len(items) == 1 {
+		it := items[0]
+		what := fmt.Sprintf("rename %s back to %s", filepath.Base(it.dst), filepath.Base(it.src))
+		return undoEntry{kind: undoRename, moved: items, what: what}
+	}
+	what := fmt.Sprintf("rename %s back%s", countOf(len(items), "item"), backIn(items))
+	return undoEntry{kind: undoRename, moved: slices.Clone(items), what: what}
+}
+
+// backIn says where renamed items are: " in /x".
+func backIn(items []placedItem) string {
+	srcs := make([]string, len(items))
+	for i, it := range items {
+		srcs[i] = it.src
+	}
+	if dir := commonDir(srcs); dir != "" {
+		return " in " + dir
+	}
+	return ""
 }
 
 // renameBackJob is the job that undoes a rename (an undoRename entry): the entry goes back to its old name only while it is what the rename left (it.id), in the
@@ -412,7 +488,8 @@ func renameBackJob(it placedItem, what string) jobSpec {
 			}
 			msg.err = renameBack(it)
 			if msg.err == nil {
-				msg.done = 1
+				msg.done, msg.renamed = 1, map[string]string{it.dst: it.src}
+				msg.renamedDir, msg.renamedDirID = filepath.Dir(it.src), it.srcDir
 			}
 			return msg, msg.err
 		},

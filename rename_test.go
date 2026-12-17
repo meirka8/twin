@@ -480,13 +480,14 @@ func TestRenameRefusesTheParentEntryAndOtherSources(t *testing.T) {
 	assertGone(t, filepath.Join(dir, "b"))
 }
 
-// With two or more selected, rename is multi-rename, which says it is not there yet.
+// With two or more selected, rename is multi-rename: its dialog opens, for them.
 func TestRenameManySelected(t *testing.T) {
 	dir, m := renameFixture(t, "a", "b")
 	m = selectAll(m)
-	m = sendKeepingNotice(t, m, renameKey)
-	if top(m) != nil || m.notice != "Multi-rename comes in a later version; rename one item at a time" {
-		t.Errorf("%T opened, notice %q", top(m), m.notice)
+	m = send(t, m, renameKey)
+	mr, ok := top(m).(multiRenameModal)
+	if !ok || len(mr.files) != 2 {
+		t.Fatalf("%T opened, notice %q", top(m), m.notice)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
 		t.Errorf("entries %v", entries)
@@ -913,5 +914,22 @@ func TestRenameStaysInTheFolderChecked(t *testing.T) {
 	assertVictim(t, victim, "a")
 	if readFile(t, filepath.Join(dir+".real", "b")) != "data" {
 		t.Error("not renamed in the folder checked")
+	}
+}
+
+// Undo of a rename follows it as the rename did: a selected entry stays selected.
+func TestUndoRenameKeepsTheSelection(t *testing.T) {
+	dir, m := renameFixture(t, "a", "z")
+	m.leftPane.toggleSelection()
+	m = cursorTo(t, m, "a")
+	m = renameTo(t, m, "b")
+	m = reload(t, m, "")
+	if len(m.leftPane.selectedFiles()) != 1 {
+		t.Fatalf("%d selected after the rename", len(m.leftPane.selectedFiles()))
+	}
+	m = undoConfirmed(t, m, "Undo: rename b back to a?")
+	m = reload(t, m, "")
+	if len(m.errLog) != 0 || len(m.leftPane.selectedFiles()) != 1 || m.leftPane.selectedFiles()[0].Path != filepath.Join(dir, "a") {
+		t.Errorf("log %q, selected %+v", logText(m), m.leftPane.selectedFiles())
 	}
 }

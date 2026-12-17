@@ -254,7 +254,7 @@ responsibility rather than by feature:
   closed tab reaches nothing. `showTab` / `closeTab` call `pane.hide()`, which ends typing, drops
   the watch burst and the folder-size count and marks the tab `stale`, so `shownCmd` reads it
   again (`refreshCmd`) and `retargetWatch` watches the two shown directories only. A hidden tab
-  takes only its own directory listings; `followRename` makes it follow a rename. `tabStrip` and
+  takes only its own directory listings; `followRename` makes it follow a rename, `followRenames` many (each path moves once, by the rename of the original path it is or is below, so swaps work). `tabStrip` and
   `tabLabel` give the header's strip (levels in `spans`; drawn by `pane_header.go`). The state:
   `savedTab` (only the parts of the order that differ from the config, `savedTabOf` with the base
   `sortSpec`, `savedTab.spec`), `m.savedTabs` on quit, and `restoreTabs` / `restoreSide` at start
@@ -264,14 +264,14 @@ responsibility rather than by feature:
   data (`kind` `undoMove`, `undoTrash`, `undoMkdir` or `undoRename`, `what`, `caveat` and the items) and
   `job()` makes the inverse `jobSpec`. An operation pushes its entry from its result's `apply`
   (`moveUndo` in `fileOperationMsg`, `trashUndo`, `mkdirUndo` in `folderCreatedMsg`); copy,
-  permanent delete and undo push nothing. A rename pushes an `undoRename` (`renameUndo`), made into `renameBackJob`.
+  permanent delete and undo push nothing. A rename pushes an `undoRename` (`renameUndo`), made into `renameBackJob`; a multi-rename pushes one with every item, made into `multiRenameBackJob` (all back or none). `undoDoneMsg.renamed` / `renamedDir` / `renamedDirID` let the panes follow the undone renames (`m.followRenames`).
   `undoLast` asks, pops and runs the job. `moveBack` moves each item back with `transferBatch`
   (`NOREPLACE`, one batch per source folder); `openOrigin` returns a `dirHandle` and accepts the folder only if it is the one
   the items left (`placedItem.srcDir`, `srcDirLink`); `placedFile` checks `placedItem.id`;
   `removeNewFolder` is an identity check plus `rmdir`.
 - `rename.go` — rename in place (Shift+F6, Alt+R; the header comment has the rules).
   `renameTargets` opens an `inputModal` filled by `withValue` (cursor from `renameCursor`) for one
-  target, and calls `multiRename(p, files)` for two or more: a stub that notifies until 4.5.
+  target, and calls `multiRename(p, files)` (`multirename.go`) for two or more.
   `checkRename` is the pure check (`errRenameUnchanged`); `renameJob` runs `listedDir` (the folder
   must still be `dirID`; returns its resolved path) and then `renameLocal`, which works relative to `listedDir`'s handle and re-checks the
   entry (`stillUnchanged`), refuses a taken name with `errNameTaken` and renames with
@@ -280,7 +280,24 @@ responsibility rather than by feature:
   (replaced in tests) tell them apart, and `renameThroughTemp` renames a case alias through
   `.twin-rename-*`. `renamedMsg.apply` reloads every pane on the folder and pushes the undo entry
   from `renamedPlace`. Undo is `renameBackJob` → `renameBack` → `renameLocal` in the other
-  direction, not the move-back path.
+  direction, not the move-back path. `m.followRenames(paneID, src, dir, dirID, renames)` (old
+  path → new path) is what rename, multi-rename and undo share: the panes on the folder reload
+  with the cursor on the new name, `pane.followSelection` keeps renamed entries selected, a pane
+  inside a renamed folder moves, and hidden tabs follow through `pane.followRenames` (`tabs.go`).
+- `multirename.go` — multi-rename (the header comment has the rules). `renameRule` is what the
+  dialog asks for; `compile` gives a `compiledRule` (`parseMask` → `maskPart`s, the regex), and
+  `newName(f, i, folder)` makes a name (`splitExt`, `runeRange` counting code points,
+  `applyCase`). `planRenames` returns a `renameCheck` per entry (`renameProblem`: same, invalid,
+  duplicate, taken; `errMangled` for a non-UTF-8 name a rule would change). `multiRenameJob` opens
+  the folder with `listedDir`, checks every entry and name first, and `renameBatch` renames
+  relative to its descriptor with `RENAME_NOREPLACE`, free names first, a swap or cycle through
+  `.twin-rename-*`; on a failure it puts back what it did, in reverse, and names what it could not.
+  `multiRenameBackJob` is `renameBatch` the other way, in the folder opened by `openOrigin`.
+- `modal_multirename.go` — `multiRenameModal`: the fields (`mr*` constants, `textinput`s plus the
+  Regex box and the Case), the live table from the last rule that compiled (`refresh`, so it
+  holds while a placeholder is half typed), `submit` (Enter only when `counts` finds no problem),
+  and `layout` (`mrLayout`), which drops the optional parts to fit the box. Ctrl+M is the
+  `multi_rename` action (`multiRenameTargets`).
 - `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`)
   and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
   command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]

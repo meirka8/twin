@@ -58,7 +58,7 @@ const (
 	undoMove   undoKind = iota // moved: each item goes back from dst to src
 	undoTrash                  // trashed: each item is restored from the trash
 	undoMkdir                  // folder: removed while it is folderID and empty
-	undoRename                 // renamed: the item is renamed back by renameLocal (rename.go)
+	undoRename                 // renamed: the item is renamed back by renameLocal, the items of a multi-rename by renameBatch
 )
 
 // undoEntry is an operation on the undo stack: what it did, as data its job is made from.
@@ -70,7 +70,7 @@ type undoEntry struct {
 	// put back: "; the 2 items it overwrote cannot be brought back".
 	what, caveat string
 
-	moved    []placedItem  // undoMove; undoRename, one item
+	moved    []placedItem  // undoMove; undoRename, one item or a multi-rename's
 	trashed  []trashedItem // undoTrash
 	folder   string        // undoMkdir
 	folderID fileID        // undoMkdir
@@ -84,6 +84,9 @@ func (e undoEntry) job(opts copyOptions) jobSpec {
 	case undoMkdir:
 		return removeFolderJob(e.folder, e.folderID, e.what)
 	case undoRename:
+		if len(e.moved) > 1 {
+			return multiRenameBackJob(e.moved, e.what)
+		}
 		return renameBackJob(e.moved[0], e.what)
 	default:
 		return moveBackJob(e.moved, e.what, opts)
@@ -186,6 +189,12 @@ type undoDoneMsg struct {
 	verb        string // What happened to an item undone: "moved back"
 	err         error  // One line per item not undone, or the cancel
 	notice      string // Said though nothing failed (see batchResult)
+	// renamed are the entries a rename's undo renamed back, path → old path, in the local
+	// folder renamedDir (renamedDirID): the panes follow them as they follow a rename (see
+	// followRenames).
+	renamed      map[string]string
+	renamedDir   string
+	renamedDirID fileID
 }
 
 // apply reports the items not undone, says how many were, and reloads both panes.
@@ -208,6 +217,9 @@ func (msg undoDoneMsg) apply(m *model) tea.Cmd {
 	}
 	if text != "" {
 		cmds = append(cmds, m.notify(text))
+	}
+	if len(msg.renamed) > 0 { // Renames are on the local filesystem only
+		return tea.Batch(append(cmds, m.followRenames(-1, localFS{}, msg.renamedDir, msg.renamedDirID, msg.renamed)...)...)
 	}
 	return tea.Batch(append(cmds, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))...)
 }

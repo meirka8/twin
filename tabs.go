@@ -501,23 +501,37 @@ func isDirectory(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// followRename makes the hidden tab p follow the rename of oldPath to newPath on its source:
-// its directory, if it is oldPath or below it, the entries it lists, its selection, its
-// history and where it left for the trash. So the tab shows the same place under the new
-// name when it is shown, with the cursor and the selection on the same entries, rather than
-// finding its directory gone. A listing it asked for is dropped (it is of the old path); the
-// tab is read when shown, being stale.
+// followRename makes the hidden tab p follow the rename of oldPath to newPath on its
+// source: followRenames of that one rename.
 func (p *pane) followRename(oldPath, newPath string) {
+	p.followRenames(map[string]string{oldPath: newPath})
+}
+
+// followRenames makes the hidden tab p follow renames, old path → new path, on its source:
+// its directory, if it is a renamed path or below one, the entries it lists, its selection,
+// its folder sizes, its history and where it left for the trash. So the tab shows the same
+// place under the new names when it is shown, with the cursor and the selection on the same
+// entries, rather than finding its directory gone. Every path moves at most once, by the
+// rename of the original path it is or is below (a → b, b → a swaps, never moves twice). A
+// listing it asked for is dropped (it is of the old paths); the tab is read when shown,
+// being stale.
+func (p *pane) followRenames(renames map[string]string) {
+	if len(renames) == 0 {
+		return
+	}
+	sep := string(filepath.Separator)
 	moved := func(path string) (string, bool) {
-		if path == oldPath {
-			return newPath, true
+		if to, ok := renames[path]; ok {
+			return to, true
 		}
-		if rest, ok := strings.CutPrefix(path, oldPath+string(filepath.Separator)); ok {
-			return filepath.Join(newPath, rest), true
+		for from, to := range renames { // The old paths are entries of one folder: one at most is above path
+			if rest, ok := strings.CutPrefix(path, from+sep); ok {
+				return filepath.Join(to, rest), true
+			}
 		}
 		return path, false
 	}
-	if p.pending != 0 { // A listing on its way may be of the old path: never install it; the tab is stale and is read again when shown
+	if p.pending != 0 { // A listing on its way may be of an old path: never install it; the tab is stale and is read again when shown
 		p.loadSeq++
 		p.pending = 0
 	}
@@ -528,8 +542,8 @@ func (p *pane) followRename(oldPath, newPath string) {
 		for i, f := range out {
 			if path, ok := moved(f.Path); ok {
 				out[i].Path = path
-				if f.Path == oldPath {
-					out[i].Name = filepath.Base(newPath)
+				if _, renamed := renames[f.Path]; renamed {
+					out[i].Name = filepath.Base(path)
 				}
 			}
 		}
@@ -552,8 +566,10 @@ func (p *pane) followRename(oldPath, newPath string) {
 	}
 	entries := slices.Clone(p.history.entries)
 	for i, e := range entries {
-		if e.focus != "" && filepath.Join(e.path, e.focus) == oldPath {
-			entries[i].focus = filepath.Base(newPath)
+		if e.focus != "" {
+			if to, ok := renames[filepath.Join(e.path, e.focus)]; ok {
+				entries[i].focus = filepath.Base(to)
+			}
 		}
 		entries[i].path, _ = moved(e.path)
 	}
