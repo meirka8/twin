@@ -27,6 +27,12 @@ type modal interface {
 	statusView(m *model) string
 }
 
+// A wideModal is shown over both panes rather than in place of the active one: its
+// paneView gets the width of both panes' boxes.
+type wideModal interface {
+	wide()
+}
+
 // A resizer is a modal that keeps something computed for the size of the pane it is shown
 // in. relayout gives it the new size through resized, which returns its new state.
 type resizer interface {

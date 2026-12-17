@@ -72,6 +72,8 @@ const (
 	jobChmod   // Permissions (attrs.go)
 	jobChown   // Owner (attrs.go)
 	jobLink    // Symlinks or hard links (links.go)
+	jobScan    // Compares two trees, for Synchronize Directories
+	jobSync    // Runs a plan of Synchronize Directories: copies both ways, trashes
 )
 
 func (k jobKind) String() string {
@@ -92,6 +94,10 @@ func (k jobKind) String() string {
 		return "chown"
 	case jobLink:
 		return "link"
+	case jobScan:
+		return "scan"
+	case jobSync:
+		return "sync"
 	default:
 		return "delete"
 	}
@@ -152,6 +158,8 @@ type jobSpec struct {
 	kind  jobKind
 	title string // "Copy 3 items to /mnt/usb"
 	dest  string // The destination directory of a copy or move, or the directory of a delete
+	// from is the other folder of a job between two (a sync, its scan), shown before dest.
+	from string
 	// paths are every path the job reads, writes or removes, for the overlap rule.
 	paths []string
 	// morePaths, if set, adds to paths those that take reading the disk to know (the trash
@@ -619,6 +627,7 @@ type jobInfo struct {
 	kind  jobKind
 	title string
 	dest  string
+	from  string // See jobSpec.from
 	state jobState
 
 	bytes, totalBytes int64
@@ -651,7 +660,7 @@ func (j *job) info() jobInfo {
 	name := j.name
 	j.nameMu.Unlock()
 	in := jobInfo{
-		id: j.id, kind: j.kind, title: j.title, dest: j.dest, state: j.state,
+		id: j.id, kind: j.kind, title: j.title, dest: j.dest, from: j.from, state: j.state,
 		bytes: j.bytes.Load(), totalBytes: j.totalBytes.Load(),
 		files: j.files.Load(), totalFiles: j.totalFiles.Load(),
 		current: name, errors: slices.Clone(j.errLines),

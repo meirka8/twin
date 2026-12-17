@@ -195,6 +195,7 @@ action as in the last column.
 | | | Select the files shown with the extension of the file under the cursor | `select_extension` |
 | | | Select the entries shown whose names the other pane has too | `select_same` |
 | `Shift+F2` | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
+| | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
@@ -303,7 +304,7 @@ F5 then copies across what is missing or newer.
   both sides as different, even within 2 s.
 - A file against a folder, or a name listed twice (in the trash), is different on both sides.
 - Folders are compared by name only, without looking inside. Names match exactly, also on a
-  case-insensitive drive. Contents are not compared.
+  case-insensitive drive. Contents are not compared; [Synchronize directories](#synchronize-directories) can.
 - Entries that the filter or the hidden-files toggle hides are never selected; the notice counts
   them.
 - It works on local folders and on the trash.
@@ -315,6 +316,70 @@ same size, it adds `all newer by exactly 1 hour: a FAT drive across a DST change
 It refuses, and leaves the selections as they were, while a pane is still being read, when a
 directory could not be read in full (press Ctrl+R, then compare again) and when both panes show
 the same directory.
+
+### Synchronize directories
+
+Synchronize Directories (palette only, `sync_dirs`) compares the folders of the two panes as whole
+trees and shows a plan of what to copy which way. You edit the plan and run it. It works on two
+local folders; the trash and other sources are refused. It also refuses when both panes show the
+same folder, when one folder is inside the other (by path or by identity, so a bind mount or a
+link does not get round it), while a pane is still being read and when a listing is incomplete
+(Ctrl+R, then try again).
+
+The scan is a job (Alt+J shows it, and it can be cancelled). It only reads: it never follows a
+symlink, never enters a folder on another mount, and keeps its open descriptors bounded however
+deep the tree is.
+
+- Entries are paired by name, byte for byte. On a drive that ignores case, names that differ only
+  by case are blocked, so a file is never paired with, overwritten by or trashed in place of
+  another that merely looks alike.
+- Times within 2 s count as equal (not a setting). A file is different when its size differs.
+- Symlinks are compared by their target and copied as links, whatever `[copy] symlinks` says. A
+  link against a file is always different.
+- A folder on both sides is entered. A folder on one side only is one item, the whole of it.
+- The default plan copies the newer file over the older one and copies an entry that is on one
+  side only across. Different entries and blocked ones are skipped.
+- Copying over a file that is not older (the newer one, or one of the same time), or over another
+  kind of entry, happens only when you choose the direction yourself. Such an item is marked `→!`
+  or `←!` and counted in the totals and in the y/n question.
+- Contents are not compared unless you ask (`c`), so files of equal size and time are shown as
+  same without a read; the plan line says how many were not compared.
+- Blocked entries are never synced: a mount point, a FIFO, socket or device, a folder against a
+  file, a folder that could not be read, a case alias, a folder that holds the other tree's top.
+
+Marks between the two sides: `→` copy to the right, `←` copy to the left, `=` same, `≠` different
+(skipped), `·` skipped, `✗` trash, `!` blocked; `!` after an arrow means it overwrites a file that
+is not older. On `TERM=linux` and `dumb` they are `>`, `<`, `=`, `#`, `.`, `x` and `!`.
+
+| Key | Does |
+| --- | --- |
+| `Up` / `Down`, `PgUp` / `PgDn`, `Home` / `End` | Move through the entries |
+| `Right` / `Left` | Copy to the right / to the left |
+| `s` | Skip |
+| `d` | Trash an entry that is on one side only |
+| `Space` | Back to the default for the entry |
+| `1`, `2`, `3` | Show or hide the same, the different and the one-sided entries (the same ones are hidden at first) |
+| `c` | Compare contents byte for byte; scans again and drops your choices |
+| `Enter`, then `y` | Run the plan |
+| `Esc` | Close |
+
+Only the entries shown run: hide a group and its entries are left alone. Sending to the trash is
+opt-in for each one-sided entry and is always a move to the trash, never a permanent delete. What
+the trash cannot take (a filesystem without a usable trash) is kept and reported. Ctrl+Z puts back
+what was trashed. A one-sided folder the scan could not read in full (a subfolder it may not
+list, such as one that is execute-only) is never trashed, since it may hold what the scan
+could not see; it can still be copied.
+
+The run is one job, with copies first and trashes last. Anything changed since the scan is
+refused, not copied or overwritten: identity, change time, size and modification time of each
+source and each file to overwrite are checked again, and a one-sided folder also its counts and its
+newest time. A folder of either tree swapped for a link or another folder is refused too. Scan
+again (run Synchronize Directories again) after such a refusal. A run that fails or is cancelled
+leaves every item as it was or synced whole; what was done stays done and nothing is rolled back.
+Copies are not undoable, trashes are.
+
+Compare Directories (above) only selects what differs; the content compare and the action plan
+are here.
 
 ### Folder sizes
 

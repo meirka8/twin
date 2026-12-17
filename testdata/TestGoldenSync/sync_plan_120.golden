@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Synchronize  …xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/left ⇄ …xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/right │
+│ [1] 1 same  [2] 2 different  [3] 4 on one side                                                                       │
+│ Path                                                                                  Left                     Right │
+│ docs/notes.md                                                                               ←     9 2026-03-14 15:09 │
+│ docs/old/                                                            5.9K 2026-03-14 15:09  ✗                        │
+│ docs/report — отчёт.txt                                                16 2026-03-14 16:09  →    10 2026-03-14 15:09 │
+│ photos/                                                                 4 2026-03-14 15:09  →                        │
+│ same.txt                                                                4 2026-03-14 15:09  =     4 2026-03-14 15:09 │
+│ sizes.txt                                                               4 2026-03-14 15:09  ≠     8 2026-03-14 15:09 │
+│ zzz-right-only.txt                                                                          ←     3 2026-03-14 15:09 │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│ docs/old: only on the left (a folder of 2 files, 5.9 KiB) · to the trash                                             │
+│ → 2 (20 B) · ← 2 (12 B) · trash 1 · skip 1                                                                           │
+│ [←/→] Direction  [s] Skip  [d] Trash  [Space] Default  [1-3] Show  [c] Contents  [Enter] Run  [Esc] Close            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Synchronize: ←/→ choose the way, Enter runs, Esc closes
+1Help         3View         4Edit        5Copy        6Move        7MkDir       8Trash       9Palette     10Quit

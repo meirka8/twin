@@ -318,9 +318,14 @@ func unchanged(f file) error {
 		return nil
 	}
 	if !stillUnchanged(f.ID, localID(f.Path, false)) {
-		return fmt.Errorf("%s changed since it was listed; reload (or re-enter the directory) and try again", f.Name)
+		return changedSinceListed(f.Name)
 	}
 	return nil
+}
+
+// changedSinceListed is the refusal of an entry that is no longer as it was listed.
+func changedSinceListed(name string) error {
+	return fmt.Errorf("%s changed since it was listed; reload (or re-enter the directory) and try again", name)
 }
 
 // stillUnchanged reports whether now, a known identity, is the file that was seen as was,

@@ -1,0 +1,8 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Synchronize  …xxxxxxxxxxxxxxxxxxxxxxxx/left ⇄ …xxxxxxxxxxxxxxxxxxxxxxx/right │
+│ Overwrites what is not older · sizes.txt: different, neither newer: sizes d… │
+│ → 4 (5.9 KiB) · ← 2 (12 B) · ! 1 over not older · skip 0 · hidden 1          │
+│ Run? [y] Yes  [n] Back · 1 over files that are not older · copy 4 → (5.9 Ki… │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Synchronize: y runs the plan, any other key goes back
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit
