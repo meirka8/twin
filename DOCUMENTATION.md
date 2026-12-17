@@ -178,10 +178,13 @@ action as in the last column.
 | `*` | | Invert the selection of the files shown; folders keep theirs | `invert_selection` |
 | | | Select the files shown with the extension of the file under the cursor | `select_extension` |
 | | | Select the entries shown whose names the other pane has too | `select_same` |
-| `Alt+F` | | Favorites and drives | `favorites` |
+| `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
 | `Alt+O` | | Open the directory under the cursor in the other pane | `open_in_other` |
+| `Alt+Left` `Alt+Y` | | Go back to the directory the active pane was in before | `back` |
+| `Alt+Right` `Alt+U` | | Go forward again, after Back | `forward` |
+| `Alt+H` | | The active pane's directory history, newest first: go to any of them | `history` |
 | `Alt+J` | | Jobs panel: progress; pause, resume or cancel a job, read its errors | `jobs` |
 | `Alt+L` | | Error log | `error_log` |
 | `Alt+T` | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
@@ -717,18 +720,38 @@ not previewed.
 | `Home` or `g`, `End` or `G` | Top or bottom |
 | `Esc` or `q` | Close |
 
+### Directory history
+
+Each pane remembers the directories it has been in. Alt+Left or Alt+Y goes back to the one
+before, Alt+Right or Alt+U forward again after a Back. Going somewhere new after a Back drops
+the part that was ahead. The cursor returns to the entry it was on in that directory. A
+directory that is gone is skipped with a notice and removed from the history. A pane keeps 100
+entries, for this session only: the history is not saved. The trash and other places that are
+not the local filesystem are not recorded.
+
+Alt+H opens the active pane's history in place of the pane, newest first; `•` marks where the
+pane is now. Enter goes to the entry under the cursor without changing the history, so Back and
+Forward still walk the same list. Esc or Alt+H closes it.
+
 ### Favorites and drives
 
-Alt+F opens a list in place of the active pane: the favorites first (at first, your home
-directory and whichever of Documents, Downloads, Desktop, Pictures, Music and Videos exist in
-it), then `Trash` (see [Trash browser](#trash-browser)), then the drives mounted under `/media`, `/mnt` and `/run/media`.
+Alt+F or Ctrl+\ opens a list in place of the active pane: the favorites first (at first, your
+home directory and whichever of Documents, Downloads, Desktop, Pictures, Music and Videos exist
+in it), then `Trash` (see [Trash browser](#trash-browser)), then the drives mounted under
+`/media`, `/mnt` and `/run/media`, then a Recent section: up to 8 directories, ranked by
+frecency, which combines how often and how lately a directory was visited, with older visits
+counting less (as in zoxide). Favorites are left out of it. Twin starting in a directory is not
+a visit. The list keeps its order while it is open.
 
 | Key | Action |
 | --- | --- |
 | `↑` `↓` or `k` `j`, `Home` `End` | Move |
 | `Enter` | Open in the active pane |
-| `d` or `Delete` | On a favorite: remove it from the list. On a drive: unmount it with `umount`. Both ask `y`/`n` in the status bar first, with the list still showing; `n` or Esc returns to the list |
-| `Esc`, `q` or `Alt+F` | Close |
+| `d` or `Delete` | On a favorite: remove it from the list. On a drive: unmount it with `umount`. Both ask `y`/`n` in the status bar first, with the list still showing; `n` or Esc returns to the list. On a Recent entry: forget it, without asking |
+| `Esc`, `q`, `Alt+F` or `Ctrl+\` | Close |
+
+A forgotten directory stays out of Recent, also against saves from another Twin, until you visit
+it again.
 
 Alt+A adds the directory under the cursor to the favorites, or the active pane's own directory
 when the cursor is on a file or on `..`; a directory already in the list is not added again.
@@ -763,6 +786,9 @@ watch = false                    # Panes refresh only on Ctrl+R
 sort = "time"                    # Panes start sorted by time, newest first
 show_hidden = false              # Panes start without hidden files
 
+[history]
+zoxide = true                    # Recent also draws on zoxide's directories
+
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
 
@@ -781,6 +807,8 @@ verify = false                   # Read each copied file back and compare its sh
 - Keys are written as in the tables, in any case: `Alt+C`, `ctrl+shift+f5`, `F10`. The
   modifiers are ctrl, alt, shift, meta, hyper and super, in any order. A capital letter with a
   modifier is written with Shift: Alt+Shift+C is `alt+shift+c`.
+- The history actions are `back`, `forward` and `history`. Ctrl+\ is a backslash, which TOML
+  needs escaped: write it `'ctrl+\'` or `"ctrl+\\"`.
 - The names of keys are Bubble Tea's: `enter`, `tab`, `esc`, `backspace`, `space`, `up`,
   `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `insert`, `delete`, `f1` to `f63`,
   and rarer ones such as `menu`, `printscreen` or `mediaplay`.
@@ -818,6 +846,11 @@ verify = false                   # Read each copied file back and compare its sh
   digits as numbers; `show_hidden` (`true`) shows hidden files. A pane keeps the order or the
   hidden-files choice you gave it with a key until the config changes that setting. Any other
   value is an error.
+- `[history] zoxide` is `false` (the default) or `true`. When true, Twin runs
+  `zoxide query -ls` once per session (it gives up after 2 seconds) and ranks its existing
+  directories into Recent along with Twin's own visits. They are never saved in `state.json`, and
+  Twin never writes to zoxide. Turning it off drops them; turning it on again reads zoxide again.
+  Any other value is an error.
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
@@ -1009,13 +1042,18 @@ Twin remembers some things between sessions in `$XDG_STATE_HOME/twin/state.json`
 `~/.local/state/twin/state.json`. It writes that file itself:
 
 - the favorites, as soon as they change;
+- the directories visited, as a `frecency` map of path to a visit count and the time of the last
+  visit, a few seconds after visits;
 - the right pane's directory, when Twin quits or its terminal is closed. Next time the right
   pane opens there, unless the directory is gone.
 
 A save changes only what changed. So two Twins running at once keep each other's changes, and
-if both change the favorites, the later change wins. Twin never writes over a file it cannot
-read. If the file cannot be read when Twin starts, Twin says so and saves no favorites in that
-session, so that it does not write its defaults over the file once you fix it; restart Twin
+if both change the favorites, the later change wins; visits from several Twins add up. Twin
+creates an empty `state.json.lock` next to `state.json` and locks it during each save, so two
+Twins never lose each other's changes. Counts are aged once they pass 10000 visits in all, and
+only the 500 directories ranked highest are kept. Twin never writes over a file it cannot
+read. If the file cannot be read when Twin starts, Twin says so and saves no favorites and no
+visits in that session, so that it does not write its defaults over the file once you fix it; restart Twin
 after fixing it.
 
 ## Errors
@@ -1048,6 +1086,7 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
   from the rest of it, and may refuse a btrfs subvolume as another filesystem.
 - The config file sets the keys, the theme, the view, the panes, the jobs and the copy options so far.
+- A pane's directory history is not saved; only the visit counts behind Recent are.
 - A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
   starts from `[panes]`.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
@@ -1107,7 +1146,8 @@ the list showing.
 | `rename.go` | Rename in place, and the job that undoes it |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
-| `state.go` | Saving and reading the state: favorites and the right pane's directory |
+| `state.go` | Saving and reading the state: favorites, visit counts and the right pane's directory |
+| `history.go`, `modal_history.go` | Each pane's directory history, the visit counts behind Recent, the zoxide import; the history list |
 | `view.go`, `styles.go` | Rendering and its styles |
 | `utils.go` | Fuzzy matching, text wrapping and small helpers |
 

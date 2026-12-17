@@ -10,11 +10,15 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// favoritesModal lists the favorites, the trash, then the mounted drives, in place of the
-// active pane. Enter opens the entry under the cursor in the active pane; d asks to remove a
-// favorite or to unmount a drive.
+// favoritesModal lists the favorites, the trash, the mounted drives, then the directories
+// visited most that are not favorites (Recent, see recentDirs), in place of the active pane.
+// Enter opens the entry under the cursor in the active pane; d asks to remove a favorite or
+// to unmount a drive, and takes a recent directory out of Recent.
 type favoritesModal struct {
-	cursor int // Index into the favorites followed by the drives
+	cursor int // Index into favoriteEntries
+	// recent is the Recent section, ranked once when the popup opens, so that a save that
+	// comes meanwhile never moves an entry between the moment it is drawn and Enter or d.
+	recent []string
 }
 
 func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
@@ -22,7 +26,7 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	if !ok {
 		return f, nil
 	}
-	entries := favoriteEntries(m)
+	entries := f.entries(m)
 	f.cursor = clampIndex(f.cursor, len(entries)) // An unmount or a removal shortens the list
 	if m.keyRuns(key, "favorites") {              // The key that opened it closes it
 		return nil, nil
@@ -50,6 +54,10 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 			break // The trash is always there
 		}
 		path := entries[f.cursor]
+		if f.cursor >= recentStart(m) {
+			f.recent = slices.DeleteFunc(slices.Clone(f.recent), func(dir string) bool { return dir == path })
+			return f, m.forget(path)
+		}
 		if f.cursor < len(m.favorites) {
 			m.openModal(newConfirmModal(fmt.Sprintf("Remove '%s' from favorites?", path), func(m *model) tea.Cmd {
 				return m.setFavorites(slices.DeleteFunc(slices.Clone(m.favorites), func(p string) bool { return p == path }))
@@ -65,7 +73,7 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 }
 
 func (f favoritesModal) paneView(m *model, width, height int) string {
-	cursor := clampIndex(f.cursor, len(favoriteEntries(m)))
+	cursor := clampIndex(f.cursor, len(f.entries(m)))
 	// The popup's content is as wide as the box leaves it: a longer path loses its start,
 	// and the hint wraps.
 	room := max(width-m.styles.popup.GetHorizontalFrameSize(), 0)
@@ -90,11 +98,19 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 			item(len(m.favorites)+1+i, drive)
 		}
 	}
+	if len(f.recent) > 0 {
+		s.WriteString(m.styles.separator.Render(ansi.Truncate("── Recent "+strings.Repeat("─", 12), room, "")) + "\n")
+		for i, dir := range f.recent {
+			item(recentStart(m)+i, dir)
+		}
+	}
 
 	hints := []string{"[Enter] Go", "[Esc] Close"}
 	switch {
 	case cursor < len(m.favorites):
 		hints = append(hints, "[Delete/d] Remove")
+	case cursor >= recentStart(m):
+		hints = append(hints, "[Delete/d] Forget")
 	case cursor > len(m.favorites):
 		hints = append(hints, "[d] Unmount")
 	}
@@ -103,10 +119,16 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, m.styles.popup.Render(s.String()))
 }
 
-// favoriteEntries are the entries of the favorites popup, in its order: the favorites, the
-// trash (at index len(m.favorites), named trashRoot) and the drives.
-func favoriteEntries(m *model) []string {
-	return slices.Concat(m.favorites, []string{trashRoot}, m.drives)
+// entries are the entries of the favorites popup, in its order: the favorites, the trash
+// (at index len(m.favorites), named trashRoot), the drives and, from recentStart, the
+// recent directories.
+func (f favoritesModal) entries(m *model) []string {
+	return slices.Concat(m.favorites, []string{trashRoot}, m.drives, f.recent)
+}
+
+// recentStart is the index of the first recent directory in favoriteEntries.
+func recentStart(m *model) int {
+	return len(m.favorites) + 1 + len(m.drives)
 }
 
 // wrapHints puts hints on as few lines of width cells as they fit on, two spaces apart.

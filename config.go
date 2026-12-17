@@ -36,6 +36,8 @@ type config struct {
 	Panes panesConfig `toml:"panes"`
 	// Open are the [[open]] rules: which program opens which files; see open.go.
 	Open []openRule `toml:"open"`
+	// History sets where the favorites' Recent section comes from; see history.go.
+	History historyConfig `toml:"history"`
 }
 
 // copyConfig is the [copy] section. A job takes it when it is made, so a change applies to
@@ -421,7 +423,7 @@ func (msg configMsg) apply(m *model) tea.Cmd {
 	} else if msg.changed {
 		was, watched := m.cfg.View.gitOn(), m.cfg.View.watchOn()
 		m.setConfig(msg.cfg, msg.actions)
-		cmd = tea.Batch(m.setGit(was), m.setWatch(watched))
+		cmd = tea.Batch(m.setGit(was), m.setWatch(watched), m.importZoxide())
 	}
 	m.configStamp = msg.stamp // A mistake is reported once, not at every check
 	return tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp))

@@ -193,6 +193,8 @@ type model struct {
 	jobFlashes []int
 	// undo holds the operations Ctrl+Z can put back, the last one on top; see undo.go.
 	undo undoStack
+	// frecency ranks the directories the favorites show under Recent; see history.go.
+	frecency frecencyState
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,
@@ -209,7 +211,7 @@ func initialModel() model {
 	st, err := readState(stateFile)
 	unread := err != nil
 	if unread {
-		errs = append(errs, fmt.Errorf("%w; Twin saves no favorites until it starts with the file fixed or removed", err))
+		errs = append(errs, fmt.Errorf("%w; Twin saves no favorites or history until it starts with the file fixed or removed", err))
 	}
 
 	m := newModel(cwd, startDir(st.RightDir, cwd))
@@ -219,6 +221,7 @@ func initialModel() model {
 	m.home, _ = os.UserHomeDir() // Without one, headers write paths in full
 	m.newWatcher = newFSWatcher
 	m.favorites = st.Favorites
+	m.frecency.known = st.Frecency
 	if m.favorites == nil {
 		m.favorites = getStandardPaths()
 	}
@@ -236,6 +239,7 @@ func initialModel() model {
 		}
 		errs = append(errs, err) // With a mistake in the file, the default keys stay
 	}
+	m.frecency.zoxided = m.cfg.History.Zoxide // Init asks zoxide
 	m.startErr = errors.Join(errs...)
 	return m
 }
@@ -319,8 +323,9 @@ type startErrorMsg struct {
 func (msg startErrorMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
 
 // Init loads both panes, asks the terminal for its background (for the theme's light or
-// dark mode), reports what went wrong reading the config and the state, and starts
-// watching the config file and the panes' directories.
+// dark mode), reports what went wrong reading the config and the state, starts watching
+// the config file and the panes' directories, and reads zoxide's directories if the config
+// says to.
 func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd(), tea.RequestBackgroundColor}
 	if err := m.startErr; err != nil {
@@ -328,6 +333,9 @@ func (m model) Init() tea.Cmd {
 	}
 	if m.configPath != "" {
 		cmds = append(cmds, watchConfigCmd(m.configPath, m.configStamp))
+	}
+	if m.cfg.History.Zoxide {
+		cmds = append(cmds, zoxideCmd())
 	}
 	if m.newWatcher != nil && m.cfg.View.watchOn() {
 		cmds = append(cmds, startWatchCmd(m.watchGen, m.newWatcher))
