@@ -244,12 +244,16 @@ func TestMakeDirRemovesWhatItCouldNotOpen(t *testing.T) {
 	}
 	assertGone(t, filepath.Join(dir, "x"))
 
-	// Swapped for another directory meanwhile: that one stays.
+	// Swapped for another directory meanwhile: that one stays. The other directory exists
+	// before the swap, so it cannot get the removed one's inode number back.
+	mkdirs(t, dir, "other")
 	openMade = func(dst *dirHandle, name string, made *unix.Statx_t) (*dirHandle, *unix.Statx_t, error) {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
-		mkdirs(t, dir, name)
+		if err := os.Rename(filepath.Join(dir, "other"), filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
 		return old(dst, name, made)
 	}
 	if _, _, err := makeDir(d, "y", target{}); !errors.Is(err, errDestChanged) {
