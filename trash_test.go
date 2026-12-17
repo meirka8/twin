@@ -649,14 +649,14 @@ func TestTrashDirsListsTheDrives(t *testing.T) {
 	old := driveRoots
 	driveRoots = []string{filepath.Dir(drive)}
 	t.Cleanup(func() { driveRoots = old })
-	if dirs := trashDirs(); strings.Join(dirs, ",") != trash {
+	if dirs, _ := trashDirs(); strings.Join(dirs, ",") != trash {
 		t.Errorf("dirs %q", dirs)
 	}
 	own := filepath.Join(drive, ".Trash-"+strconv.Itoa(os.Getuid()))
 	if err := os.Mkdir(own, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if dirs := trashDirs(); strings.Join(dirs, ",") != trash+","+own {
+	if dirs, _ := trashDirs(); strings.Join(dirs, ",") != trash+","+own {
 		t.Errorf("dirs %q", dirs)
 	}
 }

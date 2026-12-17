@@ -137,7 +137,9 @@ func (c conflictModal) uncovered(m *model) modal {
 }
 
 func (c conflictModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
-	if c.guard.blocks(m, msg) {
+	// Cancelling and skipping change nothing on disk: never held back by the guard. Only the
+	// keys that act (overwrite, rename, if older) wait for it.
+	if !c.safeKey(msg) && c.guard.blocks(m, msg) {
 		return c, nil
 	}
 	if c.renaming {
@@ -177,6 +179,20 @@ func (c conflictModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	}
 	return nil, c.run(m)
 }
+
+// safeKey reports whether msg is a key that only cancels or skips: Esc (the batch, or the
+// new name being typed), or a skip key while no name is typed.
+func (c conflictModal) safeKey(msg tea.Msg) bool {
+	key, ok := msg.(tea.KeyPressMsg)
+	if !ok {
+		return false
+	}
+	k := key.String()
+	return k == "esc" || !c.renaming && slices.Contains(conflictSkipKeys, k)
+}
+
+// conflictSkipKeys are the keys of conflictKeys that skip (a test checks it).
+var conflictSkipKeys = []string{"s", "S", "n", "N", "enter"}
 
 // answer decides the conflict shown with choice, and with all every one after it too, up
 // to one that choice is not an answer to, or, for an overwrite, one of another kind: files

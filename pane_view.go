@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,8 +81,9 @@ type column struct {
 // rowContext is what a column's cell knows besides its file: the time the ages count
 // from, and the file's git mark.
 type rowContext struct {
-	now time.Time
-	git gitMark
+	now  time.Time
+	git  gitMark
+	home string // Written as "~", in the trash's origin column
 }
 
 // columns are the columns Full mode can show after the name, in their default order. When
@@ -173,6 +175,8 @@ func fitColumns(names []string, width int, git bool) (shown []column, nameWidth 
 		}
 		if i := slices.IndexFunc(columns, func(c column) bool { return c.name == n }); i >= 0 {
 			shown = append(shown, columns[i])
+		} else if n == originColumn.name {
+			shown = append(shown, originColumn)
 		}
 	}
 	for {
@@ -204,6 +208,9 @@ func (l listing) fitColumns(width int, git bool) (shown []column, nameWidth int)
 
 // fullRows writes the rows of Full mode: one entry a row, its name and then its columns.
 func (p pane) fullRows(s *strings.Builder, st *styles, l listing) {
+	if isTrash(p.source) && p.path == trashRoot {
+		l.columns = trashColumns(l.columns)
+	}
 	cols, nameWidth := l.fitColumns(p.width, p.git != nil)
 	for i := p.viewportY; i < len(p.files) && i < p.viewportY+p.listRows(); i++ {
 		s.WriteString(fitRow(p.fullRow(i, cols, nameWidth, st, l), p.width) + "\n")
@@ -231,7 +238,7 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing
 	for _, c := range cols {
 		text, style := "", lipgloss.Style{}
 		if !f.IsParent {
-			text, style = c.cell(f, rowContext{now: l.now, git: p.gitMarks[f.Name]}, st)
+			text, style = c.cell(f, rowContext{now: l.now, git: p.gitMarks[f.Name], home: l.home}, st)
 		}
 		cells = append(cells, " "+padLeft(ansi.Truncate(text, c.width, ""), c.width))
 		cellStyles = append(cellStyles, style)
@@ -318,6 +325,9 @@ func nameCell(f file, width int, icons bool) string {
 // a symlink's ends in "@", as in ls -F, which is never cut off.
 func fitName(f file, width int) string {
 	name := safeText(f.Name)
+	if f.Trash != nil && f.Trash.err != nil {
+		name = "!" + name // Its record is wrong: the status line says how
+	}
 	if !f.IsSymlink {
 		return truncateMiddle(name, width)
 	}
@@ -360,10 +370,14 @@ func sizeCell(f file, _ rowContext, st *styles) (string, lipgloss.Style) {
 }
 
 func ageCell(f file, row rowContext, st *styles) (string, lipgloss.Style) {
-	if f.ModTime.IsZero() {
+	when := f.ModTime
+	if f.Trash != nil { // In the trash: how long ago it was trashed
+		when = f.Trash.deleted
+	}
+	if when.IsZero() {
 		return "", st.dim
 	}
-	text, scale := formatAge(f.ModTime, row.now)
+	text, scale := formatAge(when, row.now)
 	return text, st.ages[scale]
 }
 
@@ -462,4 +476,31 @@ func permissions(mode fs.FileMode) string {
 	special(6, mode&fs.ModeSetgid != 0, 's', 'S')
 	special(9, mode&fs.ModeSticky != 0, 't', 'T')
 	return string(b)
+}
+
+// originColumn is the column of the trash's top, in place of the permissions: the folder an
+// item was trashed from, its end kept, "?" when its record does not say.
+var originColumn = column{name: "origin", width: originWidth, cell: originCell}
+
+// originWidth is the width of the origin column.
+const originWidth = 16
+
+// trashColumns are the columns names for the trash's top: the permissions give way to the
+// origin.
+func trashColumns(names []string) []string {
+	out := slices.Clone(names)
+	for i, n := range out {
+		if n == "perms" {
+			out[i] = originColumn.name
+		}
+	}
+	return out
+}
+
+func originCell(f file, row rowContext, st *styles) (string, lipgloss.Style) {
+	if f.Trash == nil || f.Trash.originalPath == "" {
+		return "?", st.dim
+	}
+	dir, _ := breadcrumb(filepath.Dir(f.Trash.originalPath), row.home, 1<<20)
+	return truncateStart(dir, originWidth), st.perms
 }

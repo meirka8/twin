@@ -48,24 +48,20 @@ func (c asyncConfirm) uncovered(m *model) modal {
 }
 
 func (c asyncConfirm) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
-	if c.blocks(m, msg) {
-		return c, nil
-	}
 	key, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return c, nil
-	}
-	k := strings.ToLower(key.String())
-	switch {
-	case slices.Contains(asyncConfirmKeys, k):
-		c.answered()
-		return nil, c.onYes(m)
-	case k == "esc" || k == "enter" || k == "n":
-		c.answered()
+	if k := strings.ToLower(key.String()); ok && (k == "esc" || k == "enter" || k == "n") {
+		// Keeping is always safe: never held back by the guard.
 		if c.onNo == nil {
 			return nil, nil
 		}
 		return nil, c.onNo(m)
+	}
+	if c.blocks(m, msg) || !ok {
+		return c, nil
+	}
+	if slices.Contains(asyncConfirmKeys, strings.ToLower(key.String())) {
+		c.answered()
+		return nil, c.onYes(m)
 	}
 	c.arm(m) // A key it does not take: keys typed on after it must wait for a quiet spell
 	return c, nil

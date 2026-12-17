@@ -117,6 +117,26 @@ responsibility rather than by feature:
   command, which takes the source(s), checks again. Copy Path is the exception: it copies text.
   A pane that changes source drops its selection, since paths of different sources can look
   alike. Sources are compared with `==`; add `var _ = assertComparable[T]` for a new one.
+  `transferSources(move, src, dst)` is the check for copy and move: the destination must be
+  `localFS`, and a copy may read from a `localBacked` source (its paths are real OS paths: the
+  trash, later search results); `localOnly` refuses a `trashSource` with `errTrashReadOnly`.
+  A `nestedSource` (`Leave`) is entered from the local filesystem and left at its top.
+- `trash_source.go` — `trashSource`, an empty struct: the merged listing of every trash
+  (`listTrashRoot`, one `trashEntry` per item in `file.Trash`) at `trashRoot`, and the real
+  `files/` directories below a trashed folder. It is a `localBacked` and a `nestedSource`: Esc,
+  Backspace and `..` at the top call `pane.leaveCmd`, which returns to `pane.back`, the local
+  directory the pane entered from. `trashMountTops` reads `/proc/mounts` through `readMounts`
+  and lists local filesystems only (an allowlist of types, so network and FUSE mounts are
+  never touched); `uniqueNames` refuses a batch with two equal names, which the trash can have.
+- `trash_browser.go` — what the trash pane does with its items, only on whole items at the top
+  (`trashItems`): `restoreTargets` (Alt+Z) runs `trashRestoreJob`, which calls `restoreItems`
+  (shared with the undo of a trash, one `untrash` per item) and offers the other pane's folder
+  for items whose folder is gone; `deleteFromTrash` (Shift+F8) and `emptyTrash` run
+  `trashDeleteJob` through `removeTrashEntries`, which removes a file in `files/` only while it
+  is the one listed and its `.trashinfo` only while its `infoID` is the listed record's.
+  `emptyTrash` counts first as a `jobCount` job (`planEmptyTrash`, cancellable) and then asks in
+  an `asyncConfirm`, removing only what it counted. `forgetTrashed` drops the entries of items
+  gone from the trash from the undo stack.
 - `update.go` — `Update()` wraps `route`, which does the routing below, and calls `m.syncJobs()`
   after every message (see `view_jobs.go`). A `result` (see `msg.go`) applies itself, whatever modal
   is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
@@ -141,7 +161,7 @@ responsibility rather than by feature:
   `update`. A dialog that refuses a key's request must `arm` again, so keys typed on do not
   answer what it shows next. Times come from `m.keyClock` (`time.Now`; tests set it). A modal that keeps something sized for the pane
   implements the optional `resizer`, which `relayout` calls. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
-  question and text prompt, each taking a callback), `modal_async_confirm.go` (`asyncConfirm`, the question a result asks, here "Delete for good?": it embeds `keyGuard`, is opened with `openBelow`, and only Shift+Delete or Shift+F8 confirms; Esc, Enter and n dismiss it, every other key is ignored), `modal_conflict.go` (the conflict dialog:
+  question and text prompt, each taking a callback; `confirmModal` embeds `keyGuard`, whose zero value blocks nothing, so only one opened with `openBelow` or after an ignored key waits), `modal_async_confirm.go` (`asyncConfirm`, the question a result asks, here "Delete for good?": it embeds `keyGuard`, is opened with `openBelow`, and only Shift+Delete or Shift+F8 confirms; Esc, Enter and n dismiss it, every other key is ignored), `modal_conflict.go` (the conflict dialog:
   source and destination side by side; Overwrite/Merge, Skip, Rename, Overwrite if older, and an
   "apply to all" box on Tab; it runs the copy/move batch. A decided item is a `transferItem`
   with the new destination name when renamed and the `ifOlder` flag; `batchPlan.taken` holds
@@ -330,7 +350,8 @@ responsibility rather than by feature:
   Everything below the top is opened with `O_NOFOLLOW` and checked on its fd; the
   `.trashinfo` is written, fsynced and its directory fsynced before the rename. `untrash`
   restores relative to the original folder's fd with RENAME_NOREPLACE, never outside the
-  filesystem's top; `listTrash` and `trashDirs` serve the trash browser.
+  filesystem's top; `listTrash` and `trashDirs` (which returns the mount list's error with
+  the directories, each filesystem's trash once) serve the trash browser.
 - `git.go` — git status for the panes (shown through `pane_git.go`, `pane_header.go` and the git column of `pane_view.go`):
   `newGitCache()` (owned by the model) runs `git status --porcelain=v2 -z` once per repo root
   inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /

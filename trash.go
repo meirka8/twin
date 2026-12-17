@@ -136,8 +136,11 @@ type trashedItem struct {
 	name         string // Its name in files/; its .trashinfo is info/<name>.trashinfo
 	originalPath string // Where it was, absolute
 	// id is the item as it was put in the trash (zero if unknown): untrash restores it only
-	// while it is still that file.
+	// while it is still that file, and never an item whose identity is unknown.
 	id fileID
+	// infoID is the identity of its .trashinfo as made or listed, zero if unknown: a record
+	// of the same name made since is another item's, and is never removed in its place.
+	infoID fileID
 }
 
 // filesPath is where the item is in the trash.
@@ -350,6 +353,7 @@ func trashFile(ctx context.Context, f file) (trashedItem, error) {
 		if st, err := statxAt(filesFD, item.name); err == nil {
 			item.id = statxID(st)
 		}
+		item.infoID = infoID
 		return item, nil
 	}
 	return trashedItem{}, fmt.Errorf("trash %s: too many items of that name in %s", f.Name, t.dir)
@@ -428,17 +432,29 @@ func homeTrashDir() (string, error) {
 }
 
 // trashDirs lists the trash directories to show: the home trash, and those of the mounted
-// drives that exist and pass the checks (see mountTrash).
-func trashDirs() []string {
+// filesystems (see trashMountTops) that exist and pass the checks (see mountTrash), each
+// once: a filesystem mounted at two places (a bind mount) shows its trash once. The error
+// is the mount list's: the home trash is listed without it.
+func trashDirs() ([]string, error) {
 	var dirs []string
+	var ids []fileID
+	add := func(dir string) {
+		id := localID(dir, true)
+		if slices.Contains(dirs, dir) || slices.ContainsFunc(ids, id.same) {
+			return
+		}
+		dirs, ids = append(dirs, dir), append(ids, id)
+	}
 	if home, err := homeTrashDir(); err == nil {
-		dirs = append(dirs, home)
+		add(home)
 	}
-	drives, _ := getMountedDrives() // Without the drive list, the home trash is still there
-	for _, top := range drives {
-		dirs = append(dirs, mountTrashDirs(top, trashUID())...)
+	tops, err := trashMountTops()
+	for _, top := range tops {
+		for _, dir := range mountTrashDirs(top, trashUID()) {
+			add(dir)
+		}
 	}
-	return dirs
+	return dirs, err
 }
 
 // mountTrashDirs lists the trash directories of uid at top that exist and pass the checks:
@@ -800,7 +816,7 @@ func untrash(it trashedItem) error {
 		if err != nil {
 			return fmt.Errorf("restore %s: %w", it.originalPath, err)
 		}
-		if real != it.top && !strings.HasPrefix(real, it.top+"/") {
+		if !insideDir(real, it.top) { // Which a top of "/" holds everything of
 			return fmt.Errorf("restore %s: it leads outside %s, the filesystem of its trash", it.originalPath, it.top)
 		}
 	}
@@ -815,8 +831,18 @@ func untrash(it trashedItem) error {
 		return fmt.Errorf("restore %s: %w", it.originalPath, err)
 	}
 	filesFD := int(t.files.Fd())
-	if it.id.known() && !stillUnchanged(it.id, idAt(filesFD, it.name)) {
+	if !it.id.known() {
+		return fmt.Errorf("restore %s: the item in the trash cannot be told from another one put there under its name; copy it out instead", it.originalPath)
+	}
+	if !stillUnchanged(it.id, idAt(filesFD, it.name)) {
 		return fmt.Errorf("restore %s: it changed in the trash since it was trashed", it.originalPath)
+	}
+	// The record to remove once it is out: the one made or listed, or else the one there now,
+	// before the rename (no other item can make one of its name while it is in files/).
+	infoName := it.name + ".trashinfo"
+	record := it.infoID
+	if !record.known() {
+		record = idAt(int(t.info.Fd()), infoName)
 	}
 	if sameDev(t.files, dir) != nil {
 		return fmt.Errorf("restore %s: it is on another filesystem than the trash; copy it out instead", it.originalPath)
@@ -832,7 +858,8 @@ func untrash(it trashedItem) error {
 	case err != nil:
 		return fmt.Errorf("restore %s: %w", it.originalPath, err)
 	}
-	if err := unix.Unlinkat(int(t.info.Fd()), it.name+".trashinfo", 0); err != nil && !errors.Is(err, unix.ENOENT) {
+	// Only while it is still that record: one made since is another item's.
+	if err := removeTrashInfo(int(t.info.Fd()), infoName, record); err != nil {
 		return fmt.Errorf("restore %s: restored, but its record %s is left: %w", it.originalPath, it.infoPath(), err)
 	}
 	return nil
@@ -999,6 +1026,7 @@ func listTrash(trash string) ([]trashEntry, error) {
 			continue // Not a record
 		}
 		e := trashEntry{trashedItem: trashedItem{trashDir: trash, top: top, name: name}}
+		e.infoID = idAt(int(t.info.Fd()), info)
 		e.originalPath, e.deleted, e.err = readTrashInfo(t.info, info, e.infoPath(), from, top != "")
 		if !inFiles[name] {
 			e.err = errors.Join(e.err, errors.New("its file is missing from the trash"))

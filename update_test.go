@@ -476,9 +476,9 @@ func TestDialogOverFavoritesReturnsToTheList(t *testing.T) {
 	if _, ok := top(m).(favoritesModal); !ok || len(m.favorites) != 1 || m.favorites[0] != dir {
 		t.Fatalf("expected the list without %s, got %T with %v", other, top(m), m.favorites)
 	}
-	m = send(t, m, press(tea.KeyEnter)) // The cursor followed the shorter list
-	if top(m) != nil || m.leftPane.path != dir {
-		t.Fatalf("Enter on %s: %T open, pane at %s", dir, top(m), m.leftPane.path)
+	m = send(t, m, press(tea.KeyEnter)) // The cursor stayed in the shorter list: on the trash
+	if top(m) != nil || m.leftPane.path != trashRoot {
+		t.Fatalf("Enter on the trash: %T open, pane at %s", top(m), m.leftPane.path)
 	}
 }
 
@@ -747,7 +747,7 @@ func TestFavoritesDrives(t *testing.T) {
 		t.Fatalf("no unmount question:\n%s", m.render())
 	}
 	m = send(t, m, key('n'))
-	if f, ok := top(m).(favoritesModal); !ok || f.cursor != 20 {
+	if f, ok := top(m).(favoritesModal); !ok || f.cursor != 21 { // After the favorite and the trash
 		t.Fatalf("n did not return to the list on the drive: %+v", top(m))
 	}
 

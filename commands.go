@@ -206,7 +206,7 @@ func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
 func planTransferCmd(src Source, files []file, dst Source, destDir string, move bool) tea.Cmd {
 	return func() tea.Msg {
 		msg := transferPlannedMsg{src: src, dst: dst, destPath: destDir, move: move}
-		if err := localOnly(transferAction(move), src, dst); err != nil {
+		if err := transferSources(move, src, dst); err != nil {
 			msg.plan.rejected = []string{err.Error()}
 			return msg
 		}

@@ -11,12 +11,12 @@
 │ Trash                Alt+D F8 Delete ││                                      │
 │ Delete         Shift+F8 Shift+Delete ││                                      │
 │ Undo                          Ctrl+Z ││                                      │
+│ Restore                        Alt+Z ││                                      │
+│ Empty Trash                          ││                                      │
 │ Copy Path                      Alt+P ││                                      │
 │ Select                        Insert ││                                      │
 │ Favorites                      Alt+F ││                                      │
 │ Add Fav                        Alt+A ││                                      │
-│ Sync Panes                     Alt+I ││                                      │
-│ Open in Other                  Alt+O ││                                      │
 │                                      ││                                      │
 │ Quit; asks first while jobs run      ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

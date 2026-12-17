@@ -38,6 +38,9 @@ type file struct {
 	Owner string
 	// LinkTarget is what a symlink points to, as written in the link; empty otherwise.
 	LinkTarget string
+	// Trash is the record of an item at the top of the trash (see trashSource); nil for
+	// every other entry. It is never changed once listed.
+	Trash *trashEntry
 }
 
 // fileID identifies a file as it was listed: the device and inode of the entry itself (a
