@@ -127,6 +127,7 @@ func TestRemoveSourcesRefusesAnotherMount(t *testing.T) {
 	writeFiles(t, src, "data", "f")
 	writeFiles(t, dst, "data", "f")
 	e := copied{src: filepath.Join(src, "f"), dst: filepath.Join(dst, "f"), name: "f",
+		srcDir: topNode(t, src), srcName: "f", dstDir: topNode(t, dst), dstName: "f",
 		source: stateOf(filepath.Join(src, "f")), placed: stateOf(filepath.Join(dst, "f")), mount: mountAt(t, src)}
 	fakeMountPoints(t, src)
 	c := newCopier()
@@ -216,6 +217,22 @@ func TestRealMountsUnderUnshare(t *testing.T) {
 	}
 	if overlap(resolveJobPaths([]string{at("R/D")}), resolveJobPaths([]string{at("other/x")})) {
 		t.Fatal("unrelated paths overlap")
+	}
+
+	// A destination inside the source, through a bind mount the path checks cannot see:
+	// the copy refuses the folder it is writing into, rather than copy its copy forever.
+	mkdirs(t, root, "loop/item/sub", "mnt")
+	writeFiles(t, at("loop/item/sub"), "x", "f")
+	mount(at("loop/item/sub"), at("mnt"), "", unix.MS_BIND)
+	for _, move := range []bool{false, true} {
+		err = transferFiles(context.Background(), cleanBatch(fileNamed(t, at("loop"), "item")), at("mnt"), move, copyOptions{}, noProgress{})
+		if err == nil || !strings.Contains(err.Error(), "is a folder this copy is already in") {
+			t.Fatalf("move %v into a bind mount of the source: %v", move, err)
+		}
+		if readFile(t, at("loop/item/sub/f")) != "x" {
+			t.Fatalf("move %v: the source changed", move)
+		}
+		_ = removeTree(at("mnt/item"))
 	}
 }
 

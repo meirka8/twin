@@ -483,26 +483,26 @@ func TestPreserveOwnerNotPermitted(t *testing.T) {
 	}
 }
 
-// stubChown records the calls to lchown and fchown, by kind, and answers them with err.
+// stubChown records the calls to lchownAt and fchown, by kind, and answers them with err.
 func stubChown(t *testing.T, err error) *[]string {
 	t.Helper()
 	var calls []string
-	oldL, oldF := lchown, fchown
-	lchown = func(path string, uid, gid int) error {
-		calls = append(calls, "path")
+	oldL, oldF := lchownAt, fchown
+	lchownAt = func(int, string, int, int) error {
+		calls = append(calls, "link")
 		return err
 	}
 	fchown = func(*os.File, int, int) error {
 		calls = append(calls, "file")
 		return err
 	}
-	t.Cleanup(func() { lchown, fchown = oldL, oldF })
+	t.Cleanup(func() { lchownAt, fchown = oldL, oldF })
 	return &calls
 }
 
 // preserve_owner chowns what is not the source's already: a file through its open
-// temporary file, a directory or a link by path (lchown, never through a link). Another
-// failure than EPERM is named.
+// temporary file, a directory through its descriptor, a link relative to its folder
+// (fchownat, never through the link). Another failure than EPERM is named.
 func TestPreserveOwnerChownsEachKind(t *testing.T) {
 	other := someoneElses(t)
 	src, dst := t.TempDir(), t.TempDir()
@@ -525,14 +525,14 @@ func TestPreserveOwnerChownsEachKind(t *testing.T) {
 		t.Errorf("notice %q, err %v", notice, err)
 	}
 
-	// A link of someone else's is chowned by path.
+	// A link of someone else's is chowned relative to its folder.
 	*calls = nil
 	if os.Geteuid() != 0 {
 		var st unix.Statx_t
 		st.Uid, st.Gid = 0, 0
 		symlink(t, "x", filepath.Join(dst, "ln"))
 		c := &copier{ctx: context.Background(), prog: noProgress{}, opts: keepOwnerOpt}
-		if _, _, missed := c.keepPathOwner(filepath.Join(dst, "ln"), &st); !missed || !slices.Equal(*calls, []string{"path", "path"}) {
+		if _, _, missed := c.keepLinkOwner(openTopT(t, dst), "ln", &st); !missed || !slices.Equal(*calls, []string{"link", "link"}) {
 			t.Errorf("link: missed %v, calls %q", missed, *calls)
 		}
 	}
@@ -663,7 +663,7 @@ func TestKeptMode(t *testing.T) {
 	if os.Geteuid() != 0 {
 		var st unix.Statx_t
 		st.Uid, st.Gid = uint32(os.Geteuid())+1, uint32(os.Getegid())
-		uid, gid, _ := newCopier().keepPathOwner(filepath.Join(dst, "own"), &st)
+		uid, gid, _ := newCopier().keepLinkOwner(openTopT(t, dst), "own", &st)
 		if uid || !gid {
 			t.Errorf("keepOwner of another's: %v %v", uid, gid)
 		}
@@ -777,30 +777,29 @@ func TestCopyRefusesASourceSwappedMeanwhile(t *testing.T) {
 	mkdirs(t, src, "da", "db")
 	symlink(t, "a", filepath.Join(src, "la"))
 	symlink(t, "da", filepath.Join(src, "lda"))
-	c := newCopier()
 	at := func(n string) string { return filepath.Join(src, n) }
+	from := openTopT(t, src)
 	for _, tt := range []struct {
-		name   string
-		copy   func() error
-		chosen string
+		name string
+		open func() error
 	}{
-		{"another file", func() error { return c.copyFile(at("b"), filepath.Join(dst, "1"), "1", target{}, statxOf(t, at("a"))) }, "1"},
-		{"a link to the file", func() error { return c.copyFile(at("la"), filepath.Join(dst, "2"), "2", target{}, statxOf(t, at("a"))) }, "2"},
-		{"another folder", func() error { return c.copyDir(at("db"), filepath.Join(dst, "3"), "3", target{}, statxOf(t, at("da"))) }, "3"},
-		{"a link to the folder", func() error {
-			return c.copyDir(at("lda"), filepath.Join(dst, "4"), "4", target{}, statxOf(t, at("da")))
-		}, "4"},
+		{"another file", func() error { _, _, err := from.openFile("b", statxOf(t, at("a"))); return err }},
+		{"a link to the file", func() error { _, _, err := from.openFile("la", statxOf(t, at("a"))); return err }},
+		{"another folder", func() error { _, _, err := from.openChild("db", statxOf(t, at("da"))); return err }},
+		{"a link to the folder", func() error { _, _, err := from.openChild("lda", statxOf(t, at("da"))); return err }},
+		{"a followed link's folder replaced", func() error { _, _, err := openExact(at("db"), statxOf(t, at("da"))); return err }},
+		{"a followed link's folder now a link", func() error { _, _, err := openExact(at("lda"), statxOf(t, at("da"))); return err }},
+		{"a followed link's file replaced", func() error { _, _, err := openSource(at("b"), statxOf(t, at("a")), 0); return err }},
 	} {
-		if err := tt.copy(); !errors.Is(err, errSourceChanged) {
+		if err := sourceErr(tt.open()); !errors.Is(err, errSourceChanged) {
 			t.Errorf("%s: %v", tt.name, err)
 		}
-		assertGone(t, filepath.Join(dst, tt.chosen))
 	}
-	assertNoTemporaryFiles(t, dst)
 
 	// A folder that holds the destination, reached some way the link checks did not see.
 	f := &copier{ctx: context.Background(), prog: noProgress{}, opts: follow, holdsDest: dirsAbove(dst)}
-	if err := f.copyDir(dst, filepath.Join(dst, "5"), "5", target{}, statxOf(t, dst)); !errors.Is(err, errFolderAgain) {
+	into := openTopT(t, dst)
+	if err := f.copyDir(nil, dst, openTopT(t, dst), statxOf(t, dst), into, "5", "5", target{}); !errors.Is(err, errFolderAgain) {
 		t.Errorf("folder holding the destination: %v", err)
 	}
 	assertGone(t, filepath.Join(dst, "5"))

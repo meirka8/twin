@@ -360,14 +360,15 @@ func moveBack(ctx context.Context, items []placedItem, opts copyOptions, prog pr
 			errs = append(errs, cancelLine("undo cancelled: %s not moved back", countOf(left(i), "item")))
 			break
 		}
-		real, err := openOrigin(g.dir, g.dirID, g.link)
+		origin, err := openOrigin(g.dir, g.dirID, g.link)
 		if err != nil {
 			for _, ti := range g.items {
 				errs = append(errs, fmt.Errorf("%s: not moved back: %w", ti.dstName(), err))
 			}
 			continue
 		}
-		res, err := transferBatch(ctx, g.items, real, true, opts, groupProgress{prog})
+		res, err := transferBatchAt(ctx, g.items, origin, true, opts, groupProgress{prog})
+		origin.close()
 		done += len(res.placed)
 		if res.notice != "" {
 			notices = append(notices, res.notice)
@@ -383,37 +384,38 @@ func moveBack(ctx context.Context, items []placedItem, opts copyOptions, prog pr
 	return done, strings.Join(notices, "; "), errors.Join(errs...)
 }
 
-// openOrigin checks that the folder at dir is still the one a move took items from, whose
-// identity was id, and returns its path with every symlink resolved, which the move back
-// goes to: so a folder or a link put at dir between this check and the move back is never
-// gone into. A symlink at dir is refused unless dir was one when the items left (a pane
-// on a linked folder), and then it must still lead to the same folder.
-func openOrigin(dir string, id fileID, wasLink bool) (string, error) {
+// openOrigin opens the folder at dir, only if it is still the one a move took items from,
+// whose identity was id, and returns it open, as the top of the walk that puts them back
+// (see fdwalk.go): so a folder or a link put at dir between this check and the move back
+// is never gone into. A symlink at dir is refused unless dir was one when the items left
+// (a pane on a linked folder), and then it must still lead to the same folder. The caller
+// closes it.
+func openOrigin(dir string, id fileID, wasLink bool) (*dirHandle, error) {
 	info, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "", fmt.Errorf("its folder %s is gone", dir)
+		return nil, fmt.Errorf("its folder %s is gone", dir)
 	case err != nil:
-		return "", err
+		return nil, err
 	case info.Mode()&fs.ModeSymlink != 0 && !wasLink:
 		target, _ := os.Readlink(dir)
-		return "", fmt.Errorf("its folder %s is now a link to %s", dir, target)
+		return nil, fmt.Errorf("its folder %s is now a link to %s", dir, target)
 	}
-	d, err := openDir(unix.AT_FDCWD, dir, wasLink)
+	f, err := openDirNamed(unix.AT_FDCWD, dir, wasLink, dir)
 	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
-		return "", fmt.Errorf("its folder %s is not a folder any more", dir)
+		return nil, fmt.Errorf("its folder %s is not a folder any more", dir)
 	} else if err != nil {
-		return "", fmt.Errorf("its folder %s: %w", dir, err)
+		return nil, fmt.Errorf("its folder %s: %w", dir, err)
 	}
-	defer d.Close()
-	st, err := statxAt(int(d.Fd()), "")
+	d, st, err := handleOf(f, nil, dir, nil)
 	if err != nil {
-		return "", fmt.Errorf("its folder %s: %w", dir, err)
+		return nil, fmt.Errorf("its folder %s: %w", dir, err)
 	}
 	if !id.same(statxID(st)) {
-		return "", fmt.Errorf("%s is a different folder than the one it was moved from", dir)
+		d.close()
+		return nil, fmt.Errorf("%s is a different folder than the one it was moved from", dir)
 	}
-	return fdPath(d)
+	return d, nil
 }
 
 // placedFile is the entry at it.dst, if it is still what the move left there, as a file of

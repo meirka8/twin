@@ -91,24 +91,6 @@ func (d *deleter) removePath(path string) error {
 	return d.removeAt(int(parent.Fd()), mount, filepath.Base(path), "")
 }
 
-// openDir opens the directory name relative to the descriptor dirfd; through a symlink
-// only if follow.
-func openDir(dirfd int, name string, follow bool) (*os.File, error) {
-	flags := unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
-	if !follow {
-		flags |= unix.O_NOFOLLOW
-	}
-	var fd int
-	err := ignoringEINTR(func() (err error) {
-		fd, err = unix.Openat(dirfd, name, flags, 0)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), name), nil
-}
-
 // removeAt removes the entry name of the directory open as dirfd, which is on mount, and
 // everything in it if it is a directory on the same mount. rel names it in errors,
 // relative to the item being deleted: "" for the item itself, whose name the caller

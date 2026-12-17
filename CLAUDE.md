@@ -227,6 +227,18 @@ responsibility rather than by feature:
   within 2 s on `looseFS` types: vfat, exfat, FUSE, from `fsType`). `freeBytes` backs the
   free-space check, `ignoringEINTR` wraps syscalls that signals interrupt. A move or
   copy never walks into a mount point inside a source tree (`onMount`, `mount.go`).
+- `fdwalk.go` — walking a tree by file descriptor (the header comment has the rules). A
+  `dirNode` is a folder of a walk (parent, name, `fileKey`); a `dirHandle` is its open file
+  plus its node and a label for messages: `fd()`, `path()`, `join`, `close`, `openChild`,
+  `openFile`, `readNames` (reads the listing once: the offset is single use),
+  `suspend`/`resume`. `openTop` and `openExact` open a folder the user chose by path;
+  `openDir` / `openDirNamed` open a child with `O_NOFOLLOW` relative to a descriptor (delete.go
+  uses them too). `dirOpener.reopen` reopens a folder from the top, checking each level
+  against its node (`errFolderReplaced`). Past `fdDepth` (16) folders a walk closes the folders
+  above it (`descend`, `resume`), so descriptors stay bounded. `copy.go` has the entry helpers
+  `createTempIn`, `tempSymlinkIn`, `statIn`, `removeIn`, `readlinkIn` and `placeOwn`;
+  `copier.writing` (the folders being written, in every mode) refuses a copy into its own source
+  (`errFolderAgain`); `transferBatchAt` runs a batch into an open destination.
 - `undo.go` — Ctrl+Z (the header comment has the rules). `m.undo` is an `undoStack` (replaces
   `m.lastTrash`): `entries` bounded by `maxUndo` (50), `waits` for `undoWait`. An `undoEntry` is
   data (`kind` `undoMove`, `undoTrash`, `undoMkdir` or `undoRename`, `what`, `caveat` and the items) and
@@ -234,14 +246,14 @@ responsibility rather than by feature:
   (`moveUndo` in `fileOperationMsg`, `trashUndo`, `mkdirUndo` in `folderCreatedMsg`); copy,
   permanent delete and undo push nothing. A rename pushes an `undoRename` (`renameUndo`), made into `renameBackJob`.
   `undoLast` asks, pops and runs the job. `moveBack` moves each item back with `transferBatch`
-  (`NOREPLACE`, one batch per source folder); `openOrigin` accepts the folder only if it is the one
+  (`NOREPLACE`, one batch per source folder); `openOrigin` returns a `dirHandle` and accepts the folder only if it is the one
   the items left (`placedItem.srcDir`, `srcDirLink`); `placedFile` checks `placedItem.id`;
   `removeNewFolder` is an identity check plus `rmdir`.
 - `rename.go` — rename in place (Shift+F6, Alt+R; the header comment has the rules).
   `renameTargets` opens an `inputModal` filled by `withValue` (cursor from `renameCursor`) for one
   target, and calls `multiRename(p, files)` for two or more: a stub that notifies until 4.5.
   `checkRename` is the pure check (`errRenameUnchanged`); `renameJob` runs `listedDir` (the folder
-  must still be `dirID`; returns its resolved path) and then `renameLocal`, which re-checks the
+  must still be `dirID`; returns its resolved path) and then `renameLocal`, which works relative to `listedDir`'s handle and re-checks the
   entry (`stillUnchanged`), refuses a taken name with `errNameTaken` and renames with
   `RENAME_NOREPLACE`. Its `changed` argument is the advice text for an entry that changed. A name
   that finds the entry itself is a hard link (taken) or a case alias: `mustList` and `hasEntry`
@@ -439,6 +451,9 @@ responsibility rather than by feature:
   create itself.
 - The synthetic `..` entry has `IsParent` set and is never a target: it can't be selected,
   deleted, copied or moved. Use `IsParent`, not `Name == ".."`.
+- Never walk a tree by joined paths. Open folders with `dirHandle` / `openChild` and look at,
+  create, rename and remove entries with the `*at` calls relative to those verified folders;
+  paths are for messages and records only.
 - Copy/move is plan → resolve → execute. `planTransferCmd` runs `planBatch`, which sorts the
   batch into clean files, conflicts and rejected files (`..`, source == destination, a
   directory into itself) without touching anything. `Update` then opens the conflict dialog

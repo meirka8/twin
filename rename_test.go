@@ -298,14 +298,14 @@ func TestRenameNeverReplacesANameThatAppears(t *testing.T) {
 			if fallback {
 				noReplaceUnsupported(t)
 			}
-			old := renameat2
-			renameat2 = func(oldpath, newpath string, flags uint) error {
+			old := renameAt2
+			renameAt2 = func(olddirfd int, oldpath string, newdirfd int, newpath string, flags uint) error {
 				if filepath.Base(newpath) == "b" {
 					writeFiles(t, dir, "newcomer", "b")
 				}
-				return old(oldpath, newpath, flags)
+				return old(olddirfd, oldpath, newdirfd, newpath, flags)
 			}
-			t.Cleanup(func() { renameat2 = old })
+			t.Cleanup(func() { renameAt2 = old })
 			m = renameTo(t, m, "b")
 			if logText(m) != "rename a: b already exists; nothing was renamed" {
 				t.Errorf("log %q", logText(m))
@@ -420,9 +420,9 @@ func TestRenameInAReadOnlyFolder(t *testing.T) {
 // A rename never copies: a rename that fails with EXDEV is an error.
 func TestRenameNeverCopies(t *testing.T) {
 	dir, m := renameFixture(t, "a")
-	old := renameat2
-	renameat2 = func(string, string, uint) error { return syscall.EXDEV }
-	t.Cleanup(func() { renameat2 = old })
+	old := renameAt2
+	renameAt2 = func(int, string, int, string, uint) error { return syscall.EXDEV }
+	t.Cleanup(func() { renameAt2 = old })
 	m = renameTo(t, m, "b")
 	if !strings.Contains(logText(m), "cross-device") {
 		t.Errorf("log %q", logText(m))
@@ -653,15 +653,16 @@ func TestRenameCaseOnlyCasefold(t *testing.T) {
 func TestRenameThroughTempPutsBackOnFailure(t *testing.T) {
 	dir := realDir(t, t.TempDir())
 	writeFiles(t, dir, "data", "Foo")
-	old := renameat2
-	renameat2 = func(oldpath, newpath string, flags uint) error {
+	old := renameAt2
+	renameAt2 = func(olddirfd int, oldpath string, newdirfd int, newpath string, flags uint) error {
 		if filepath.Base(newpath) == "foo" {
 			return unix.EIO
 		}
-		return old(oldpath, newpath, flags)
+		return old(olddirfd, oldpath, newdirfd, newpath, flags)
 	}
-	t.Cleanup(func() { renameat2 = old })
-	err := renameThroughTemp(dir, "Foo", "foo", errors.New("taken"))
+	t.Cleanup(func() { renameAt2 = old })
+	d := openTopT(t, dir)
+	err := renameThroughTemp(d, "Foo", "foo", errors.New("taken"))
 	if err == nil || !strings.Contains(err.Error(), "input/output error") {
 		t.Fatalf("err %v", err)
 	}
@@ -671,13 +672,13 @@ func TestRenameThroughTempPutsBackOnFailure(t *testing.T) {
 	assertNoRenameTemp(t, dir)
 
 	// And names the temporary name if putting it back fails too.
-	renameat2 = func(oldpath, newpath string, flags uint) error {
+	renameAt2 = func(olddirfd int, oldpath string, newdirfd int, newpath string, flags uint) error {
 		if filepath.Base(oldpath) != "Foo" {
 			return unix.EIO
 		}
-		return old(oldpath, newpath, flags)
+		return old(olddirfd, oldpath, newdirfd, newpath, flags)
 	}
-	err = renameThroughTemp(dir, "Foo", "foo", errors.New("taken"))
+	err = renameThroughTemp(d, "Foo", "foo", errors.New("taken"))
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 1 {
 		t.Fatalf("entries %v", entries)
@@ -692,16 +693,16 @@ func TestRenameThroughTempPutsBackOnFailure(t *testing.T) {
 	}
 
 	// Taken in the second step, and not put back: no "nothing was renamed" either.
-	renameat2 = func(oldpath, newpath string, flags uint) error {
+	renameAt2 = func(olddirfd int, oldpath string, newdirfd int, newpath string, flags uint) error {
 		switch {
 		case filepath.Base(newpath) == "foo":
 			return unix.EEXIST
 		case filepath.Base(oldpath) != "Foo":
 			return unix.EIO
 		}
-		return old(oldpath, newpath, flags)
+		return old(olddirfd, oldpath, newdirfd, newpath, flags)
 	}
-	err = renameThroughTemp(dir, "Foo", "foo", fmt.Errorf("foo %w", errNameTaken))
+	err = renameThroughTemp(d, "Foo", "foo", fmt.Errorf("foo %w", errNameTaken))
 	entries, _ = os.ReadDir(dir)
 	want = "it is now called " + entries[0].Name() + "; rename it back by hand (foo already exists; putting it back: "
 	if err == nil || !strings.HasPrefix(err.Error(), want) {
@@ -762,7 +763,7 @@ func TestRenameInALinkedFolder(t *testing.T) {
 func TestRenameBackRefusesWhatChanged(t *testing.T) {
 	dir := realDir(t, t.TempDir())
 	writeFiles(t, dir, "data", "foo")
-	it, ok := renamedPlace(fileNamed(t, dir, "foo"), filepath.Join(dir, "foo"), dir, localID(dir, true))
+	it, ok := renamedPlace(fileNamed(t, dir, "foo"), filepath.Join(dir, "foo"), openTopT(t, dir), localID(dir, true))
 	if !ok {
 		t.Fatal("no place")
 	}
@@ -808,7 +809,7 @@ func TestMustList(t *testing.T) {
 func stubHasEntry(t *testing.T, listed bool) *int {
 	t.Helper()
 	old, calls := hasEntry, new(int)
-	hasEntry = func(string, string) (bool, error) { *calls++; return listed, nil }
+	hasEntry = func(*dirHandle, string) (bool, error) { *calls++; return listed, nil }
 	t.Cleanup(func() { hasEntry = old })
 	return calls
 }
@@ -824,7 +825,7 @@ func TestRenameCaseAliasStepTwoTakenStepBackWorks(t *testing.T) {
 	}
 	calls := stubHasEntry(t, false)
 	id := localID(filepath.Join(dir, "a"), false)
-	caseOnly, err := renameLocal(dir, "a", "b", id, "changed")
+	caseOnly, err := renameLocal(openTopT(t, dir), "a", "b", id, "changed")
 	if !caseOnly || !errors.Is(err, errNameTaken) || err.Error() != "b already exists" || *calls != 1 {
 		t.Fatalf("caseOnly %v, err %v, %d listings", caseOnly, err, *calls)
 	}
@@ -836,7 +837,7 @@ func TestRenameCaseAliasStepTwoTakenStepBackWorks(t *testing.T) {
 
 	// Listed: a hard link, refused as taken without a step.
 	calls = stubHasEntry(t, true)
-	if caseOnly, err := renameLocal(dir, "a", "b", localID(filepath.Join(dir, "a"), false), "changed"); caseOnly || !errors.Is(err, errNameTaken) || *calls != 1 {
+	if caseOnly, err := renameLocal(openTopT(t, dir), "a", "b", localID(filepath.Join(dir, "a"), false), "changed"); caseOnly || !errors.Is(err, errNameTaken) || *calls != 1 {
 		t.Fatalf("caseOnly %v, err %v, %d listings", caseOnly, err, *calls)
 	}
 	assertNoRenameTemp(t, dir)
@@ -850,16 +851,26 @@ func TestHasEntryManyEntries(t *testing.T) {
 		names = append(names, fmt.Sprintf("f%04d", i))
 	}
 	writeFiles(t, dir, "", names...)
+	d := openTopT(t, dir)
 	for _, name := range names {
-		if ok, err := hasEntry(dir, name); !ok || err != nil {
+		if ok, err := hasEntry(d, name); !ok || err != nil {
 			t.Fatalf("%s: %v, %v", name, ok, err)
 		}
 	}
-	if ok, err := hasEntry(dir, "F0000"); ok || err != nil {
+	if ok, err := hasEntry(d, "F0000"); ok || err != nil {
 		t.Errorf("F0000: %v, %v", ok, err)
 	}
-	if _, err := hasEntry(filepath.Join(dir, "missing"), "x"); err == nil {
-		t.Error("no error for a missing folder")
+	// A folder that cannot be read.
+	if os.Geteuid() != 0 {
+		mkdirs(t, dir, "locked")
+		locked := openTopT(t, filepath.Join(dir, "locked"))
+		if err := os.Chmod(filepath.Join(dir, "locked"), 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "locked"), 0700) })
+		if _, err := hasEntry(locked, "x"); err == nil {
+			t.Error("no error for a folder that cannot be read")
+		}
 	}
 }
 
@@ -870,14 +881,37 @@ func TestRenamedPlaceRefusesWhatItCannotTell(t *testing.T) {
 	writeFiles(t, dir, "data", "b", "c")
 	f := fileNamed(t, dir, "b")
 	f.Path = filepath.Join(dir, "a")
-	if _, ok := renamedPlace(f, filepath.Join(dir, "b"), dir, localID(dir, true)); !ok {
+	if _, ok := renamedPlace(f, filepath.Join(dir, "b"), openTopT(t, dir), localID(dir, true)); !ok {
 		t.Fatal("the entry renamed is not undoable")
 	}
-	if _, ok := renamedPlace(f, filepath.Join(dir, "c"), dir, localID(dir, true)); ok {
+	if _, ok := renamedPlace(f, filepath.Join(dir, "c"), openTopT(t, dir), localID(dir, true)); ok {
 		t.Error("another entry is undoable")
 	}
 	f.Path = filepath.Join(dir, "gone", "a") // Its folder's Lstat fails
-	if _, ok := renamedPlace(f, filepath.Join(dir, "b"), dir, localID(dir, true)); ok {
+	if _, ok := renamedPlace(f, filepath.Join(dir, "b"), openTopT(t, dir), localID(dir, true)); ok {
 		t.Error("undoable with a folder that cannot be looked at")
+	}
+}
+
+// The rename works relative to the folder listedDir checked, held open: a folder swapped
+// for a link to another one right after the check is never renamed in.
+func TestRenameStaysInTheFolderChecked(t *testing.T) {
+	root := realDir(t, t.TempDir())
+	dir := filepath.Join(root, "dir")
+	mkdirs(t, root, "dir")
+	writeFiles(t, dir, "data", "a")
+	victim := victimDir(t, "a")
+	d, err := listedDir(dir, localID(dir, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.close()
+	swapForLink(t, dir, victim)
+	if _, err := renameLocal(d, "a", "b", localID(filepath.Join(dir+".real", "a"), false), "changed"); err != nil {
+		t.Fatal(err)
+	}
+	assertVictim(t, victim, "a")
+	if readFile(t, filepath.Join(dir+".real", "b")) != "data" {
+		t.Error("not renamed in the folder checked")
 	}
 }

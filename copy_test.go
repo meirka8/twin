@@ -323,14 +323,14 @@ func TestCleanTransferNeverReplaces(t *testing.T) {
 // noReplaceUnsupported makes renameat2 fail as on a filesystem without RENAME_NOREPLACE.
 func noReplaceUnsupported(t *testing.T) {
 	t.Helper()
-	old := renameat2
-	renameat2 = func(oldpath, newpath string, flags uint) error {
+	old := renameAt2
+	renameAt2 = func(olddirfd int, oldpath string, newdirfd int, newpath string, flags uint) error {
 		if flags&unix.RENAME_NOREPLACE != 0 {
 			return syscall.EINVAL
 		}
-		return old(oldpath, newpath, flags)
+		return old(olddirfd, oldpath, newdirfd, newpath, flags)
 	}
-	t.Cleanup(func() { renameat2 = old })
+	t.Cleanup(func() { renameAt2 = old })
 }
 
 func TestNoReplaceFallback(t *testing.T) {
@@ -773,15 +773,19 @@ func TestRemoveSourcesKeepsWhatItShouldNotRemove(t *testing.T) {
 	writeFiles(t, dst, "data", "changed", "f")
 	placed := func(name string) sourceState { return stateOf(filepath.Join(dst, name)) }
 
+	rootNode, dstNode := topNode(t, root), topNode(t, dst)
+	roNode, lockedNode := childNode(t, rootNode, "ro"), childNode(t, rootNode, "locked")
 	c := newCopier()
 	c.removeSources([][]copied{
 		// A directory copied, since replaced by a file: Rmdir never removes the file.
-		{{src: filepath.Join(root, "was-a-dir"), dst: dst, dir: true}},
+		{{src: filepath.Join(root, "was-a-dir"), srcDir: rootNode, srcName: "was-a-dir", dst: dst, dir: true}},
 		// A read-only directory kept because its file changed: its mode comes back, and it
 		// is not a line of its own.
-		{{src: ro, dir: true}, {src: filepath.Join(ro, "changed"), dst: filepath.Join(dst, "changed"), source: changed, placed: placed("changed"), mount: mountAt(t, ro)}},
+		{{src: ro, srcDir: rootNode, srcName: "ro", srcNode: roNode, dir: true}, {src: filepath.Join(ro, "changed"), srcDir: roNode, srcName: "changed",
+			dst: filepath.Join(dst, "changed"), dstDir: dstNode, dstName: "changed", source: changed, placed: placed("changed"), mount: mountAt(t, ro)}},
 		// A file in a directory the move did not copy, which it cannot write.
-		{{src: filepath.Join(locked, "f"), dst: filepath.Join(dst, "f"), source: f, placed: placed("f"), mount: mountAt(t, locked)}},
+		{{src: filepath.Join(locked, "f"), srcDir: lockedNode, srcName: "f", dst: filepath.Join(dst, "f"), dstDir: dstNode, dstName: "f",
+			source: f, placed: placed("f"), mount: mountAt(t, locked)}},
 	})
 	if len(c.errs) != 3 {
 		t.Fatalf("errors %q", c.errs)
@@ -806,9 +810,10 @@ func TestRollbackRemovesOnlyWhatIsStillItsOwn(t *testing.T) {
 	dst := t.TempDir()
 	writeFiles(t, dst, "copy", "ours", "edited", "replaced")
 	mkdirs(t, dst, "dir")
+	dstNode := topNode(t, dst)
 	entry := func(name string, dir bool) copied {
 		path := filepath.Join(dst, name)
-		return copied{src: "/src/" + name, dst: path, dir: dir, dstID: localID(path, false), bytes: 4}
+		return copied{src: "/src/" + name, dst: path, dstDir: dstNode, dstName: name, dir: dir, dstID: localID(path, false), bytes: 4}
 	}
 	ours, edited, replaced, dir := entry("ours", false), entry("edited", false), entry("replaced", false), entry("dir", true)
 	edited.dstID.ctime-- // Another program wrote to it since the copy created it
@@ -816,8 +821,9 @@ func TestRollbackRemovesOnlyWhatIsStillItsOwn(t *testing.T) {
 	if err := os.Rename(filepath.Join(dst, "replaced.new"), filepath.Join(dst, "replaced")); err != nil {
 		t.Fatal(err)
 	}
-	writeFiles(t, filepath.Join(dst, "dir"), "theirs", "inside")                // Put in the copied directory
-	approved := copied{src: "/src/approved", dst: filepath.Join(dst, "edited")} // Replaced: no dstID
+	writeFiles(t, filepath.Join(dst, "dir"), "theirs", "inside") // Put in the copied directory
+	// Replaced: no dstID
+	approved := copied{src: "/src/approved", dst: filepath.Join(dst, "edited"), dstDir: dstNode, dstName: "edited"}
 
 	var p progressCounter
 	c := &copier{ctx: context.Background(), prog: &p}
@@ -891,18 +897,26 @@ func TestMakeDirRefuses(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, "x", "file", "other")
 	mkdirs(t, dir, "d")
-	if _, err := makeDir(filepath.Join(dir, "file"), target{replace: true}); err == nil || err.Error() != "destination is a file, not a directory" {
+	d := openTopT(t, dir)
+	if _, _, err := makeDir(d, "file", target{replace: true}); err == nil || err.Error() != "destination is a file, not a directory" {
 		t.Errorf("onto a file: %v", err)
 	}
 	other := localID(filepath.Join(dir, "other"), false)
-	if _, err := makeDir(filepath.Join(dir, "d"), target{replace: true, id: other}); !errors.Is(err, errDestChanged) {
+	if _, _, err := makeDir(d, "d", target{replace: true, id: other}); !errors.Is(err, errDestChanged) {
 		t.Errorf("onto a directory that is not the one planned: %v", err)
 	}
-	if _, err := makeDir(filepath.Join(dir, "d"), target{}); !errors.Is(err, errAppeared) {
+	if _, _, err := makeDir(d, "d", target{}); !errors.Is(err, errAppeared) {
 		t.Errorf("clean onto a directory: %v", err)
 	}
-	if created, err := makeDir(filepath.Join(dir, "d"), target{replace: true, id: localID(filepath.Join(dir, "d"), false)}); err != nil || created {
-		t.Errorf("merge: created %v, %v", created, err)
+	created, sub, err := makeDir(d, "d", target{replace: true, id: localID(filepath.Join(dir, "d"), false)})
+	if err != nil || created {
+		t.Fatalf("merge: created %v, %v", created, err)
+	}
+	sub.close()
+	// A symlink to a directory is never merged into.
+	symlink(t, "d", filepath.Join(dir, "ld"))
+	if _, _, err := makeDir(d, "ld", target{replace: true}); err == nil || err.Error() != "destination is a symlink, not a directory" {
+		t.Errorf("onto a link to a directory: %v", err)
 	}
 }
 
@@ -1125,11 +1139,11 @@ func TestSourceStateMatches(t *testing.T) {
 func fatAt(t *testing.T, root string) {
 	t.Helper()
 	old := fsType
-	fsType = func(path string) (int64, error) {
-		if strings.HasPrefix(path, root) {
+	fsType = func(f *os.File) (int64, error) {
+		if strings.HasPrefix(f.Name(), root) {
 			return 0x4d44, nil
 		}
-		return old(path)
+		return old(f)
 	}
 	t.Cleanup(func() { fsType = old })
 }
