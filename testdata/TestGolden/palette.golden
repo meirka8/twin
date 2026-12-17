@@ -7,6 +7,7 @@
 │ View                        Alt+V F3 ││                                      │
 │ Copy                        Alt+C F5 ││                                      │
 │ Move                        Alt+M F6 ││                                      │
+│ Rename                Shift+F6 Alt+R ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
 │ Trash                Alt+D F8 Delete ││                                      │
 │ Delete         Shift+F8 Shift+Delete ││                                      │
@@ -16,7 +17,6 @@
 │ Copy Path                      Alt+P ││                                      │
 │ Select                        Insert ││                                      │
 │ Favorites                      Alt+F ││                                      │
-│ Add Fav                        Alt+A ││                                      │
 │                                      ││                                      │
 │ Quit; asks first while jobs run      ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

@@ -69,6 +69,12 @@ func steppingClock() func() time.Time {
 // runtime would, until nothing is left to do.
 func send(t *testing.T, m model, msg tea.Msg) model {
 	t.Helper()
+	return sendDropping(t, m, msg, nil)
+}
+
+// sendDropping is send, except that the messages drop reports are not applied.
+func sendDropping(t *testing.T, m model, msg tea.Msg, drop func(tea.Msg) bool) model {
+	t.Helper()
 	queue := []tea.Msg{msg}
 	for len(queue) > 0 {
 		msg, queue = queue[0], queue[1:]
@@ -78,6 +84,9 @@ func send(t *testing.T, m model, msg tea.Msg) model {
 					queue = append(queue, c())
 				}
 			}
+			continue
+		}
+		if drop != nil && drop(msg) {
 			continue
 		}
 		next, cmd := m.Update(msg)

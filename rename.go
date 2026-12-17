@@ -1,0 +1,430 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"golang.org/x/sys/unix"
+)
+
+// Rename in place (Shift+F6, Alt+R): a new name for one entry, in its own folder.
+//
+// Plan. The prompt is filled in with the entry's name, the cursor before its extension (at
+// the end for a folder or a name without one). checkRename, a pure function, refuses what
+// can never be a rename before anything is touched: "..", a name that is not one entry of
+// the folder (checkFileName: empty, ".", "..", a "/" or a NUL), and the same name. With two
+// or more entries selected the action is multi-rename instead (multiRename, 4.5).
+//
+// Execute. A job (so that it waits for a job on the same paths, and Undo waits for it)
+// runs renameLocal, which checks again right before it acts: the entry must still be the
+// one listed (unchanged), and the new name must be free. The rename itself is
+// RENAME_NOREPLACE, so a file that appears under the new name in between is never
+// replaced. A symlink is renamed itself, never what it points to. A rename never copies:
+// it is one rename(2) in one folder, and fails rather than fall back to a copy.
+//
+// Case-only renames ("Foo" to "foo") on a case-insensitive filesystem (FAT, exFAT, a
+// casefolded ext4 or tmpfs folder): the new name finds the entry itself, and rename(2)
+// between two names of one entry does nothing, so the rename goes through a temporary
+// name, ".twin-rename-*", both steps with RENAME_NOREPLACE. Such a case is told from a hard
+// link under the new name (which is refused as taken) by listing the folder: a hard link
+// is listed under its exact name, a case alias is not; the folder is listed only when it
+// can be a hard link (not a directory, more than one link: see mustList). What a failed case-only rename
+// leaves: the entry under its old name (the first step failed, or the second failed and
+// the step back worked), or, if the step back failed too, under the temporary name, which
+// the error names; never two entries, never none.
+//
+// Undo. A rename pushes an undoRename entry, "rename new back to old", whose job
+// (renameBackJob) is renameLocal again, in the other direction: the folder must be the one
+// it was renamed in (openOrigin), the entry what the rename left (stillUnchanged, as the
+// move-back path of undo.go checks a moved item), and the old name free (RENAME_NOREPLACE).
+// It does not go through the move-back path, which walks the tree and would take the old
+// name of a case-only rename for taken by the entry itself.
+
+// checkRename returns an error unless f can be renamed to name in its own folder, by what
+// is known without looking at the disk: renameLocal checks the rest when it runs.
+func checkRename(f file, name string) error {
+	switch {
+	case f.IsParent:
+		return fmt.Errorf("rename: %s is the parent entry, which cannot be renamed", f.Name)
+	case name == f.Name:
+		return errRenameUnchanged
+	}
+	if err := checkFileName(name); err != nil {
+		return fmt.Errorf("rename %s: %w", safeText(f.Name), err)
+	}
+	return nil
+}
+
+// errRenameUnchanged is checkRename's answer to a name that is the old one.
+var errRenameUnchanged = errors.New("not renamed: the name is unchanged")
+
+// renameCursor is where the cursor goes in the prompt filled in with name: before the
+// extension, the part from the last dot on, so that typing replaces the name and keeps
+// the type; at the end for a folder, and for a name whose only dot starts it (".bashrc").
+// It counts runes, as the text field does.
+func renameCursor(name string, isDir bool) int {
+	end := len([]rune(name))
+	if isDir {
+		return end
+	}
+	i := strings.LastIndex(name, ".")
+	if i <= 0 {
+		return end
+	}
+	return len([]rune(name[:i]))
+}
+
+// renameTargets is the rename action: it opens the prompt for the target of the active
+// pane, or multi-rename for two or more of them.
+func (m *model) renameTargets() tea.Cmd {
+	p := m.activePane()
+	if err := localOnly("Rename", p.source); err != nil {
+		return m.reportError(err)
+	}
+	if err := p.checkSelection("Rename"); err != nil {
+		return m.reportError(err)
+	}
+	files := p.targets()
+	switch {
+	case len(files) == 0:
+		return nil
+	case len(files) > 1:
+		return m.multiRename(p, files)
+	}
+	f := files[0]
+	if f.IsParent { // Never a target; refused here too
+		return m.reportError(checkRename(f, ""))
+	}
+	// The field shows the name, so it gets it made safe: a character that cannot be shown
+	// is offered as "?" (see safeText), and the prompt says so. Enter on the name as
+	// offered changes nothing; an edited one is taken as typed.
+	shown := safeText(f.Name)
+	prompt := "Rename to: "
+	if shown != f.Name {
+		prompt = "Rename to (? marks characters that cannot be shown): "
+	}
+	src, paneID, dirID := p.source, p.id, p.dirID
+	in := newInputModal(prompt, func(m *model, name string) tea.Cmd {
+		if name == shown {
+			name = f.Name // Not edited: the real name, whatever it holds
+		}
+		if err := checkRename(f, name); errors.Is(err, errRenameUnchanged) {
+			return m.notify("Not renamed: the name is unchanged")
+		} else if err != nil {
+			return m.reportError(err)
+		}
+		return m.startJob(renameJob(paneID, src, f, dirID, name))
+	})
+	m.openModal(in.withValue(shown, renameCursor(shown, f.IsDir)))
+	return nil
+}
+
+// multiRename is the rename action on two or more entries, files of the pane p. Multi-rename
+// (4.5) opens here; until then it says how to go on.
+func (m *model) multiRename(_ *pane, _ []file) tea.Cmd {
+	return m.notify("Multi-rename comes in a later version; rename one item at a time")
+}
+
+// renamedMsg is the result of a rename job.
+type renamedMsg struct {
+	paneID           int    // The pane that asked for it
+	source           Source // Where the entry is
+	dir              string // The folder it is in
+	dirID            fileID // Its identity, to find it under another path
+	oldPath, newPath string
+	// placed is the entry as the rename left it, for undo; undoable is false when what is
+	// at newPath could not be told to be the entry renamed.
+	placed   placedItem
+	undoable bool
+	err      error
+}
+
+// apply pushes the undo entry and reloads every pane on the folder, whichever pane is
+// active by then: the pane that asked, and any other whose cursor was on the entry, get
+// the cursor on its new name, and a selected entry stays selected under it. A pane inside
+// a renamed folder goes to the same place under the new name.
+func (msg renamedMsg) apply(m *model) tea.Cmd {
+	if msg.err != nil {
+		cmd := m.reportError(msg.err)
+		return tea.Batch(cmd, m.leftPane.refreshCmd(""), m.rightPane.refreshCmd(""))
+	}
+	if msg.undoable && localOnly("Rename", msg.source) == nil {
+		m.undo.push(renameUndo(msg.placed))
+	}
+	cmds := []tea.Cmd{m.notify(fmt.Sprintf("Renamed %s to %s", safeText(filepath.Base(msg.oldPath)), safeText(filepath.Base(msg.newPath))))}
+	showing := m.panesShowing(msg.source, msg.dir, msg.dirID)
+	for _, p := range m.panes() {
+		switch {
+		case slices.Contains(showing, p):
+			focus := ""
+			if f, ok := p.cursorFile(); p.id == msg.paneID || (ok && f.Path == msg.oldPath) {
+				focus = msg.newPath
+			}
+			if id, ok := p.selected[msg.oldPath]; ok {
+				sel := make(map[string]fileID, len(p.selected)) // A new map: older models share the old one
+				for path, id := range p.selected {
+					sel[path] = id
+				}
+				delete(sel, msg.oldPath)
+				sel[msg.newPath] = id // Its identity did not change: still selected after the reload
+				p.selected = sel
+			}
+			cmds = append(cmds, p.reloadCmd(focus))
+		case p.source == msg.source && (p.path == msg.oldPath || strings.HasPrefix(p.path, msg.oldPath+string(filepath.Separator))):
+			cmds = append(cmds, p.loadDirectoryCmd(p.source, msg.newPath+strings.TrimPrefix(p.path, msg.oldPath), ""))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// renameJob is the job that renames f, an entry of src listed in the pane paneID, whose
+// folder was dirID, to name.
+func renameJob(paneID int, src Source, f file, dirID fileID, name string) jobSpec {
+	dir := filepath.Dir(f.Path)
+	newPath := filepath.Join(dir, name)
+	msg := renamedMsg{paneID: paneID, source: src, dir: dir, oldPath: f.Path, newPath: newPath}
+	return jobSpec{
+		kind:     jobMove,
+		title:    fmt.Sprintf("Rename %s to %s", f.Name, name),
+		dest:     dir,
+		paths:    []string{f.Path, newPath},
+		undoWait: true,
+		work: func(ctx context.Context, prog progress) (result, error) {
+			msg := msg
+			if msg.err = prog.wait(ctx); msg.err != nil {
+				msg.err = cancelLine("rename cancelled: %s was not renamed", f.Name)
+				return msg, msg.err
+			}
+			if msg.err = localOnly("Rename", src); msg.err != nil {
+				return msg, msg.err
+			}
+			if msg.err = checkRename(f, name); msg.err != nil {
+				return msg, msg.err
+			}
+			prog.current(f.Name)
+			msg.dirID = dirID
+			real, err := listedDir(dir, dirID)
+			if err != nil {
+				msg.err = fmt.Errorf("rename %s: %w", safeText(f.Name), err)
+				return msg, msg.err
+			}
+			_, err = renameLocal(real, f.Name, name, f.ID, "it changed since it was listed; reload and try again")
+			if errors.Is(err, errNameTaken) {
+				err = fmt.Errorf("%w; nothing was renamed", err)
+			}
+			if err != nil {
+				msg.err = fmt.Errorf("rename %s: %w", safeText(f.Name), err)
+				return msg, msg.err
+			}
+			msg.placed, msg.undoable = renamedPlace(f, newPath, real, dirID)
+			return msg, nil
+		},
+		skipped: func(err error) result { msg := msg; msg.err = err; return msg },
+	}
+}
+
+// listedDir checks that the folder at dir is still the one the pane listed, dirID, and
+// returns its path with every symlink resolved, which the rename then works in: a folder,
+// or a link to one, put at dir since is never renamed in (it could hold a hard link of
+// the entry, which would pass the entry's own identity check). A pane on a linked folder
+// follows the link, as its listing did. The folder is identified through the descriptor
+// its path is read from, so the two are the same folder.
+func listedDir(dir string, dirID fileID) (string, error) {
+	if !dirID.known() {
+		return "", fmt.Errorf("cannot tell that %s is the folder listed; reload and try again", dir)
+	}
+	d, err := openDir(unix.AT_FDCWD, dir, true)
+	if err != nil {
+		return "", fmt.Errorf("its folder %s: %w", dir, err)
+	}
+	defer d.Close()
+	st, err := statxAt(int(d.Fd()), "")
+	if err != nil {
+		return "", fmt.Errorf("its folder %s: %w", dir, err)
+	}
+	if !dirID.same(statxID(st)) {
+		return "", fmt.Errorf("%s is no longer the folder listed; reload and try again", dir)
+	}
+	return fdPath(d)
+}
+
+// renamedPlace is the entry f renamed to newPath, as undo needs it: where it was, where it
+// is (in the pane's terms), what is there now (read in real, the folder resolved by
+// listedDir), and the folder, dirID. ok is false when undo could not tell that what is
+// there is f (another program was quicker).
+func renamedPlace(f file, newPath, real string, dirID fileID) (_ placedItem, ok bool) {
+	now := localID(filepath.Join(real, filepath.Base(newPath)), false)
+	if !now.known() || (f.ID.known() && !f.ID.same(now)) {
+		return placedItem{}, false
+	}
+	info, err := os.Lstat(filepath.Dir(f.Path))
+	if err != nil {
+		return placedItem{}, false // Undo could not tell whether to follow a link there
+	}
+	p := placedItem{src: f.Path, dst: newPath, id: now, srcDir: dirID, pending: -1}
+	p.srcDirLink = info.Mode()&fs.ModeSymlink != 0 // A pane on a linked folder
+	return p, true
+}
+
+// errNameTaken is the cause of a rename refused because the new name is taken.
+var errNameTaken = errors.New("already exists")
+
+// renameLocal renames the entry oldName of the local folder dir to newName, only while it
+// is still the file was (see stillUnchanged; not checked if was is unknown), and never
+// replacing anything: see the top of this file. changed is the error's text when it is
+// not was any more. The errors say why, without naming the entry: the caller does.
+// caseOnly reports that newName was the entry's own other spelling on a case-insensitive
+// filesystem.
+func renameLocal(dir, oldName, newName string, was fileID, changed string) (caseOnly bool, err error) {
+	if err := checkFileName(newName); err != nil {
+		return false, err
+	}
+	if oldName == newName {
+		return false, errRenameUnchanged
+	}
+	oldPath, newPath := filepath.Join(dir, oldName), filepath.Join(dir, newName)
+	st, err := statx(oldPath, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, errors.New("it is gone")
+	} else if err != nil {
+		return false, err
+	}
+	srcID := statxID(st)
+	if was.known() && !stillUnchanged(was, srcID) {
+		return false, errors.New(changed)
+	}
+	taken := fmt.Errorf("%s %w", safeText(newName), errNameTaken)
+	dst, err := statx(newPath, false)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, renameNoReplaceAs(oldPath, newPath, taken)
+	case err != nil:
+		return false, fmt.Errorf("%s: %w", safeText(newName), err)
+	case !srcID.same(statxID(dst)):
+		return false, taken
+	}
+	// newName finds the entry itself: a hard link of it under that name, or the same name
+	// spelled otherwise on a case-insensitive filesystem.
+	if mustList(statxMode(st.Mode).IsDir(), st.Nlink) {
+		listed, err := hasEntry(dir, newName)
+		if err != nil {
+			return false, err
+		}
+		if listed {
+			return false, taken
+		}
+	}
+	return true, renameThroughTemp(dir, oldName, newName, taken)
+}
+
+// mustList reports whether an entry that newName finds as the entry itself can be a hard
+// link of it under that name, which only listing the folder tells from a case alias: not
+// for a directory, which has no hard links, nor for an entry with a single link.
+func mustList(isDir bool, nlink uint32) bool {
+	return !isDir && nlink > 1
+}
+
+// renameNoReplaceAs is renameNoReplace, with taken as the error when newpath exists.
+func renameNoReplaceAs(oldpath, newpath string, taken error) error {
+	err := renameNoReplace(oldpath, newpath)
+	if errors.Is(err, errAppeared) || errors.Is(err, unix.EEXIST) {
+		return taken
+	}
+	return err
+}
+
+// hasEntry reports whether the folder dir lists an entry called exactly name. Tests
+// replace it.
+var hasEntry = func(dir, name string) (bool, error) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return false, err
+	}
+	defer d.Close()
+	for {
+		names, err := d.Readdirnames(1024)
+		if slices.Contains(names, name) {
+			return true, nil
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+	}
+}
+
+// renameThroughTemp renames oldName of dir to newName, another spelling of the same name
+// on a case-insensitive filesystem, in two steps through a temporary name; see the top
+// of this file for what a failure leaves.
+func renameThroughTemp(dir, oldName, newName string, taken error) error {
+	oldPath, newPath := filepath.Join(dir, oldName), filepath.Join(dir, newName)
+	tmp := filepath.Join(dir, ".twin-rename-"+rand.Text()[:12])
+	if err := renameNoReplace(oldPath, tmp); err != nil {
+		return err
+	}
+	err := renameNoReplaceAs(tmp, newPath, taken)
+	if err == nil {
+		return nil
+	}
+	if backErr := renameNoReplace(tmp, oldPath); backErr != nil {
+		return fmt.Errorf("it is now called %s; rename it back by hand (%w; putting it back: %w)",
+			safeText(filepath.Base(tmp)), err, backErr)
+	}
+	return err
+}
+
+// renameUndo is the undo entry of a rename that left it.
+func renameUndo(it placedItem) undoEntry {
+	what := fmt.Sprintf("rename %s back to %s", filepath.Base(it.dst), filepath.Base(it.src))
+	return undoEntry{kind: undoRename, moved: []placedItem{it}, what: what}
+}
+
+// renameBackJob is the job that undoes a rename (an undoRename entry): the entry goes back to its old name only while it is what the rename left (it.id), in the
+// folder it was renamed in (openOrigin), through renameLocal.
+func renameBackJob(it placedItem, what string) jobSpec {
+	name := filepath.Base(it.src)
+	return jobSpec{
+		kind:     jobMove,
+		title:    "Undo: " + what,
+		dest:     filepath.Dir(it.src),
+		paths:    []string{it.src, it.dst},
+		undoWait: true,
+		work: func(ctx context.Context, prog progress) (result, error) {
+			msg := undoDoneMsg{total: 1, name: name, verb: "renamed back"}
+			if err := prog.wait(ctx); err != nil {
+				msg.err = cancelLine("undo cancelled: %s was not renamed back", filepath.Base(it.dst))
+				return msg, msg.err
+			}
+			msg.err = renameBack(it)
+			if msg.err == nil {
+				msg.done = 1
+			}
+			return msg, msg.err
+		},
+		skipped: func(err error) result { return undoDoneMsg{total: 1, name: name, verb: "renamed back", err: err} },
+	}
+}
+
+// renameBack renames the entry at it.dst back to the name of it.src, in the same folder.
+func renameBack(it placedItem) error {
+	dir := filepath.Dir(it.src)
+	real, err := openOrigin(dir, it.srcDir, it.srcDirLink)
+	if err != nil {
+		return fmt.Errorf("%s: not renamed back: %w", safeText(filepath.Base(it.dst)), err)
+	}
+	_, err = renameLocal(real, filepath.Base(it.dst), filepath.Base(it.src), it.id, "it changed since it was renamed; it is kept as it is")
+	if err != nil {
+		return fmt.Errorf("%s: not renamed back: %w", safeText(filepath.Base(it.dst)), err)
+	}
+	return nil
+}
