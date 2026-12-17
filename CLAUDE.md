@@ -64,12 +64,15 @@ responsibility rather than by feature:
   to the panes; `panes()` both, `panesShowing(src, dir, dirID)` those on a directory under any path.
 - `pane.go` — the `pane` component: one directory of a `Source` (`source`, `path`), its
   listing, cursor, viewport, selection and quick-search `textinput`. `loadDirectoryCmd` /
-  `reloadCmd` / `refreshCmd` list a directory through `listDir`, which sorts it (directories
-  first) and puts `..` from `Source.Parent` in front; `refreshCmd` is for after an operation and
+  `reloadCmd` / `refreshCmd` list a directory through `listDir(src, dir, spec)`, which sorts it by the pane's `sortSpec` and
+  puts `..` from `Source.Parent` in front; `refreshCmd` is for after an operation and
   climbs to the nearest existing ancestor. Each request takes the next `loadSeq`; the result
   carries its pane id, `seq`, source and directory, and `applyListing` installs it only if it is
-  the last request or a newer listing of the directory shown (`shownSeq`). `targets()` /
-  `selectedFiles()` pick what an operation acts on; `toggleSelection()` is Insert;
+  the last request or a newer listing of the directory shown (`shownSeq`). `pane.all` is the whole listing, `pane.files` what the pane shows of it: `arrange()` rebuilds
+  `files` from `all` after a sort, a filter, a hidden-files toggle or a listing, and the cursor,
+  the viewport and the counts follow `files`. `targets()` /
+  `selectedFiles()` pick what an operation acts on, and skip selected entries the pane hides
+  (`leftOutNote` tells the user which were left out; with none shown, the action refuses); `toggleSelection()` is Insert;
   `update()` handles navigation and quick search; `listingMode` (Full or Brief) is the pane's
   own, toggled by Alt+T. `file.BrokenLink` marks a link that is broken or loops. A listing also
   carries what the header and status line show, read in the command (`listCmd`): `file.Owner`,
@@ -270,7 +273,16 @@ responsibility rather than by feature:
   method (or `opens(someModal{})` for a dialog), never a key string matched in `Update`;
   then regenerate the documentation (see Commands). `m.keyRuns(key, name)` lets a modal close
   on the key that opened it, and `m.keyOf(name)` names an action's key in a message.
-- `config.go` — `config.toml` (sections `[keys]` and `[theme]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `sort.go` — `sortSpec` and `sortFiles`, which sorts by keys computed once per entry
+  (`naturalKey` makes the natural order a plain string comparison); `newFilterMatcher` (substring
+  or glob, case-insensitive); `panesConfig` (`[panes]`, applied by `applyPanes` at start and on a
+  change of the config, which touches a pane only for a setting that changed); `hideCause` and
+  `pane.hider` say why an entry is not shown (filter or hidden file), for `leftOut`,
+  `hiddenFocus` and the footer. `pane.sortBy` is a command: it numbers the request (`sortSeq`)
+  and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
+  header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
+  pane and outlives the modal.
+- `config.go` — `config.toml` (sections `[keys]`, `[theme]` and `[panes]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press

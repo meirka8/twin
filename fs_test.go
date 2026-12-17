@@ -58,7 +58,7 @@ func TestPlanBatch(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(src, "dir"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	files, _, _ := listDir(localFS{}, src) // .., dir, clean, conflict
+	files, _, _ := listDir(localFS{}, src, defaultSort) // .., dir, clean, conflict
 
 	plan := planBatch(files, dst)
 	if len(plan.clean) != 2 || len(plan.conflicts) != 1 || len(plan.rejected) != 1 {
@@ -590,14 +590,14 @@ func TestParentEntryTakesTheParentsTime(t *testing.T) {
 	if err := os.Chtimes(parent, old, old); err != nil {
 		t.Fatal(err)
 	}
-	files, _, err := listDir(localFS{}, dir)
+	files, _, err := listDir(localFS{}, dir, defaultSort)
 	if err != nil || !files[0].IsParent || !files[0].ModTime.Equal(old) {
 		t.Fatalf("'..' at %v, want %v (%v)", files[0].ModTime, old, err)
 	}
 
 	// A source that cannot tell gives no time, rather than the time of the listing.
 	mem := &memSource{files: map[string]string{"/docs/a": ""}}
-	files, _, _ = listDir(mem, "/docs")
+	files, _, _ = listDir(mem, "/docs", defaultSort)
 	if !files[0].IsParent || !files[0].ModTime.IsZero() {
 		t.Fatalf("'..' of a memory source at %v", files[0].ModTime)
 	}

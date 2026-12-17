@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,15 +10,17 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // pane is one of the two file listing panels: a directory of a Source, with a cursor, a
 // selection and a quick search. Update hands it the keys no action or modal takes.
 type pane struct {
 	id        int
-	source    Source // Where the entries come from
-	path      string // Directory shown, in the source's own terms
-	files     []file
+	source    Source            // Where the entries come from
+	path      string            // Directory shown, in the source's own terms
+	all       []file            // The directory's entries in the order of sort, ".." first if any
+	files     []file            // The entries shown: all, less what the filters hide; see arrange
 	selected  map[string]fileID // Selected files: path → identity when selected; see applyListing
 	cursor    int
 	active    bool
@@ -32,7 +33,15 @@ type pane struct {
 	shownSeq  int             // Number of the listing shown, -1 before the first
 	dirID     fileID          // Identity of the directory shown, if its source tells
 	mode      listingMode     // Full or Brief; see pane_view.go
+	sort      sortSpec        // The order of the entries; see sort.go
+	sortSeq   int             // Number of the last sorting asked for; see sortBy
 	watch     watchBurst      // Changes the watcher saw, not reloaded yet; see watch.go
+	// hideHidden hides the entries whose names start with a dot (Alt+.).
+	hideHidden bool
+	// filter is the quick filter (Ctrl+F): only the names that match it are shown. It is
+	// focused while it is being typed (see filterModal), and cleared when the pane goes to
+	// another directory.
+	filter textinput.Model
 	// selectionLost: a reload took away every selected file (they changed on disk, or the
 	// directory was replaced). Copy, move and delete then refuse, rather than act on the
 	// entry under the cursor the user never chose; the next key in the pane clears it.
@@ -51,8 +60,9 @@ type pane struct {
 	// inside such a repository does not run git again (see gitCmd).
 	gitRoot string
 	free    int64 // Bytes free on the directory's filesystem; see freeKnown
-	// itemCount is how many entries the listing has, ".." left out, for the footer.
-	itemCount int
+	// itemCount is how many entries the pane shows, and totalCount how many the listing
+	// has, ".." left out of both, for the footer.
+	itemCount, totalCount int
 	// freeKnown: the source reported free space for the directory shown.
 	freeKnown bool
 	// back is the local directory the pane was in when it entered a nestedSource (the
@@ -64,7 +74,11 @@ type pane struct {
 func newPane(id int, src Source, dir string) pane {
 	search := textinput.New()
 	search.Focus() // It only gets the keys pane.update passes on to it
-	return pane{id: id, source: src, path: dir, selected: make(map[string]fileID), search: search, shownSeq: -1}
+	filter := textinput.New()
+	filter.Prompt = ""                                 // The pane draws its own; see filterLine
+	filter.SetStyles(inputStyles(lipgloss.NewStyle())) // No blinking; filterLine gives the colours
+	filter.KeyMap.Paste.SetEnabled(false)              // The terminal's paste comes as a tea.PasteMsg
+	return pane{id: id, source: src, path: dir, selected: make(map[string]fileID), search: search, filter: filter, sort: defaultSort, shownSeq: -1}
 }
 
 // boxSize is the size of the pane on screen, border included. Modals shown in place of
@@ -74,9 +88,18 @@ func (p pane) boxSize() (width, height int) {
 }
 
 // listRows is how many entries the pane shows: every line of its content, since its
-// path is in its top border.
+// path is in its top border, but the filter line's.
 func (p pane) listRows() int {
+	if p.filterShown() {
+		return max(p.height-1, 0)
+	}
 	return max(p.height, 0)
+}
+
+// filterShown reports whether the pane draws its filter line: while the filter is typed or
+// set, in a pane with a row for an entry below it.
+func (p pane) filterShown() bool {
+	return (p.filter.Focused() || p.filter.Value() != "") && p.height >= 2
 }
 
 // directoryLoadedMsg is a listing from loadDirectoryCmd, for the pane with paneID.
@@ -91,9 +114,10 @@ type directoryLoadedMsg struct {
 	listed    bool  // The directory itself was read, even if some of its entries were not (err)
 	err       error // Why the directory, or some of its entries, could not be read
 	focusPath string
-	free      int64 // Bytes free on path's filesystem, if freeKnown
-	freeKnown bool  // The source is a spaceReporter and said
-	keepGit   bool  // A reload that uses the cached git status; see watchDueMsg
+	sort      sortSpec // The order files are in
+	free      int64    // Bytes free on path's filesystem, if freeKnown
+	freeKnown bool     // The source is a spaceReporter and said
+	keepGit   bool     // A reload that uses the cached git status; see watchDueMsg
 }
 
 // apply installs the listing in its pane if it is the last one the pane asked for, or a
@@ -123,6 +147,9 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 			p.shownSeq = msg.seq
 			cmds = append(cmds, m.gitCmd(p, reload && !msg.keepGit))
 			installed = true
+			if note := p.hiddenFocus(msg.focusPath); note != "" {
+				cmds = append(cmds, m.notify(note)) // A new folder, say, that the filter hides
+			}
 		}
 		switch {
 		case replaced:
@@ -135,6 +162,7 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 	}
 	if installed {
 		cmds = append(cmds, m.retargetWatch()) // The pane may be elsewhere now
+		m.closeStaleFilters()
 	}
 	return tea.Batch(append(cmds, m.reportError(errors.Join(errs...)))...)
 }
@@ -172,16 +200,16 @@ func (p pane) initialLoadCmd() tea.Cmd {
 // does not exist gives way to its nearest listable ancestor, with the cursor on the way
 // back down; if there is none, the failed listing stands.
 func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) tea.Cmd {
-	id := p.id
+	id, spec := p.id, p.sort
 	return func() tea.Msg {
-		msg := directoryLoadedMsg{paneID: id, seq: seq, source: src, requested: dir, path: dir, focusPath: focusPath}
-		msg.files, msg.listed, msg.err = listDir(src, dir)
+		msg := directoryLoadedMsg{paneID: id, seq: seq, source: src, requested: dir, path: dir, focusPath: focusPath, sort: spec}
+		msg.files, msg.listed, msg.err = listDir(src, dir, spec)
 		for at := dir; climb && !msg.listed && errors.Is(msg.err, fs.ErrNotExist); {
 			parent, ok := src.Parent(at)
 			if !ok {
 				break
 			}
-			files, listed, err := listDir(src, parent)
+			files, listed, err := listDir(src, parent, spec)
 			if listed {
 				gone := fmt.Errorf("%s is gone, so the pane went up to %s", dir, parent)
 				msg.path, msg.files, msg.listed, msg.err, msg.focusPath = parent, files, true, errors.Join(gone, err), at
@@ -204,21 +232,13 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 }
 
 // listDir lists dir of src the way a pane shows it: "..", if dir has a parent, then the
-// directories, then the files, each sorted by name. listed is false when the directory
+// entries in the order of spec (see sortFiles). listed is false when the directory
 // could not be read at all; the listing then still has "..", so a pane is never stranded
 // without a way up. With listed true, err reports the entries that could not be read.
-func listDir(src Source, dir string) (files []file, listed bool, err error) {
+func listDir(src Source, dir string, spec sortSpec) (files []file, listed bool, err error) {
 	files, err = src.List(dir)
 	listed = err == nil || len(files) > 0
-	slices.SortFunc(files, func(a, b file) int {
-		if a.IsDir != b.IsDir {
-			if a.IsDir {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(a.Name, b.Name)
-	})
+	files = sortFiles(files, spec)
 	if parent, ok := src.Parent(dir); ok {
 		dotdot := file{Name: "..", Path: parent, IsDir: true, IsParent: true, Mode: os.ModeDir}
 		if s, ok := src.(statSource); ok {
@@ -264,6 +284,8 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		p.selected = make(map[string]fileID)
 		p.git, p.gitRoot, p.gitMarks = nil, "", nil
 		p.cursor, p.viewportY, focus = 0, 0, ""
+		p.filter.Reset()
+		p.filter.Blur() // Its modal closes; see closeStaleFilters
 	case msg.source != p.source || msg.path != p.path:
 		if !msg.listed {
 			return false, 0, false
@@ -282,6 +304,8 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		p.source, p.path = msg.source, msg.path
 		p.cursor = 0
 		p.viewportY = 0
+		p.filter.Reset() // A filter is for the directory it was typed in, as in mc
+		p.filter.Blur()  // Its modal closes; see closeStaleFilters
 	case !msg.listed:
 		p.selectionLost = p.selectionLost || len(p.selected) > 0
 		p.selected = make(map[string]fileID)
@@ -290,18 +314,17 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 			focus = f.Path
 		}
 	}
-	p.files = msg.files
+	p.all = msg.files
+	if msg.sort != p.sort { // Sorted again since it was asked for
+		p.all = sortFiles(p.all, p.sort)
+	}
+	p.files = p.visible(p.all)
+	p.countItems()
 	p.dirID = msg.dirID
 	p.free, p.freeKnown = msg.free, msg.freeKnown
-	p.itemCount = 0
-	for _, f := range p.files {
-		if !f.IsParent {
-			p.itemCount++
-		}
-	}
 	if len(p.selected) > 0 {
-		listed := make(map[string]file, len(p.files))
-		for _, f := range p.files {
+		listed := make(map[string]file, len(p.all))
+		for _, f := range p.all {
 			listed[f.Path] = f
 		}
 		kept := make(map[string]fileID, len(p.selected))
@@ -347,9 +370,14 @@ func (p pane) selectedFiles() []file {
 }
 
 // targets returns the entries an operation acts on: the selection, or the entry under the
-// cursor when nothing is selected. ".." is never a target.
+// cursor when nothing is selected. ".." is never a target, and neither is a selected entry
+// the pane does not show (see hiddenSelected): when every selected entry is hidden, there
+// are no targets, rather than the entry under the cursor the user never chose.
 func (p pane) targets() []file {
 	files := p.selectedFiles()
+	if len(files) == 0 && p.hiddenSelected() > 0 {
+		return nil
+	}
 	if f, ok := p.cursorFile(); ok && len(files) == 0 && !f.IsParent {
 		files = []file{f}
 	}
@@ -425,12 +453,16 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 					return p, openFileCmd(p.source, f.Path)
 				}
 			}
-		case "esc":
-			if p.search.Value() == "" && p.leaves() {
+		case "esc": // Clears the search, else the filter, else leaves the trash
+			switch {
+			case p.search.Value() != "":
+				p.search.Reset()
+			case p.filter.Value() != "":
+				p.clearFilter()
+			case p.leaves():
 				cmd := p.leaveCmd()
 				return p, cmd
 			}
-			p.search.Reset() // Clear search explicitly
 		case "backspace":
 			if p.search.Value() != "" {
 				p = p.quickSearch(msg)

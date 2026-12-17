@@ -914,14 +914,15 @@ func (m *model) reselect(src Source, dir string, dirID fileID, files []file) {
 	for _, p := range m.panesShowing(src, dir, dirID) {
 		for _, f := range files {
 			path := filepath.Join(p.path, f.Name)
-			i := slices.IndexFunc(p.files, func(g file) bool { return g.Path == path && !g.IsParent })
-			if i < 0 || !f.ID.stillIs(p.files[i].ID) {
+			// The whole listing: a file the filter hides now is still the one to select again.
+			i := slices.IndexFunc(p.all, func(g file) bool { return g.Path == path && !g.IsParent })
+			if i < 0 || !f.ID.stillIs(p.all[i].ID) {
 				continue
 			}
 			if p.selected == nil {
 				p.selected = make(map[string]fileID)
 			}
-			p.selected[path] = p.files[i].ID
+			p.selected[path] = p.all[i].ID
 			p.selectionLost = false
 		}
 	}

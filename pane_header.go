@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -116,11 +117,21 @@ func borderStyle(box lipgloss.Style) lipgloss.Style {
 
 // header is the text of the pane's top border, fitted to inner cells (see the top of the
 // file for what goes first).
-func (p pane) header(st *styles, home string, inner int) borderText {
+func (p pane) header(st *styles, l listing, inner int) borderText {
+	home := l.home
 	pathStyle := st.headerPath[activeIndex(p.active)]
-	var free []span
+	var order, free []span
+	if label := p.sort.label(l.ascii); label != "" {
+		order = []span{{label, st.sortMark}}
+	}
 	if p.freeKnown {
 		free = []span{{formatFree(p.free), st.borderNote}}
+	}
+	both := free
+	if order != nil && free != nil {
+		both = append(slices.Clone(order), span{"·", st.borderNote}, free[0])
+	} else if order != nil {
+		both = order
 	}
 	full, short := p.gitSpans(st)
 	if !isLocal(p.source) {
@@ -128,11 +139,12 @@ func (p pane) header(st *styles, home string, inner int) borderText {
 	}
 	// Each way to fit, in order: the path shrunk to letters with everything, then without
 	// the free space; then with its last directory losing its start, down to minHeaderPath
-	// cells, with the git details, then with the branch alone.
+	// cells, with the git details and the order (if not by name), then with the branch
+	// and the order, then with the branch alone.
 	for _, v := range []struct {
 		git, note []span
 		cut       bool
-	}{{full, free, false}, {full, nil, false}, {full, nil, true}, {short, nil, true}} {
+	}{{full, both, false}, {full, order, false}, {full, order, true}, {short, order, true}, {short, nil, true}} {
 		budget := inner - borderDecor - 1
 		if len(v.git) > 0 {
 			budget -= spansWidth(v.git, 1) + 2 // Two spaces between the path and the branch
@@ -208,7 +220,8 @@ func (p pane) gitSpans(st *styles) (full, short []span) {
 }
 
 // footer is the text of the pane's bottom border, fitted to inner cells: the selection
-// with the size of its files, and how many entries the directory has. As the pane
+// with the size of its files (and how many selected entries are hidden), and how many
+// entries the directory has (how many of them are shown, when some are hidden). As the pane
 // narrows, the count goes first, then the size, then the selection.
 func (p pane) footer(st *styles, inner int) borderText {
 	var sel, size, items []span
@@ -222,13 +235,18 @@ func (p pane) footer(st *styles, inner int) borderText {
 			}
 		}
 	}
-	if n > 0 {
+	if hidden := p.hiddenSelected(); hidden > 0 {
+		sel = []span{{fmt.Sprintf("%d selected", n), st.selectCount}, {fmt.Sprintf("+%d hidden", hidden), st.borderNote}}
+	} else if n > 0 {
 		sel = []span{{fmt.Sprintf("%d selected", n), st.selectCount}}
 		if files > 0 {
 			size = []span{{"·", st.borderNote}, {formatBytes(bytes), st.borderNote}}
 		}
 	}
 	items = []span{{plural(p.itemCount, "item"), st.borderNote}}
+	if p.totalCount > p.itemCount { // Some are hidden
+		items = []span{{fmt.Sprintf("%d of %s", p.itemCount, plural(p.totalCount, "item")), st.borderNote}}
+	}
 	withSize := append(sel, size...)
 	for _, t := range []borderText{
 		{title: withSize, note: items, sep: " "},

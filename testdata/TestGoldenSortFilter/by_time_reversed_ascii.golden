@@ -1,0 +1,16 @@
+┌─ /home/user/mix ───────────── +time ─┐┌─ /home/user/mix ─────────────────────┐
+│ ..                                   ││ ..                                   │
+│ src                           -   5m ││ src                           -   5m │
+│ 🎉 party plan.md            10G   2y ││ a-very-long-f…iddle-cut.go  512  now │
+│ 日本語のファ…長いです.txt   88M  3mo ││ dangling@                     7   1w │
+│ Привет мир.md              1.5M   3w ││ latest@                       9   2d │
+│ dangling@                     7   1w ││ run.sh                     2.0K   1d │
+│ latest@                       9   2d ││ Привет мир.md              1.5M   3w │
+│ run.sh                     2.0K   1d ││ שלום עולם.txt               12K   3h │
+│ שלום עולם.txt               12K   3h ││ 日本語のファ…長いです.txt   88M  3mo │
+│ a-very-long-f…iddle-cut.go  512  now ││ 🎉 party plan.md            10G   2y │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 9 items ─┘└──────────────────────────── 9 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Trash    9Palette  10Quit

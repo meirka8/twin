@@ -94,8 +94,9 @@ func (m *model) restoreTargets() tea.Cmd {
 	if isLocal(other.source) {
 		alt = other.path
 	}
-	p.selected = make(map[string]fileID) // Clear selection
-	return m.startJob(trashRestoreJob(items, "", alt))
+	note := m.leftOutNote("Restore")
+	p.deselect(p.targets())
+	return tea.Batch(note, m.startJob(trashRestoreJob(items, "", alt)))
 }
 
 // trashRestoreJob is the trash browser's job that restores items: to where they were, or if
@@ -235,8 +236,9 @@ func (m *model) deleteFromTrash() tea.Cmd {
 	}
 	prompt := strings.TrimSuffix(deletePrompt(files), "?") + " from the trash for good?"
 	m.openModal(newConfirmModal(prompt, func(m *model) tea.Cmd {
-		m.activePane().selected = make(map[string]fileID) // Clear selection
-		return m.startJob(trashDeleteJob("Delete "+countItems(files)+" from the trash", entries, nil))
+		note := m.leftOutNote("Delete")
+		m.activePane().deselect(files)
+		return tea.Batch(note, m.startJob(trashDeleteJob("Delete "+countItems(files)+" from the trash", entries, nil)))
 	}))
 	return nil
 }

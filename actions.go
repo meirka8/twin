@@ -64,6 +64,12 @@ func defaultActions() []action {
 		{name: "error_log", title: "Log", help: "Error log", group: groupTwin, keys: []string{"alt+l"}, run: opens(logModal{})},
 		{name: "listing_mode", title: "Brief/Full", help: "Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns)", group: groupPanes, keys: []string{"alt+t"}, run: (*model).toggleListingMode},
 		{name: "reread", title: "Reread", help: "Read the active pane's directory and its git status again", group: groupPanes, keys: []string{"ctrl+r"}, run: (*model).reread},
+		{name: "sort_name", title: "Sort by Name", help: "Sort the active pane by name; again to reverse", group: groupPanes, keys: []string{"ctrl+f3"}, run: sortAction(sortName)},
+		{name: "sort_ext", title: "Sort by Extension", help: "Sort the active pane by extension; again to reverse", group: groupPanes, keys: []string{"ctrl+f4"}, run: sortAction(sortExt)},
+		{name: "sort_time", title: "Sort by Time", help: "Sort the active pane by modification time, newest first; again to reverse", group: groupPanes, keys: []string{"ctrl+f5"}, run: sortAction(sortTime)},
+		{name: "sort_size", title: "Sort by Size", help: "Sort the active pane by size, biggest first; again to reverse", group: groupPanes, keys: []string{"ctrl+f6"}, run: sortAction(sortSize)},
+		{name: "toggle_hidden", title: "Hidden Files", help: "Show or hide the hidden files (dotfiles) in the active pane", group: groupPanes, keys: []string{"alt+."}, run: (*model).toggleHidden},
+		{name: "filter", title: "Filter", help: "Filter the active pane: show only the names that contain the text, or match a pattern like *.go; Esc clears it", group: groupPanes, keys: []string{"ctrl+f"}, run: (*model).openFilter},
 	}
 }
 
@@ -173,7 +179,12 @@ func onDirectory(m *model) bool {
 	return ok && f.IsDir
 }
 
-func hasTargets(m *model) bool { return len(m.activePane().targets()) > 0 }
+// hasTargets: there is something to act on, or a selection whose every entry is hidden,
+// for checkSelection to say so.
+func hasTargets(m *model) bool {
+	p := m.activePane()
+	return len(p.targets()) > 0 || p.hiddenSelected() > 0
+}
 
 // opens returns the run function of an action that opens md.
 func opens(md modal) func(*model) tea.Cmd {
@@ -235,8 +246,9 @@ func (m *model) transfer(move bool) tea.Cmd {
 	if err := uniqueNames(transferAction(move), files); err != nil {
 		return m.reportError(err) // Possible in the trash, whose items keep their own names
 	}
-	p.selected = make(map[string]fileID) // Clear selection
-	return planTransferCmd(p.source, files, dst.source, dst.path, move)
+	note := m.leftOutNote(transferAction(move))
+	p.deselect(files)
+	return tea.Batch(note, planTransferCmd(p.source, files, dst.source, dst.path, move))
 }
 
 func (m *model) newFolder() tea.Cmd {
@@ -276,8 +288,9 @@ func (m *model) trashTargets() tea.Cmd {
 	}
 	src, dir, files := p.source, p.path, p.targets()
 	run := func(m *model) tea.Cmd {
-		m.activePane().selected = make(map[string]fileID) // Clear selection
-		return m.startJob(trashJob(src, dir, files))
+		note := m.leftOutNote("Trash")
+		m.activePane().deselect(files)
+		return tea.Batch(note, m.startJob(trashJob(src, dir, files)))
 	}
 	if len(files) > trashAskAbove {
 		m.openModal(newConfirmModal(fmt.Sprintf("Move %d items to the trash?", len(files)), run))
@@ -300,8 +313,9 @@ func (m *model) deleteTargets() tea.Cmd {
 	}
 	src, dir, files := p.source, p.path, p.targets()
 	m.openModal(newConfirmModal(deletePrompt(files), func(m *model) tea.Cmd {
-		m.activePane().selected = make(map[string]fileID) // Clear selection
-		return m.startJob(deleteJob(src, dir, files))
+		note := m.leftOutNote("Delete")
+		m.activePane().deselect(files)
+		return tea.Batch(note, m.startJob(deleteJob(src, dir, files)))
 	}))
 	return nil
 }
@@ -328,10 +342,23 @@ func deletePrompt(files []file) string {
 	return fmt.Sprintf("Delete %d items?", len(files))
 }
 
-// checkSelection refuses action while the selection is lost (see pane.selectionLost).
+// checkSelection refuses action while the selection is lost (see pane.selectionLost), or
+// hidden: every selected entry is one the pane does not show (see hiddenSelected).
 func (p *pane) checkSelection(action string) error {
 	if p.selectionLost {
 		return fmt.Errorf("%s: the selection changed on disk; select again", action)
+	}
+	if n, causes := p.hiddenSelection(); n > 0 && len(p.selectedFiles()) == 0 {
+		return fmt.Errorf("%s: %s, all hidden %s; nothing to act on", action, plural(n, "selected item"), hiddenWhy(causes))
+	}
+	return nil
+}
+
+// leftOutNote is the notice that the active pane's selected entries it does not show are
+// left out of action; nil if there are none. Taken before the action changes the selection.
+func (m *model) leftOutNote(action string) tea.Cmd {
+	if note := m.activePane().leftOut(action); note != "" {
+		return m.notify(note)
 	}
 	return nil
 }
@@ -352,6 +379,9 @@ func (m *model) openFavorites() tea.Cmd {
 func (m *model) copyPath() tea.Cmd {
 	p := m.activePane()
 	files := p.selectedFiles()
+	if n, causes := p.hiddenSelection(); n > 0 && len(files) == 0 {
+		return m.reportError(fmt.Errorf("%s: %s, all hidden %s; nothing copied", "Copy Path", plural(n, "selected item"), hiddenWhy(causes)))
+	}
 	if len(files) == 0 { // The entry under the cursor, ".." included: it names a directory
 		f, _ := p.cursorFile()
 		files = []file{f}

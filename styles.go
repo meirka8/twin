@@ -43,6 +43,13 @@ type styles struct {
 	dirtyCount  lipgloss.Style
 	borderNote  lipgloss.Style
 	selectCount lipgloss.Style
+	sortMark    lipgloss.Style // The order in the header, when not by name: "↓size"
+
+	// The quick filter's line at the top of a pane (see pane.filterLine): its glyph, the
+	// pattern, and the pattern's field while it is typed.
+	filterGlyph lipgloss.Style
+	filterText  lipgloss.Style
+	filterInput textinput.Styles
 
 	statusBar     lipgloss.Style
 	searchChip    lipgloss.Style // The quick-search query in the status bar
@@ -159,6 +166,10 @@ func newStyles(p palette, plain bool) styles {
 	s.dirtyCount = s.dirtyCount.Foreground(p.GitModified)
 	s.borderNote = s.borderNote.Foreground(p.Subtle)
 	s.selectCount = s.selectCount.Foreground(p.Selected).Bold(true)
+	s.sortMark = s.sortMark.Foreground(p.Accent)
+	s.filterGlyph = s.filterGlyph.Foreground(p.Accent).Bold(true)
+	s.filterText = s.filterText.Foreground(p.Fg)
+	s.filterInput = inputStyles(s.filterText)
 
 	s.statusBar = s.statusBar.Background(p.Surface).Foreground(p.Subtle)
 	s.searchChip = s.searchChip.Background(p.Accent).Foreground(p.Bg)
@@ -212,6 +223,9 @@ func plainStyles() styles {
 	s.gitMarks[gitConflicted] = s.gitMarks[gitConflicted].Bold(true)
 	s.headerPath[1] = s.headerPath[1].Bold(true)
 	s.selectCount = s.selectCount.Bold(true)
+	s.sortMark = s.sortMark.Bold(true)
+	s.filterGlyph = s.filterGlyph.Bold(true)
+	s.filterInput = inputStyles(s.filterText)
 	for k, name := range s.names {
 		s.onCursor[0][k] = name.Reverse(true).Faint(true)
 		s.onCursor[1][k] = name.Reverse(true)

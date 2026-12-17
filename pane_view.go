@@ -123,6 +123,7 @@ type listing struct {
 	columns []string // Names of columns, left to right
 	icons   bool     // An icon in front of each name; see icons.go
 	home    string
+	ascii   bool // Glyphs in ASCII: the filter line's and the sort's arrows
 }
 
 // listing returns the model's current listing options for the panes' views. The time
@@ -136,13 +137,16 @@ func (m *model) listing() listing {
 	if names == nil {
 		names = columnNames
 	}
-	return listing{now: now(), columns: names, icons: m.showIcons(), home: m.home}
+	return listing{now: now(), columns: names, icons: m.showIcons(), home: m.home, ascii: m.env.asciiOnly}
 }
 
 // view renders the pane with st: the entries that fit, in its border, with the header in
 // the top border and the footer in the bottom one (see pane_header.go).
 func (p pane) view(st *styles, l listing) string {
 	var s strings.Builder
+	if p.filterShown() {
+		s.WriteString(p.filterLine(st, l.ascii) + "\n")
+	}
 	if p.mode == listingBrief {
 		p.briefRows(&s, st, l)
 	} else {
@@ -155,13 +159,35 @@ func (p pane) view(st *styles, l listing) string {
 	}
 	width, _ := p.boxSize()
 	b, line, inner := style.GetBorderStyle(), borderStyle(style), max(width-2, 0)
-	top := borderLine(width, b.TopLeft, b.Top, b.TopRight, line, p.header(st, l.home, inner))
+	top := borderLine(width, b.TopLeft, b.Top, b.TopRight, line, p.header(st, l, inner))
 	bottom := borderLine(width, b.BottomLeft, b.Bottom, b.BottomRight, line, p.footer(st, inner))
 	if p.height == 0 {
 		return top + "\n" + bottom
 	}
 	body := style.BorderTop(false).BorderBottom(false).Width(width).Height(p.height).Render(strings.TrimSuffix(s.String(), "\n"))
 	return top + "\n" + body + "\n" + bottom
+}
+
+// filterPromptWidth is the width of the filter line before the pattern: a space, the
+// glyph and a space.
+const filterPromptWidth = 3
+
+// filterLine is the pane's first content line while it has a quick filter: "⌕" and the
+// pattern, with the text cursor while it is typed (see filterModal); "/" for the glyph in
+// ASCII.
+func (p pane) filterLine(st *styles, ascii bool) string {
+	glyph := "⌕"
+	if ascii {
+		glyph = "/"
+	}
+	in := p.filter
+	in.SetStyles(st.filterInput)
+	text := safeText(in.Value())
+	if in.Focused() {
+		text = in.View() // The text cursor; what is typed is one line, see oneLinePaste
+	}
+	line := " " + st.filterGlyph.Render(glyph) + " " + st.filterText.Render(text)
+	return fitRow(padRight(line, p.width), p.width)
 }
 
 // fitColumns returns the columns named that fit a row width cells wide, and the width the
