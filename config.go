@@ -426,9 +426,9 @@ func (msg configMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		cmd = m.reportError(msg.err)
 	} else if msg.changed {
-		was, watched := m.cfg.View.gitOn(), m.cfg.View.watchOn()
+		was, watched, branches := m.cfg.View.gitOn(), m.cfg.View.watchOn(), m.cfg.View.folderBranchesOn()
 		m.setConfig(msg.cfg, msg.actions)
-		cmd = tea.Batch(m.setGit(was), m.setWatch(watched), m.importZoxide())
+		cmd = tea.Batch(m.setGit(was), m.setWatch(watched), m.setFolderBranches(branches), m.importZoxide())
 	}
 	m.configStamp = msg.stamp // A mistake is reported once, not at every check
 	return tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp))

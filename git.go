@@ -40,6 +40,12 @@ package main
 // say) are trusted and do run, and may write under .git while status runs: that is the
 // user's own configuration doing what it says.
 //
+// Folder branches ([view] folder_branches) do not run git at all: folder_head.go reads the
+// file HEAD of each listed subfolder that is a repository's top, through its .git directory
+// or the gitdir a .git file names, and nothing else: never a configuration file, never a
+// process. Its header comment has the rules (local filesystems only, no symlinks, no FIFOs,
+// size limits, a time budget).
+//
 // Hangs. Git is never started on a root whose .git, HEAD or config is anything but a regular
 // file or a directory (a FIFO would block it; see checkGitDir). That covers the common cases
 // only: a FIFO elsewhere (a ref, packed-refs, an included file) still blocks git until
