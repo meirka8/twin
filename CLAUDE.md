@@ -278,14 +278,37 @@ responsibility rather than by feature:
   (`isDir` is injected).
 - `undo.go` — Ctrl+Z (the header comment has the rules). `m.undo` is an `undoStack` (replaces
   `m.lastTrash`): `entries` bounded by `maxUndo` (50), `waits` for `undoWait`. An `undoEntry` is
-  data (`kind` `undoMove`, `undoTrash`, `undoMkdir` or `undoRename`, `what`, `caveat` and the items) and
+  data (`kind` `undoMove`, `undoTrash`, `undoMkdir`, `undoRename` or `undoLink`, `what`, `caveat` and the items) and
   `job()` makes the inverse `jobSpec`. An operation pushes its entry from its result's `apply`
   (`moveUndo` in `fileOperationMsg`, `trashUndo`, `mkdirUndo` in `folderCreatedMsg`); copy,
-  permanent delete and undo push nothing. A rename pushes an `undoRename` (`renameUndo`), made into `renameBackJob`; a multi-rename pushes one with every item, made into `multiRenameBackJob` (all back or none). `undoDoneMsg.renamed` / `renamedDir` / `renamedDirID` let the panes follow the undone renames (`m.followRenames`).
+  permanent delete and undo push nothing. A rename pushes an `undoRename` (`renameUndo`), made into `renameBackJob`; a multi-rename pushes one with every item, made into `multiRenameBackJob` (all back or none). `undoDoneMsg.renamed` / `renamedDir` / `renamedDirID` let the panes follow the undone renames (`m.followRenames`). Links push an `undoLink` (`removeLinksJob`).
   `undoLast` asks, pops and runs the job. `moveBack` moves each item back with `transferBatch`
   (`NOREPLACE`, one batch per source folder); `openOrigin` returns a `dirHandle` and accepts the folder only if it is the one
   the items left (`placedItem.srcDir`, `srcDirLink`); `placedFile` checks `placedItem.id`;
   `removeNewFolder` is an identity check plus `rmdir`.
+- `attrs.go` — Permissions and owner (palette only; the header comment has the rules). `checkChmod` /
+  `checkChown` are the pure refusals (`..`, a symlink for chmod); `modeBits` (set, clear) is a
+  change of a mode, `modeChange` one for files and one for folders, `resolveOwner` looks names
+  up in the job. `changeAttrs` runs as `jobChmod` / `jobChown`: it opens the folder only if it
+  is still `dirID` (`listedDir`), re-checks each target (`stillUnchanged`), opens every entry
+  relative to its folder with `O_PATH|O_NOFOLLOW` and changes it through that descriptor
+  (`fchmodat2` / `fchownat` with `AT_EMPTY_PATH`, with `/proc/self/fd` as the fallback). A
+  recursive change is an `attrWalk` on the fdwalk helpers: prepare-then-apply folder order (the
+  bits a chmod sets are set before the walk enters a folder, the bits it clears after its
+  entries), a mount check (a target that is a mount point is refused alone, another mount
+  inside is skipped and reported), chmod leaves symlinks alone and chown changes the link itself.
+  No undo. `modal_chmod.go` is the grid dialog: `modeGrid` (12 boxes of `bitState`),
+  `modeGrid.diff` gives only the boxes the user changed, `gridOf` / `gridOfOctal` fill it;
+  `modal_chown.go` is the user/group dialog.
+- `links.go` — symlink, relative symlink and hard link into the other pane's folder (`linkTargets`,
+  `jobLink`; the header comment has the rules). `checkLinks` is the pure check (no folders for a
+  hard link, one entry name each, no duplicates); the job opens both folders only if still the
+  ones listed, makes each link with `symlinkat` / `linkat` relative to the destination's handle
+  (never replacing: `errNameTaken`; hard links only on one device: `errOtherDevice`, without
+  `AT_SYMLINK_FOLLOW`), computes a relative target between resolved folders (`relativeTarget`)
+  and checks the result afterwards, removing the link again if it is not right. `createdLink`
+  records each link made; `undoLink` in `undo.go` removes it only while it is still that link
+  and never a file's last name.
 - `rename.go` — rename in place (Shift+F6, Alt+R; the header comment has the rules).
   `renameTargets` opens an `inputModal` filled by `withValue` (cursor from `renameCursor`) for one
   target, and calls `multiRename(p, files)` (`multirename.go`) for two or more.
@@ -315,7 +338,7 @@ responsibility rather than by feature:
   holds while a placeholder is half typed), `submit` (Enter only when `counts` finds no problem),
   and `layout` (`mrLayout`), which drops the optional parts to fit the box. Ctrl+M is the
   `multi_rename` action (`multiRenameTargets`).
-- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`)
+- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`, `chmodJob`, `chownJob`, `linkJob`; the kinds are `jobChmod`, `jobChown`, `jobLink`)
   and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
   command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]
   concurrency`, `setLimit`) and for every earlier unfinished job whose paths overlap, runs the

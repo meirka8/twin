@@ -1,0 +1,24 @@
+                                        ┌─ ~/x/dst ───────────────── 41G free ─┐
+                                        │ ..                                   │
+  ╭──────────────────────────────────╮  │                                      │
+  │                                  │  │                                      │
+  │  Permissions of 2 items          │  │                                      │
+  │                                  │  │                                      │
+  │           Read   Write  Exec     │  │                                      │
+  │  Owner    [x]    [x]    [-]      │  │                                      │
+  │  Group    [x]    [ ]    [-]      │  │                                      │
+  │  Others   [x]    [ ]    [-]      │  │                                      │
+  │           Setuid Setgid Sticky   │  │                                      │
+  │  Special  [ ]    [ ]    [ ]      │  │                                      │
+  │                                  │  │                                      │
+  │  Octal    mixed                  │  │                                      │
+  │  [x] set  [ ] clear  [-] as is   │  │                                      │
+  │                                  │  │                                      │
+  │  [Space] Toggle  [0-7] Octal     │  │                                      │
+  │  [Enter] Apply  [Esc] Cancel     │  │                                      │
+  │                                  │  │                                      │
+  ╰──────────────────────────────────╯  │                                      │
+                                        │                                      │
+                                        └──────────────────────────── 0 items ─┘
+ run.sh | -rwxr-xr-x | user | 4 B | 2026-03-14 15:09:26
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit

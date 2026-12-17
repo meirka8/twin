@@ -12,11 +12,11 @@
 │ Multi-Rename                  Ctrl+M ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
 │ New File                    Shift+F4 ││                                      │
-│ Trash                Alt+D F8 Delete ││                                      │
-│ Delete         Shift+F8 Shift+Delete ││                                      │
-│ Undo                          Ctrl+Z ││                                      │
-│ Restore                        Alt+Z ││                                      │
-│ Empty Trash                          ││                                      │
+│ Permissions                          ││                                      │
+│ Owner                                ││                                      │
+│ Symlink                              ││                                      │
+│ Relative Symlink                     ││                                      │
+│ Hard Link                            ││                                      │
 │                                      ││                                      │
 │ Quit; asks first while jobs run      ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

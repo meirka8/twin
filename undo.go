@@ -14,7 +14,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Undo: Ctrl+Z puts back the last move, rename, trash or new folder, after asking.
+// Undo: Ctrl+Z puts back the last move, rename, trash, new folder or links made, after
+// asking. Permissions and owner (attrs.go) are not undone.
 //
 // The stack. An operation that can be undone pushes an entry once it is over: a move or a
 // trash when its job's result comes in, with exactly the items that went through (see
@@ -24,7 +25,9 @@ import (
 // is nothing to put back. An undo pushes nothing either: there is no redo. An entry is
 // data (what was moved, trashed or made, and how to say it), and its job is made from it
 // when it is undone. A rename pushes an undoRename entry, saying "rename new back to old",
-// with the same checks as a move back, one rename in its folder (see rename.go).
+// with the same checks as a move back, one rename in its folder (see rename.go). Links
+// push an undoLink entry, which removes each link while it is still the one made (see
+// links.go).
 //
 // Undoing. Undo asks first ("Undo: move 3 items back to /x? (y/n)", with what it cannot
 // put back), then runs the inverse as a job, which takes the entry off the stack. Every
@@ -59,6 +62,7 @@ const (
 	undoTrash                  // trashed: each item is restored from the trash
 	undoMkdir                  // folder: removed while it is folderID and empty
 	undoRename                 // renamed: the item is renamed back by renameLocal, the items of a multi-rename by renameBatch
+	undoLink                   // links made: each removed while it is the link made (links.go)
 )
 
 // undoEntry is an operation on the undo stack: what it did, as data its job is made from.
@@ -72,8 +76,11 @@ type undoEntry struct {
 
 	moved    []placedItem  // undoMove; undoRename, one item or a multi-rename's
 	trashed  []trashedItem // undoTrash
-	folder   string        // undoMkdir
-	folderID fileID        // undoMkdir
+	folder   string        // undoMkdir; undoLink, the folder of the links
+	folderID fileID        // undoMkdir; undoLink
+	// folderLink: folder was a symlink to the folder of the links (undoLink; see openOrigin).
+	folderLink bool
+	links      []createdLink // undoLink
 }
 
 // job is the job that undoes e; a move back copies across filesystems with opts.
@@ -88,6 +95,8 @@ func (e undoEntry) job(opts copyOptions) jobSpec {
 			return multiRenameBackJob(e.moved, e.what)
 		}
 		return renameBackJob(e.moved[0], e.what)
+	case undoLink:
+		return removeLinksJob(e.folder, e.folderID, e.folderLink, e.links, e.what)
 	default:
 		return moveBackJob(e.moved, e.what, opts)
 	}

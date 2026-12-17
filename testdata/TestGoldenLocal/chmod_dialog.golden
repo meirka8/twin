@@ -1,0 +1,24 @@
+                                        ┌─ ~/x/dst ───────────────── 41G free ─┐
+                                        │ ..                                   │
+  ╭──────────────────────────────────╮  │                                      │
+  │                                  │  │                                      │
+  │  Permissions of a.txt            │  │                                      │
+  │                                  │  │                                      │
+  │           Read   Write  Exec     │  │                                      │
+  │  Owner    [x]    [x]    [ ]      │  │                                      │
+  │  Group    [x]    [ ]    [ ]      │  │                                      │
+  │  Others   [x]    [ ]    [ ]      │  │                                      │
+  │           Setuid Setgid Sticky   │  │                                      │
+  │  Special  [ ]    [ ]    [ ]      │  │                                      │
+  │                                  │  │                                      │
+  │  Octal    0644                   │  │                                      │
+  │  [x] set  [ ] clear  [-] as is   │  │                                      │
+  │                                  │  │                                      │
+  │  [Space] Toggle  [0-7] Octal     │  │                                      │
+  │  [Enter] Apply  [Esc] Cancel     │  │                                      │
+  │                                  │  │                                      │
+  ╰──────────────────────────────────╯  │                                      │
+                                        │                                      │
+                                        └──────────────────────────── 0 items ─┘
+ a.txt | -rw-r--r-- | user | 4 B | 2026-03-14 15:09:26
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit

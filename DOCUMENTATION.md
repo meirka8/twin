@@ -175,9 +175,14 @@ action as in the last column.
 | `Ctrl+M` | | Rename many entries by a pattern ([N] name, [E] extension, [C] counter, find and replace, case), with a table of the new names first; Ctrl+M needs the Kitty keyboard protocol, elsewhere use Rename on two or more selected | `multi_rename` |
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
 | `Shift+F4` | | Create an empty file in the active pane, never over an existing one, and edit it | `new_file` |
+| | | Change the permissions of the selection or the entry under the cursor, optionally of everything inside, folders and files apart (not undone) | `chmod` |
+| | | Change the owner and group of the selection or the entry under the cursor, optionally of everything inside (not undone) | `chown` |
+| | | Make a symlink in the other pane's folder to the entry under the cursor, or to each selected one; never over an existing name | `symlink` |
+| | | Make a symlink holding the relative path, in the other pane's folder, to the entry under the cursor or each selected one | `symlink_relative` |
+| | | Make a hard link in the other pane's folder to the file under the cursor or each selected one; same filesystem only, never a folder | `hardlink` |
 | `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
 | `Shift+F8` `Shift+Delete` | | Delete permanently, after asking | `delete_permanently` |
-| `Ctrl+Z` | | Undo the last move, rename, trash or new folder, after asking | `undo` |
+| `Ctrl+Z` | | Undo the last move, rename, trash, new folder or links made, after asking | `undo` |
 | `Alt+Z` | | In the trash: put the items back where they were | `restore` |
 | | | Delete everything in the trash for good, after asking | `empty_trash` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
@@ -761,12 +766,12 @@ send F20 for it, which Twin cannot tell from F20. Shift+Delete works everywhere.
 
 ### Undo
 
-Ctrl+Z undoes the last move, rename, trash or new folder, after asking, for example `Undo: move 3
+Ctrl+Z undoes the last move, rename, trash, new folder or links made, after asking, for example `Undo: move 3
 items back to /x? (y/n)` or `Undo: rename b.txt back to a.txt? (y/n)`. Twin keeps the last 50 of
-these. With nothing to undo it says `Nothing to undo`. While a move, rename, trash or undo job is
+these. With nothing to undo it says `Nothing to undo`. While a move, rename, trash, link or undo job is
 still running it says `Undo waits until this is over:
 TITLE`, since the operation that job will record is not on the stack yet. A copy, a permanent
-delete and an undo itself cannot be undone, and there is no redo.
+delete, a change of permissions or owner, and an undo itself cannot be undone, and there is no redo.
 
 Undo runs as a [job](#jobs) and checks each item again right before it acts on it:
 
@@ -776,12 +781,60 @@ Undo runs as a [job](#jobs) and checks each item again right before it acts on i
   different folder now, or has become a link, the item is not moved back.
 - Nothing at the original place is ever overwritten. If something is there now, the item stays.
 - A new folder is removed only while it is the same folder and empty.
+- A link is removed only while it is still the link that was made (the same symlink with the
+  same text, or the same file for a hard link), in the folder it was made in. Undo never removes
+  a file's last name: a hard link is taken away only while the file keeps another name.
 
 An item that fails a check stays where it is, is a line in the error log, and the others are
 still undone. The prompt says what cannot be put back: files a move overwrote are gone, and
 folders a move merged into existing ones are not undone. Undoing a move across devices is a full
 move job, copied and verified like any other move. It uses `verify` and `preserve_owner` from
 `[copy]` but never follows symlinks, whatever `symlinks` says.
+
+### Permissions, owner and links
+
+These five commands are in the command palette (F9) and have no key; bind one with its name in
+`[keys]` (`chmod`, `chown`, `symlink`, `symlink_relative`, `hardlink`). They work on the
+[targets](#which-files-an-operation-acts-on) of the active pane, on the local filesystem only, as
+[jobs](#jobs).
+
+**Permissions** opens a grid in place of the active pane: read, write and execute for the owner,
+the group and others, then setuid, setgid and sticky. Move with the arrows (or `h` `j` `k` `l`)
+and press Space or `x` to turn a box through `[x]` (set), `[ ]` (clear) and `[-]` (leave as it
+is). With several targets a box is `[-]` when they differ on it. Only the boxes you change are
+applied, so a bit changed on disk since the listing is not put back. Typing octal digits fills
+the grid: four digits set the whole mode, three set the permissions only and keep setuid, setgid
+and sticky as they are; Backspace takes a digit back. Enter applies, Esc closes. Since only what
+differs from the listing is applied, typing the mode the target already has (`644` on a file
+listed `rw-r--r--`) and pressing Enter says "nothing to change"; when the job finds every entry
+already as asked, it says so.
+
+`r` makes the change recursive when a target is a folder. There are then two grids, Folders and
+Files (Tab goes between them), and both start at `[-]`, so nothing changes until you ask:
+setting `x` on Folders only is chmod's `+X`. A recursive change of a mount point is refused:
+change it alone, without `r`. A recursive change never goes into another mount inside the tree;
+that entry is skipped and reported. Permissions refuse a symlink, which has no permissions of
+its own, and skip the symlinks inside a tree; they are never followed.
+
+**Owner** asks for a user and a group, each a name or a number; an empty field keeps it as it
+is. Tab and the arrows move between the fields and Recursive, Space ticks it, Enter applies. The
+user starts as the targets' owner when they share one. Owner changes a symlink itself, never
+what it points to. A recursive change skips another mount inside the tree, as above. Changing
+the owner to another user usually needs root.
+
+Permissions and owner are not undone: the old values can differ entry by entry and are not kept.
+
+**Symlink**, **Relative Symlink** and **Hard Link** make a link in the other pane's folder to the
+entry under the cursor, or to each selected one, under the same name. With one target the name
+can be edited first. A link never replaces anything: a name that is taken is refused and
+nothing there changes, and so are two links of one batch with the same name. A Relative Symlink
+holds the path from the link's folder to the target, both with their symlinks resolved, so it
+keeps working when the two folders move together. A Hard Link is made on one filesystem only
+(otherwise Twin says so and suggests a symlink) and never to a folder; a symlink is hard-linked
+itself, not what it points to.
+
+[Undo](#undo) (Ctrl+Z) removes the links a command made, while each is still the link that was
+made, and never removes a file's last name.
 
 ### Jobs
 
@@ -1355,7 +1408,9 @@ the list showing.
 | `delete.go`, `mount.go` | The delete engine; telling mount points apart |
 | `trash.go` | The freedesktop trash: finding the right trash, moving items into it |
 | `trash_source.go`, `trash_browser.go` | The trash as a source, and restoring, deleting and emptying from it |
-| `undo.go` | The undo stack and the jobs that put a move, a trash or a new folder back |
+| `undo.go` | The undo stack and the jobs that put a move, a trash, a new folder or links back |
+| `attrs.go`, `modal_chmod.go`, `modal_chown.go` | Changing permissions and owner, also recursively, and their dialogs |
+| `links.go` | Making symlinks, relative symlinks and hard links |
 | `rename.go` | Rename in place, and the job that undoes it |
 | `multirename.go`, `modal_multirename.go` | Multi-rename: the rule, the plan and the job; the dialog |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
