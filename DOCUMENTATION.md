@@ -267,20 +267,51 @@ whole batch without touching anything:
   entry copied or moved onto itself (both panes in the same directory, or the same file reached
   through a hard link or symlink), and a directory copied or moved into itself or one of its
   subdirectories.
-- **Conflicts.** For every entry whose name already exists at the destination, the status bar
-  asks `Overwrite NAME? (y/n/A/s)`:
+- **Conflicts.** For every entry whose name already exists at the destination, a dialog opens
+  in place of the source pane. Its title counts the conflicts (`Copy: conflict 2 of 7`), and
+  the source and the destination are shown side by side with the kind (file or folder), size,
+  age and date; the newer one is marked `newer` and the larger one `larger`.
 
   | Key | Answer |
   | --- | --- |
-  | `y` | Overwrite this one |
-  | `n` | Skip this one |
-  | `A` | Overwrite this one and every remaining conflict |
-  | `s` | Skip this one and every remaining conflict |
+  | `o` | Overwrite; for a folder onto a folder, Merge |
+  | `s`, `n`, `Enter` | Skip (the default) |
+  | `r` | Rename: a field opens, prefilled with a free name such as `name (1).ext`; `Enter` accepts it, `Esc` goes back to the choices |
+  | `u` | Overwrite if older: replace the destination only if it is older than the source (files only) |
+  | `Tab` | Tick or untick `Apply to all N remaining` |
   | `Esc` | Cancel the whole batch: nothing is copied or moved, not even the entries without a conflict |
 
+  A letter answers the one conflict shown, in either case, so Caps Lock never answers for all.
+  Answering all of them takes the box: tick it with `Tab`, then press the letter (`Tab` and `s`
+  skips all). `y` does nothing. `Apply to all` never crosses between files and folders, and it
+  stops at a conflict it cannot answer (a rename, or overwrite-if-older on a folder), with a
+  note in the dialog. When a file meets a folder, or a folder a file, the only choices are Skip
+  and Rename.
+
+  The automatic name keeps `.tar.gz` and similar endings together (`a.tar.gz` becomes
+  `a (1).tar.gz`), keeps the whole name of a dotfile or a folder (`.bashrc (1)`), counts on from
+  an existing ` (n)` (`a (1).txt` becomes `a (2).txt`), and avoids the names in the destination
+  and the names already given to other entries of the batch. A name you type must be a file
+  name, not a path, and free.
+
+  Keys that were meant for something else cannot answer the dialog. No key counts until half a
+  second has passed with no keystroke after the dialog appears, after a dialog opened over it
+  closes, or after the dialog refuses or notes something; a key pressed sooner is ignored and
+  starts the wait again. After each answer the next key counts only if the one before it was
+  pressed at least 0.2 s earlier, so typing, or a key held down, never answers more than one
+  question.
+
   Nothing is written until every conflict is answered; then the whole batch runs at once. If
-  another dialog was opened while Twin was still checking the batch, the questions wait until
-  it closes, so keys typed into it never answer them.
+  another dialog was opened while Twin was still checking the batch, the dialog waits until
+  it closes, so keys typed into it never answer it.
+
+  When the batch runs, a renamed entry is only ever created: it is refused if its name has
+  appeared since. An overwrite or a merge is refused if the destination changed at all since the
+  check, including entries added to or removed from a folder; run the copy again. Overwrite if
+  older looks at the two times again right before it replaces the file.
+
+  Compared with earlier versions, `A` no longer overwrites everything and `s` skips only the
+  one conflict.
 
 Overwriting a directory merges into it: files inside it with the same names are overwritten
 without further questions, and files that exist only at the destination stay.
@@ -695,7 +726,7 @@ the list showing.
 | `update.go` | `Update`: results of commands, then keys to the modal on top, the actions or the pane |
 | `modal.go` | The modal stack |
 | `modal_confirm.go`, `modal_input.go` | Yes/no question and text prompt in the status bar |
-| `modal_conflict.go` | Overwrite questions for a copy or move |
+| `modal_conflict.go` | The conflict dialog of a copy or move: overwrite, skip, rename, overwrite if older |
 | `modal_favorites.go`, `modal_log.go`, `modal_preview.go` | Favorites, error log and file preview |
 | `modal_palette.go`, `modal_help.go` | The command palette and the help screen |
 | `commands.go` | Commands that do I/O and return a message |
@@ -711,7 +742,7 @@ the list showing.
 | `utils.go` | Fuzzy matching, text wrapping and small helpers |
 
 Copy and move are planned, resolved and only then executed. `planBatch` sorts a batch into clean
-entries, conflicts and refused entries without touching anything; a conflict modal asks about
+entries, conflicts and refused entries without touching anything; a conflict dialog asks about
 each conflict; `transferFiles` runs the batch and re-checks the same safety rules. The batch
 then runs as a job in the job manager, as a delete does.
 

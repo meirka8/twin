@@ -19,6 +19,10 @@ type batchPlan struct {
 	clean     []file         // Destination is free
 	conflicts []fileConflict // Destination already exists
 	rejected  []string       // Why individual files can never be transferred
+	// taken are the names in the destination directory when the batch was planned, read
+	// only when there are conflicts: the conflict dialog picks a new name for a file renamed
+	// among the free ones. A name taken since is refused when the batch runs (see place).
+	taken map[string]bool
 }
 
 // resolvePath resolves symlinks in the parent directories of path, so that two paths
@@ -85,14 +89,55 @@ func planBatch(sources []file, destDir string) batchPlan {
 		st, err := statx(dst, false)
 		switch {
 		case err == nil:
-			plan.conflicts = append(plan.conflicts, fileConflict{Source: src, Destination: dst, DestinationID: statxID(st)})
+			plan.conflicts = append(plan.conflicts, fileConflict{
+				Source: src, Destination: dst, DestinationID: statxID(st), Existing: existingFile(dst, st),
+			})
 		case errors.Is(err, fs.ErrNotExist):
 			plan.clean = append(plan.clean, src)
 		default:
 			plan.rejected = append(plan.rejected, fmt.Sprintf("%s: %v", src.Name, err))
 		}
 	}
+	if len(plan.conflicts) > 0 {
+		plan.taken = takenNames(destDir, plan.conflicts)
+	}
 	return plan
+}
+
+// existingFile describes the entry at path, as statx found it, for the conflict dialog:
+// a symlink as a symlink, whatever it points at.
+func existingFile(path string, st *unix.Statx_t) file {
+	mode := statxMode(st.Mode)
+	return file{
+		Name:      filepath.Base(path),
+		Path:      path,
+		Size:      int64(st.Size),
+		Mode:      mode,
+		ModTime:   statxMtime(st),
+		IsDir:     mode.IsDir(),
+		IsSymlink: mode&fs.ModeSymlink != 0,
+		ID:        statxID(st),
+	}
+}
+
+// takenNames are the names in dir, and those of the conflicts, which are there too even if
+// dir cannot be read: then a new name for a renamed file is only checked when the batch
+// runs, which never replaces what it did not plan to.
+func takenNames(dir string, conflicts []fileConflict) map[string]bool {
+	taken := make(map[string]bool)
+	if d, err := os.Open(dir); err == nil {
+		// What was read, even after an error: a name missed here is refused when the batch
+		// runs, since a renamed file is only created (place), never put over anything.
+		names, _ := d.Readdirnames(-1)
+		d.Close()
+		for _, name := range names {
+			taken[name] = true
+		}
+	}
+	for _, c := range conflicts {
+		taken[c.Source.Name] = true
+	}
+	return taken
 }
 
 // readDirectory lists the entries of a local directory, in no particular order (see listDir).
@@ -287,6 +332,22 @@ func stillUnchanged(was, now fileID) bool {
 		same = was.ctime == now.ctime
 	}
 	return same
+}
+
+// maxNameBytes is the longest name a Linux filesystem takes (NAME_MAX).
+const maxNameBytes = 255
+
+// checkFileName returns an error unless name can be the name of an entry in a directory:
+// not empty, ".", ".." or longer than a filesystem takes, without a "/" that would put the
+// entry somewhere else, and without a NUL.
+func checkFileName(name string) error {
+	switch {
+	case name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00"):
+		return fmt.Errorf("%q is not a file name", name)
+	case len(name) > maxNameBytes:
+		return fmt.Errorf("the name is too long: %d bytes, and a file name takes at most %d", len(name), maxNameBytes)
+	}
+	return nil
 }
 
 // checkFolderName returns an error unless name can be a new folder in the directory where

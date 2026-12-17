@@ -130,11 +130,22 @@ responsibility rather than by feature:
   active pane). The panes show the topmost modal with a pane view, so a confirm over the
   favorites leaves the list visible; the status bar shows only the top modal's line. A modal
   that arrives from a command result rather than a key (the conflict modal, on
-  `transferPlannedMsg`'s `apply`) goes to the bottom of the stack, so keys typed into a dialog that was
-  opened in the meantime never answer it. A modal that keeps something sized for the pane
+  `transferPlannedMsg`'s `apply`) is opened with `m.openBelow`, which puts it at the bottom of
+  the stack, so keys typed into a dialog that was opened in the meantime never answer it. A
+  modal that implements `uncoverer` is told (`uncovered`) when it comes on top by itself:
+  from `openBelow` onto an empty stack, or because the modal over it closed. `keyGuard`
+  (embedded as a value) keeps such a dialog from taking a stray or held key: `arm` starts a
+  quiet spell (`surfaceDelay`, 0.5 s with no key at all before one counts), `answered` makes
+  the next key need `keyGap` (0.2 s) since the previous press, and `blocks` is asked first in
+  `update`. A dialog that refuses a key's request must `arm` again, so keys typed on do not
+  answer what it shows next. Times come from `m.keyClock` (`time.Now`; tests set it). A modal that keeps something sized for the pane
   implements the optional `resizer`, which `relayout` calls. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
-  question and text prompt, each taking a callback), `modal_conflict.go` (per-file overwrite
-  questions; it runs the copy/move batch), `modal_favorites.go`, `modal_log.go`,
+  question and text prompt, each taking a callback), `modal_conflict.go` (the conflict dialog:
+  source and destination side by side; Overwrite/Merge, Skip, Rename, Overwrite if older, and an
+  "apply to all" box on Tab; it runs the copy/move batch. A decided item is a `transferItem`
+  with the new destination name when renamed and the `ifOlder` flag; `batchPlan.taken` holds
+  the destination's names at plan time, so an automatic name avoids them and the batch;
+  `checkFileName` validates a typed name), `modal_favorites.go`, `modal_log.go`,
   `modal_palette.go` (the command palette: fuzzy match over title, name and help with
   `sahilm/fuzzy`; Enter on a disabled action shows its `needs`), `modal_help.go` (the help
   screen, generated from `paneKeys` with `paneKeyHelp` and from the actions by `group`),
@@ -161,7 +172,10 @@ responsibility rather than by feature:
 - `copy.go` — the copy engine; its header comment states what a failed or cancelled batch
   leaves. `transferFiles(ctx, items, destDir, move, prog)` runs a planned batch: each file goes
   to a `.twin-copy-*` temp file and `place` renames it in; `checkTarget` re-checks the
-  destination (free: nothing may have appeared; approved overwrite: still the planned `fileID`)
+  destination (free: nothing may have appeared; approved overwrite: still the planned `fileID`,
+  also its change time, so an entry added to or removed from a folder refuses it; `ifOlder`: the
+  destination's mtime must still be before `srcMtime`, else `errNotOlder`; a `target` carries
+  `ifOlder` and `srcMtime`)
   and `renameNoReplace` is `renameat2(RENAME_NOREPLACE)`, with a placeholder fallback where the
   filesystem lacks it. `progress` (`start`, `current`, `addBytes`, `addFiles`, `wait`) is how a
   batch reports and how the job engine pauses it (`wait` is the pause gate); `noProgress`
@@ -310,8 +324,8 @@ responsibility rather than by feature:
   deleted, copied or moved. Use `IsParent`, not `Name == ".."`.
 - Copy/move is plan → resolve → execute. `planTransferCmd` runs `planBatch`, which sorts the
   batch into clean files, conflicts and rejected files (`..`, source == destination, a
-  directory into itself) without touching anything. `Update` then asks y/n/A(ll)/s(kip all)
-  per conflict (`resolveConflicts`) and only when every conflict is decided runs
+  directory into itself) without touching anything. `Update` then opens the conflict dialog
+  (`modal_conflict.go`) and only when every conflict is decided runs
   a transfer job once for the clean files plus the ones chosen for overwriting. Esc
   cancels the whole batch. `transferFiles` re-checks the same safety rules.
 - No tree walk (delete, copy, move) crosses a mount point: it skips or refuses the
@@ -350,6 +364,8 @@ responsibility rather than by feature:
   implementing `modal` in its own `modal_*.go` file, opened with `m.openModal`. Results that
   arrive for a modal later (like `previewReadyMsg`) are matched to it in `Update`'s result
   switch, so a stale one is ignored.
+- A dialog that arrives asynchronously (from a command result) and that a key can answer for
+  good embeds `keyGuard` and is opened with `m.openBelow`.
 - Keys are `tea.KeyPressMsg`. Commands are actions; a modal or the pane matches
   `msg.String()` against Bubble Tea's key names (`"enter"`, `"alt+c"`); a key that types
   something has `msg.Text` set (any script; `String()` then returns the text, and `"space"`

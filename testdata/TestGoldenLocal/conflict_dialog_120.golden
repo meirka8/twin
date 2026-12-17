@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────╮┌─ ~/x/dst ───────────────────────────────────── 41G free ─┐
+│ Copy: conflict 1 of 2                                    ││ ..                                                       │
+│ Annual report — Отчёт за 2026 год.pdf                    ││ Annual report — От… за 2026 год.pdf  100   5d -rw-r--r-- │
+│ already exists in the destination                        ││ zeta.txt                             100   2d -rw-r--r-- │
+│                                                          ││                                                          │
+│      Source                    Destination               ││                                                          │
+│ In   ~/x/src                   ~/x/dst                   ││                                                          │
+│ Size 2.3K larger               100 B                     ││                                                          │
+│ Age  2d ago newer              5d ago                    ││                                                          │
+│ Date 2026-03-14 15:09          2026-03-11 15:09          ││                                                          │
+│                                                          ││                                                          │
+│ o Overwrite                 s Skip                       ││                                                          │
+│ r Rename…                   u Overwrite if older         ││                                                          │
+│                                                          ││                                                          │
+│ [ ] Apply to all 2 remaining (Tab)                       ││                                                          │
+│ Esc cancels the whole copy                               ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+╰──────────────────────────────────────────────────────────╯└──────────────────────────────────────────────── 2 items ─┘
+ Annual report — …за 2026 год.pdf exists: o overwrite, s skip, r rename, u overwrite if older; Esc cancels
+1Help          3View          5Copy          6Move          7MkDir         8Delete        9Palette       10Quit

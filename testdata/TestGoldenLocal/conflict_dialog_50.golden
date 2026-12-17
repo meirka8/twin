@@ -1,0 +1,24 @@
+╭───────────────────────╮┌─ ~/x/dst ── 41G free ─┐
+│ Copy: conflict 1 of 2 ││ ..                    │
+│ Annual repo…6 год.pdf ││ Annual r…год.pdf  100 │
+│ already exists in th… ││ zeta.txt          100 │
+│ Source                ││                       │
+│   ~/x/src             ││                       │
+│   2.3K larger         ││                       │
+│   2d ago newer        ││                       │
+│   2026-03-14 15:09    ││                       │
+│ Destination           ││                       │
+│   ~/x/dst             ││                       │
+│   100 B               ││                       │
+│   5d ago              ││                       │
+│   2026-03-11 15:09    ││                       │
+│ o Overwrite           ││                       │
+│ s Skip                ││                       │
+│ r Rename…             ││                       │
+│ u Overwrite if older  ││                       │
+│ [ ] All 2 (Tab)       ││                       │
+│ Esc cancels the whol… ││                       │
+│                       ││                       │
+╰───────────────────────╯└───────────── 2 items ─┘
+ o/s/r/u/Esc: Annual report — …за 2026 год.pdf e…
+1Help  3View 5Copy 6Move 7MkDir8Delet9Palet10Quit

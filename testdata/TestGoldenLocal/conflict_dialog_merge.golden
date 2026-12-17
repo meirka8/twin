@@ -1,0 +1,24 @@
+╭──────────────────────────────────────╮┌─ ~/x/dst ───────────────── 41G free ─┐
+│ Copy: conflict 1 of 1                ││ ..                                   │
+│ photos                               ││ photos                        -   2d │
+│ folder exists in the destination     ││                                      │
+│                                      ││                                      │
+│      Source          Destination     ││                                      │
+│ In   ~/x/src         ~/x/dst         ││                                      │
+│ Size folder          folder          ││                                      │
+│ Age  2d ago          2d ago          ││                                      │
+│ Date 2026-03-14      2026-03-14      ││                                      │
+│      15:09           15:09           ││                                      │
+│                                      ││                                      │
+│ o Merge                              ││                                      │
+│ s Skip                               ││                                      │
+│ r Rename…                            ││                                      │
+│                                      ││                                      │
+│ Esc cancels the whole copy           ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+╰──────────────────────────────────────╯└───────────────────────────── 1 item ─┘
+ photos exists: o merge, s skip, r rename; Esc cancels
+1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

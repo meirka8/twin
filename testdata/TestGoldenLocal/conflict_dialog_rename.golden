@@ -1,0 +1,24 @@
+╭──────────────────────────────────────╮┌─ ~/x/dst ───────────────── 41G free ─┐
+│ Copy: conflict 1 of 2                ││ ..                                   │
+│ Annual report — От…т за 2026 год.pdf ││ Annual report…2026 год.pdf  100   5d │
+│ already exists in the destination    ││ zeta.txt                    100   2d │
+│                                      ││                                      │
+│      Source          Destination     ││                                      │
+│ In   ~/x/src         ~/x/dst         ││                                      │
+│ Size 2.3K larger     100 B           ││                                      │
+│ Age  2d ago newer    5d ago          ││                                      │
+│ Date 2026-03-14      2026-03-11      ││                                      │
+│      15:09           15:09           ││                                      │
+│                                      ││                                      │
+│ New name for Annual report — Отчёт … ││                                      │
+│  > zeta.txt                          ││                                      │
+│ Enter renames, Esc goes back         ││                                      │
+│ zeta.txt already exists in the       ││                                      │
+│ destination                          ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
+ New name for Annual report — …за 2026 год.pdf: Enter renames, Esc goes back
+1Help     3View     5Copy     6Move     7MkDir    8Delete   9Palette  10Quit

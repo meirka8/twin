@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -377,6 +378,77 @@ func TestGolden(t *testing.T) {
 // The prompts that work on the local filesystem only, which then has to look the same on
 // every machine.
 func TestGoldenLocal(t *testing.T) {
+	// The conflict dialog: a file newer and larger than the one it would replace, with a
+	// long name in two scripts, and another conflict after it, at three widths; a folder
+	// onto a folder; a file onto a folder; a new name refused.
+	conflictKeys := []tea.Msg{press(tea.KeyDown), press(tea.KeyInsert), press(tea.KeyInsert), press(tea.KeyInsert), alt('c')}
+	for _, tt := range []struct {
+		name          string
+		width, height int
+		src, dst      []string // Files, and folders ending in "/"
+		keys          []tea.Msg
+		ansi          bool
+	}{
+		{name: "conflict_dialog_120", width: 120, height: 30},
+		{name: "conflict_dialog_80", width: 80, height: 24},
+		{name: "conflict_dialog_50", width: 50, height: 24},
+		{name: "conflict_dialog_ansi", width: 80, height: 24, ansi: true},
+		{name: "conflict_dialog_all", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyTab)}},
+		{name: "conflict_dialog_rename", width: 80, height: 24, keys: []tea.Msg{key('r'), tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}, tea.PasteMsg{Content: "zeta.txt"}, press(tea.KeyEnter)}},
+		{name: "conflict_dialog_merge", width: 80, height: 24, src: []string{"photos/"}, dst: []string{"photos/"}},
+		{name: "conflict_dialog_clash", width: 80, height: 24, src: []string{"notes"}, dst: []string{"notes/"}},
+		{name: "conflict_dialog_tiny", width: 20, height: 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := longTempDir(t)
+			mkdirs(t, base, "src", "dst")
+			srcDir, dstDir := filepath.Join(base, "src"), filepath.Join(base, "dst")
+			report := "Annual report — Отчёт за 2026 год.pdf"
+			keys := conflictKeys
+			if tt.src == nil {
+				writeFiles(t, srcDir, strings.Repeat("new ", 600), report, "b.txt", "zeta.txt")
+				writeFiles(t, dstDir, strings.Repeat("old ", 25), report, "zeta.txt")
+			} else {
+				for _, name := range tt.src {
+					if dir, ok := strings.CutSuffix(name, "/"); ok {
+						mkdirs(t, srcDir, dir)
+					} else {
+						writeFiles(t, srcDir, "new", name)
+					}
+				}
+				for _, name := range tt.dst {
+					if dir, ok := strings.CutSuffix(name, "/"); ok {
+						mkdirs(t, dstDir, dir)
+					} else {
+						writeFiles(t, dstDir, "old", name)
+					}
+				}
+				keys = []tea.Msg{press(tea.KeyDown), alt('c')}
+			}
+			fixLocal(t, base)
+			if tt.src == nil { // The report at the destination is older
+				older := goldenTime.Add(-72 * time.Hour)
+				if err := os.Chtimes(filepath.Join(dstDir, report), older, older); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := newTestModel(t, srcDir, dstDir)
+			m.home = filepath.Dir(base)
+			m = send(t, m, tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
+			for _, msg := range append(slices.Clone(keys), tt.keys...) {
+				m = send(t, m, msg)
+			}
+			if _, ok := top(m).(conflictModal); !ok {
+				t.Fatalf("no conflict dialog, got %T", top(m))
+			}
+			if tt.ansi {
+				golden.RequireEqual(t, m.render()+"\n")
+				return
+			}
+			golden.RequireEqual(t, frame(m))
+		})
+	}
+
 	t.Run("conflict_prompt", func(t *testing.T) {
 		base := longTempDir(t)
 		mkdirs(t, base, "src", "dst")

@@ -723,7 +723,7 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, m
 	paths := make([]string, 0, 2*len(items))
 	for i, it := range items {
 		files[i] = it.file
-		paths = append(paths, it.file.Path, filepath.Join(destDir, it.file.Name))
+		paths = append(paths, it.file.Path, filepath.Join(destDir, it.dstName()))
 	}
 	kind := jobCopy
 	if move {

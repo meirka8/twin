@@ -181,12 +181,12 @@ func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
 	if len(msg.plan.rejected) > 0 {
 		cmd = m.reportError(errors.New(strings.Join(msg.plan.rejected, "\n")))
 	}
-	c := conflictModal{conflicts: msg.plan.conflicts, clean: msg.plan.clean, src: msg.src, dst: msg.dst, dest: msg.destPath, move: msg.move}
+	c := newConflictModal(msg)
 	if len(c.conflicts) > 0 {
 		// Under any dialog opened while the batch was being planned: keys typed into that
 		// dialog must not answer the overwrite questions. They come once it closes, and the
 		// modal runs the batch when every conflict is decided.
-		m.modals = slices.Insert(slices.Clone(m.modals), 0, modal(c))
+		m.openBelow(c) // Armed once it is on top (see keyGuard)
 		return cmd
 	}
 	return tea.Batch(cmd, c.run(m))
