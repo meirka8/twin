@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -49,8 +50,19 @@ func newTestModel(t *testing.T, left, right string) model {
 	m := newModel(left, right)
 	// Some snapshots are of local files with fixed times (fixLocal), so their ages are fixed too.
 	m.now = goldenNow
+	m.keyClock = steppingClock()                             // Keys come long enough apart to answer a dialog at once
 	m = send(t, m, tea.WindowSizeMsg{Width: 84, Height: 28}) // Panes of 40×24
 	return send(t, m, m.Init()())
+}
+
+// steppingClock is a clock that moves on a second at every reading, so that every key of
+// a test comes past conflictGuard. It is read only by Update, on one goroutine.
+func steppingClock() func() time.Time {
+	t := goldenNow()
+	return func() time.Time {
+		t = t.Add(time.Second)
+		return t
+	}
 }
 
 // send feeds msg to Update and keeps running the returned commands, as the Bubble Tea
@@ -191,7 +203,7 @@ func TestConflictsAreDecidedPerFile(t *testing.T) {
 	if _, ok := top(m).(conflictModal); !ok {
 		t.Fatal("prompt closed after the first answer")
 	}
-	m = send(t, m, key('y')) // overwrite c
+	m = send(t, m, key('o')) // overwrite c
 	if top(m) != nil {
 		t.Fatal("prompt still open after the last answer")
 	}
@@ -214,6 +226,7 @@ func TestMoveSkipAllStillMovesCleanFiles(t *testing.T) {
 	}
 
 	m = send(t, m, alt('m'))
+	m = send(t, m, press(tea.KeyTab)) // Apply to all
 	m = send(t, m, key('s'))
 
 	if got := readFile(t, filepath.Join(dst, "a")); got != "new" {
@@ -659,7 +672,7 @@ func TestConflictsWaitForTheDialogOpenWhilePlanning(t *testing.T) {
 	if in, ok := top(m).(inputModal); !ok || in.input.Value() != "archive" {
 		t.Fatalf("expected the folder prompt with archive, got %+v", top(m))
 	}
-	if strings.Contains(m.render(), "Overwrite") {
+	if screen := m.render(); strings.Contains(screen, "Overwrite") || strings.Contains(screen, "conflict 1 of 1") || strings.Contains(screen, "b exists") {
 		t.Fatal("the overwrite question shows while its keys go to the folder prompt")
 	}
 
@@ -667,7 +680,7 @@ func TestConflictsWaitForTheDialogOpenWhilePlanning(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(src, "archive")); err != nil {
 		t.Fatalf("folder not created: %v", err)
 	}
-	if _, ok := top(m).(conflictModal); !ok || !strings.Contains(m.render(), "Overwrite b?") {
+	if _, ok := top(m).(conflictModal); !ok || !strings.Contains(m.render(), "b exists") {
 		t.Fatalf("expected the overwrite question once the prompt closed, got %T", top(m))
 	}
 	m = send(t, m, key('n'))
@@ -691,8 +704,9 @@ func TestOverwriteAll(t *testing.T) {
 			op = alt('m')
 		}
 		m = send(t, m, op)
-		m = send(t, m, key('n')) // Keep b, then overwrite c and anything after it
-		m = send(t, m, key('A'))
+		m = send(t, m, key('n'))          // Keep b, then overwrite c and anything after it
+		m = send(t, m, press(tea.KeyTab)) // Apply to all
+		m = send(t, m, key('o'))
 
 		if top(m) != nil {
 			t.Fatalf("move %v: %T still open", move, top(m))

@@ -86,6 +86,9 @@ type fileConflict struct {
 	// DestinationID is what the plan found at Destination: overwriting it replaces only
 	// that file, never one that took its place while the user was deciding.
 	DestinationID fileID
+	// Existing describes what the plan found at Destination, for the conflict dialog: its
+	// size, mode and time, and its type as it is, a symlink not followed.
+	Existing file
 }
 
 // overwrite is the conflict as an item of the batch whose destination may be replaced.
@@ -141,6 +144,10 @@ type model struct {
 	// now is the clock the ages in the panes count from: time.Now, fixed in tests so that
 	// a snapshot shows the same ages at every run.
 	now func() time.Time
+	// keyClock times how long a dialog that came up by itself has been there to answer, so
+	// that a key typed for something else does not answer it (see conflictGuard): time.Now,
+	// a clock that steps on at every reading in tests.
+	keyClock func() time.Time
 
 	styles  styles               // Built from the config's theme for this terminal; see restyle
 	profile colorprofile.Profile // Colours the terminal has; Unknown counts as true colour
@@ -223,6 +230,7 @@ func newModel(left, right string) model {
 		leftPane:  newPane(0, localFS{}, left),
 		rightPane: newPane(1, localFS{}, right),
 		now:       time.Now,
+		keyClock:  time.Now,
 		gitCache:  newGitCache(),
 		jobs:      newJobManager(defaultJobConcurrency),
 		watchTick: tea.Tick,

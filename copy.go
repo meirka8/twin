@@ -26,10 +26,14 @@ import (
 //   - Every destination file is either what was there before or the whole new file, never
 //     half of one: a file is written to a temporary ".twin-copy-*" file next to it, which is
 //     removed on failure or cancel, and renamed into place only once complete.
-//   - A destination that was free when the batch was planned is created without replacing
-//     anything (RENAME_NOREPLACE, mkdir, symlink): if something appeared there meanwhile,
-//     that file is refused and the newcomer kept. A destination the user chose to overwrite
-//     is replaced only if it is still the file the plan saw. In a directory merged into an
+//   - A destination that was free when the batch was planned, or a new name the user chose
+//     for a file in the conflict dialog, is created without replacing anything
+//     (RENAME_NOREPLACE, mkdir, symlink): if something appeared there meanwhile, that file is
+//     refused and the newcomer kept. A destination the user chose to overwrite is replaced
+//     only if it is still the file the plan saw, unchanged since (its change time: an edit
+//     in place keeps the inode), and one to overwrite if older only while its modification
+//     time is still before the source's; both are looked at right before the replacing
+//     rename. In a directory merged into an
 //     existing one, an entry that is the same file as its source (a hard link, or a
 //     symlink on either side) is refused, as at the top.
 //   - A copy keeps what it completed: the files copied before the failure or the cancel stay,
@@ -130,19 +134,69 @@ const copyChunk = 1 << 20
 // transferItem is a file of a batch with what was decided about its destination.
 type transferItem struct {
 	file    file
+	name    string // Its name in the destination directory, if not file.Name: renamed there
 	replace bool   // The user chose to overwrite what the plan found at the destination
 	dstID   fileID // What the plan found there; replaced only while it is still that file
+	// ifOlder replaces the destination only while it is older than the source, by their
+	// modification times when the item runs: the user chose to overwrite it if older.
+	ifOlder bool
 }
 
 // cleanItem is a file of the batch whose destination was free when it was planned.
 func cleanItem(f file) transferItem { return transferItem{file: f} }
+
+// renamedItem is a file of the batch put in the destination under a new name, which was
+// free when the user chose it: it is only created, never replacing what appeared there.
+func renamedItem(f file, name string) transferItem { return transferItem{file: f, name: name} }
+
+// dstName is the item's name in the destination directory.
+func (it transferItem) dstName() string {
+	if it.name != "" {
+		return it.name
+	}
+	return it.file.Name
+}
+
+// label names the item in an error line: its name, and the new one if it was renamed.
+func (it transferItem) label() string {
+	if it.name != "" && it.name != it.file.Name {
+		return fmt.Sprintf("%s (as %s)", it.file.Name, it.name)
+	}
+	return it.file.Name
+}
+
+// checkOlder returns errNotOlder unless what is at dst now is older than src now, for an
+// item to overwrite only if older. A dst that is gone is no reason to refuse: the item
+// then creates it.
+func checkOlder(src, dst string) error {
+	srcSt, err := statx(src, false)
+	if err != nil {
+		return err
+	}
+	dstSt, err := statx(dst, false)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !statxMtime(dstSt).Before(statxMtime(srcSt)):
+		return errNotOlder
+	}
+	return nil
+}
 
 // target says what a copy may do with what is at its destination.
 type target struct {
 	// replace lets it replace an existing entry: the user chose to overwrite it, or it is in a
 	// directory the user chose to merge into. Without it, the destination is only created.
 	replace bool
-	id      fileID // If known, what is there is replaced only while it is still this file
+	// If known, what is there is replaced only while it is still this file, unchanged
+	// since: the same change time too, as a file edited in place keeps its inode.
+	id fileID
+	// ifOlder replaces what is there only while its modification time is before srcMtime,
+	// the source's as it is copied: the user chose to overwrite it if older.
+	ifOlder  bool
+	srcMtime time.Time
 }
 
 // Errors that name the file they are about, without a colon: "b appeared at the
@@ -150,6 +204,7 @@ type target struct {
 var (
 	errAppeared    = errors.New("appeared at the destination; nothing was overwritten")
 	errDestChanged = errors.New("at the destination changed since the batch was planned; nothing was overwritten")
+	errNotOlder    = errors.New("at the destination is no longer older than the source; nothing was overwritten")
 )
 
 var (
@@ -206,12 +261,22 @@ func transferFiles(ctx context.Context, items []transferItem, destDir string, mo
 			break
 		}
 		src := it.file
-		dst := filepath.Join(destDir, src.Name)
+		if err := checkFileName(it.dstName()); err != nil { // Never a path to somewhere else
+			c.fail(it.label(), err)
+			continue
+		}
+		dst := filepath.Join(destDir, it.dstName())
 		if err := checkTransfer(src, dst); err != nil {
 			c.errs = append(c.errs, err)
 			continue
 		}
-		t := target{replace: it.replace, id: it.dstID}
+		if it.ifOlder {
+			if err := checkOlder(src.Path, dst); err != nil {
+				c.fail(it.label(), err)
+				continue
+			}
+		}
+		t := target{replace: it.replace, id: it.dstID, ifOlder: it.ifOlder, srcMtime: src.ModTime}
 		var err error
 		if move {
 			err = c.moveFile(src.Path, dst, src.Name, t, &counts[i])
@@ -232,7 +297,7 @@ func transferFiles(ctx context.Context, items []transferItem, destDir string, mo
 				c.errs = append(c.errs, fmt.Errorf("%s: not all of it could be moved; what was not is still in the source", src.Name))
 			}
 		default:
-			c.fail(src.Name, err)
+			c.fail(it.label(), err)
 		}
 	}
 	c.finishMoves()
@@ -356,7 +421,7 @@ func (k fsKinds) loose(dir string) bool {
 
 // fail records that the file name (relative to the batch's directory) was not transferred.
 func (c *copier) fail(name string, err error) {
-	if errors.Is(err, errAppeared) || errors.Is(err, errDestChanged) || errors.Is(err, errMountPoint) {
+	if errors.Is(err, errAppeared) || errors.Is(err, errDestChanged) || errors.Is(err, errNotOlder) || errors.Is(err, errMountPoint) {
 		c.errs = append(c.errs, fmt.Errorf("%s %w", name, err))
 		return
 	}
@@ -501,6 +566,7 @@ func (c *copier) copyFile(src, dst, name string, t target) (err error) {
 	if err = c.ctx.Err(); err != nil {
 		return err
 	}
+	t.srcMtime = statxMtime(st) // The time of what was copied, which the copy gets
 	created, err := place(tmp.Name(), dst, t)
 	if err != nil {
 		return err
@@ -514,9 +580,11 @@ func (c *copier) copyFile(src, dst, name string, t target) (err error) {
 	return nil
 }
 
-// checkTarget looks at what is at dst before it is replaced as t allows: whether there is
-// anything, and its type. If t.id is known and what is there is no longer that file, the
-// error is errDestChanged.
+// checkTarget looks at what is at dst right before it is replaced as t allows: whether
+// there is anything, and its type. If t.ifOlder and what is there is not older than
+// t.srcMtime, the error is errNotOlder; if t.id is known and what is there is no longer
+// that file, or was changed since (its change time, even where the birth time tells the
+// file apart: an edit in place keeps the inode), the error is errDestChanged.
 func checkTarget(dst string, t target) (exists bool, mode fs.FileMode, err error) {
 	now, err := statx(dst, false)
 	switch {
@@ -524,7 +592,10 @@ func checkTarget(dst string, t target) (exists bool, mode fs.FileMode, err error
 		return false, 0, nil
 	case err != nil:
 		return false, 0, err
-	case t.id.known() && !stillUnchanged(t.id, statxID(now)):
+	case t.ifOlder && !statxMtime(now).Before(t.srcMtime):
+		return true, 0, errNotOlder
+	}
+	if id := statxID(now); t.id.known() && (!stillUnchanged(t.id, id) || t.id.ctime != 0 && id.ctime != t.id.ctime) {
 		return true, 0, errDestChanged
 	}
 	return true, statxMode(now.Mode), nil
@@ -744,6 +815,7 @@ func (c *copier) copySymlink(src, dst, name string, t target) (err error) {
 	if err != nil {
 		return err
 	}
+	t.srcMtime = statxMtime(st)
 	created, err := place(tmp, dst, t)
 	if err != nil {
 		if rmErr := os.Remove(tmp); rmErr != nil {
@@ -784,6 +856,13 @@ var moveRename = func(oldpath, newpath string, replace bool) error {
 // filesystems, where rename fails with EXDEV, it copies (see moveAcrossDevices).
 func (c *copier) moveFile(src, dst, name string, t target, count *treeCount) error {
 	c.prog.current(name)
+	if t.ifOlder { // The source as it is renamed
+		st, err := statx(src, false)
+		if err != nil {
+			return err
+		}
+		t.srcMtime = statxMtime(st)
+	}
 	if t.replace {
 		exists, _, err := checkTarget(dst, t)
 		if err != nil {

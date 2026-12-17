@@ -134,7 +134,8 @@ func TestE2ECopyConflictAnsweredNo(t *testing.T) {
 	fixLocal(t, base)
 	m := newModel(srcDir, dstDir)
 	m.now = goldenNow
-	m.home = filepath.Dir(base) // The headers start at "~", wherever the temporary directory is
+	m.keyClock = steppingClock() // The keys answer the conflict dialog without waiting
+	m.home = filepath.Dir(base)  // The headers start at "~", wherever the temporary directory is
 	tm, states := startProgram(t, m, 84, 28)
 	waitState(t, states, "left src#0 [.. a b] on .., 0 selected | right dst#0 [.. b] on .., 0 selected | modals 0")
 
@@ -144,7 +145,7 @@ func TestE2ECopyConflictAnsweredNo(t *testing.T) {
 	waitState(t, states, "left src#0 [.. a b] on b, 2 selected | right dst#0 [.. b] on .., 0 selected | modals 0")
 	tm.Send(alt('c'))
 	screen := waitState(t, states, "left src#0 [.. a b] on b, 0 selected | right dst#0 [.. b] on .., 0 selected | modals 1")
-	if !strings.Contains(screen, "Overwrite b? (y/n/A/s)") {
+	if !strings.Contains(screen, "b exists: o overwrite") {
 		t.Fatalf("the conflict prompt is not in the status bar:\n%s", screen)
 	}
 

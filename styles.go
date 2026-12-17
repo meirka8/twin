@@ -50,8 +50,14 @@ type styles struct {
 	input         textinput.Styles
 	confirmPrompt lipgloss.Style
 	conflict      lipgloss.Style // The overwrite question
-	errorToast    lipgloss.Style
-	infoToast     lipgloss.Style // A notice, such as a path copied
+	// The conflict dialog (modal_conflict.go): its box and title, the side that is newer or
+	// larger, and why a new name was refused.
+	conflictBox    lipgloss.Style
+	conflictTitle  lipgloss.Style
+	conflictBetter lipgloss.Style
+	conflictError  lipgloss.Style
+	errorToast     lipgloss.Style
+	infoToast      lipgloss.Style // A notice, such as a path copied
 
 	preview   lipgloss.Style
 	log       lipgloss.Style
@@ -151,6 +157,10 @@ func newStyles(p palette, plain bool) styles {
 	s.inputPrompt = s.inputPrompt.Background(p.Surface).Foreground(p.Fg)
 	s.confirmPrompt = s.confirmPrompt.Background(p.Warning).Foreground(p.Bg)
 	s.conflict = s.conflict.Background(p.Warning).Foreground(p.Bg).Bold(true)
+	s.conflictBox = s.conflictBox.BorderForeground(p.Warning)
+	s.conflictTitle = s.conflictTitle.Foreground(p.Warning).Bold(true)
+	s.conflictBetter = s.conflictBetter.Foreground(p.Accent).Bold(true)
+	s.conflictError = s.conflictError.Foreground(p.Error).Bold(true)
 	s.errorToast = s.errorToast.Background(p.Error).Foreground(p.Bg).Bold(true)
 	s.infoToast = s.infoToast.Background(p.Info).Foreground(p.Bg)
 
@@ -197,6 +207,9 @@ func plainStyles() styles {
 	s.searchChip = s.searchChip.Reverse(true)
 	s.confirmPrompt = s.confirmPrompt.Reverse(true)
 	s.conflict = s.conflict.Reverse(true).Bold(true)
+	s.conflictTitle = s.conflictTitle.Bold(true)
+	s.conflictBetter = s.conflictBetter.Bold(true)
+	s.conflictError = s.conflictError.Bold(true).Underline(true)
 	s.errorToast = s.errorToast.Reverse(true).Bold(true)
 	s.infoToast = s.infoToast.Reverse(true)
 	s.logTitle = s.logTitle.Bold(true)
@@ -227,6 +240,8 @@ func layoutStyles() styles {
 		preview: n().Border(lipgloss.DoubleBorder(), true).Padding(1, 2),
 		log:     n().Border(lipgloss.NormalBorder(), true).Padding(0, 1),
 		popup:   n().Border(lipgloss.RoundedBorder()).Padding(1, 2),
+
+		conflictBox: n().Border(lipgloss.RoundedBorder()).Padding(0, 1),
 
 		panel: n().Border(lipgloss.RoundedBorder()).Padding(0, 1),
 	}

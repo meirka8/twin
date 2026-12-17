@@ -249,7 +249,7 @@ func TestOverwriteTargetReplacedMeanwhileIsKept(t *testing.T) {
 		if err := os.Rename(filepath.Join(dst, "b.tmp"), filepath.Join(dst, "b")); err != nil {
 			t.Fatal(err)
 		}
-		m = send(t, m, key('y'))
+		m = send(t, m, key('o'))
 
 		if got := readFile(t, filepath.Join(dst, "b")); got != "replacement" {
 			t.Errorf("move %v: the replacement was overwritten with %q", move, got)
