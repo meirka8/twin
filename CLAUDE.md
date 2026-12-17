@@ -61,7 +61,9 @@ responsibility rather than by feature:
   from the working directory, the state and the config; `newModel()` is the same without them,
   for tests. `Init()` kicks off the initial directory loads for both panes, reports what went
   wrong reading the config and state (`startErrorMsg`) and starts watching the config file. `activePane()` / `inactivePane()` return pointers
-  to the panes; `panes()` both, `panesShowing(src, dir, dirID)` those on a directory under any path.
+  to the panes; `panes()` both, `panesShowing(src, dir, dirID)` those on a directory under any path. `file.Shown` is the name a
+  pane draws in place of `Name` (a search result's path; `shownName()` gives either) and
+  `file.dotted()` says whether it is hidden (a hidden folder on the way counts).
 - `pane.go` — the `pane` component: one directory of a `Source` (`source`, `path`), its
   listing, cursor, viewport, selection and quick-search `textinput`. `loadDirectoryCmd` /
   `reloadCmd` / `refreshCmd` list a directory through `listDir(src, dir, spec)`, which sorts it by the pane's `sortSpec` and
@@ -129,6 +131,7 @@ responsibility rather than by feature:
   implementation so far. A pane reads only through its source, so archives, SFTP or search
   results can plug in later. `List` may return entries together with an error (some could
   not be read): the pane shows them and reports it; no entries means the directory was not read.
+  An error wrapped in `listNote` is one the listing stands with, even with no entries.
   Optional interfaces: `statSource` (the time of `..`), `dirIdentifier` (`DirID`, to
   recognise a directory under another path) and `spaceReporter` (`FreeSpace`, for the header;
   `localFS` uses `diskFree`, which tests stub). Everything that changes files or hands them to another program
@@ -139,7 +142,9 @@ responsibility rather than by feature:
   alike. Sources are compared with `==`; add `var _ = assertComparable[T]` for a new one.
   `transferSources(move, src, dst)` is the check for copy and move: the destination must be
   `localFS`, and a copy may read from a `localBacked` source (its paths are real OS paths: the
-  trash, later search results); `localOnly` refuses a `trashSource` with `errTrashReadOnly`.
+  trash, search results); `localOnly` refuses a `trashSource` with `errTrashReadOnly` and a
+  `*searchSource` with `errSearchReadOnly`; `localFiles(action, src)` is `localOnly` that also
+  lets search results through, for an action on single files where each is (edit).
   A `nestedSource` (`Leave`) is entered from the local filesystem and left at its top.
 - `trash_source.go` — `trashSource`, an empty struct: the merged listing of every trash
   (`listTrashRoot`, one `trashEntry` per item in `file.Trash`) at `trashRoot`, and the real
@@ -199,9 +204,11 @@ responsibility rather than by feature:
   in Twin's terminal through `execProcess` (`tea.ExecProcess`; tests stub it and the default
   panics, so a test that forgets to stub it fails) and ends in `programExitedMsg`, which
   rereads both panes. Paths go to the program absolute and without `--` (`checkAbsolute`).
-  `new_file` creates the file with `O_EXCL`, so nothing is replaced. `runShown(what, argv, dir, env,
-  ..., shown)` is `runInTerminal` with an environment (nil: Twin's) for the user menu;
-  `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
+  `new_file` creates the file with `O_EXCL`, so nothing is replaced. `editFileCmd(paneID, src, f)`
+  takes the listed file and refuses one that is no longer it (`unchanged`; for a search result
+  `searchSource.checkResult`).
+  `runWith(..., runOptions{env, shown, tooBig})` is `runInTerminal` with options for the user
+  menu (an environment, nil being Twin's; the E2BIG hint); `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
   status is only logged, with no toast.
 - `menu.go` — the user menu (F2; the header comment has the rules). `menuEntry` is a `[[menu]]`
   entry, checked by `checkMenu` (errors read `menu[N]`). `parseMenuCommand` splits a command into
@@ -212,8 +219,25 @@ responsibility rather than by feature:
   constant `menuPauseScript` when pausing. `menuName` always puts `./` before a name; `menuEnv`
   drops `CDPATH`. `menuApplies` is the `when` and placeholder check; `runMenuEntry` takes the
   values from the pane and, with `confirm`, asks through an armed `confirmModal` (`keyGuard`);
-  `menuRunCmd` checks `dirID` and `unchanged` right before running through `runShown`.
+  `menuRunCmd` checks `dirID` and `unchanged` right before running through `runWith`.
 - `modal_menu.go` — `menuModal`, the F2 list of the entries that apply, a `paneView`.
+- `find.go` — Find files (the header comment has the rules). `findSpec` is what to look for
+  (`compile` gives a `findMatch`); `runFind` runs `fd`/`fdfind` (names) or `rg` (content) when
+  `lookTool` finds them, else `walkFind`, a walk on the `fdwalk.go` helpers. Programs start through
+  `startTool` with an argv, never a shell; `TestMain` stubs both, so no test depends on what is
+  installed. `findOutput.take` re-checks every path they print (below the folder, depth, name,
+  hidden, mount) and `folderResolver` opens a result's folder from the top without following a
+  symlink. Results stop at `findMaxResults`.
+- `search_source.go` — `*searchSource`, the results of a find as a source: a comparable pointer, so
+  `==` tells searches apart; it is `localBacked` and a `nestedSource` (left at its top, back to
+  `pane.back`). Each result keeps its folder's identity; `List`, `Open` and `checkResult` go
+  through `folderResolver` and drop a result whose folder changed. `file.Shown` is the path a
+  result shows. The search runs in a goroutine (`produce`), `next` collects it into a
+  `findBatchMsg` about every `findTick`; its `apply` adds the results and reloads the panes on
+  them, and stops a search no pane holds or has asked for (`pane.pendingSrc`; `m.searches`
+  lists the running ones). `trashFoundJob` trashes results as one job, reporting
+  `trashDoneMsg.parts` (one per folder) so the undo entry is one; `reselectFound` selects the kept
+  items again. `modal_find.go` is the dialog (`findModal`).
 - `open.go` — Enter on a file. `openRule` is one `[[open]]` entry of the config, checked by
   `checkOpenRules` (errors read `open[N]`); `pickOpener` returns the first rule matching by name
   and by `detectMIME` (gabriel-vasile/mimetype on the first 3 KiB, read lazily); `argv` puts the
@@ -231,7 +255,8 @@ responsibility rather than by feature:
   by `Update` for every result. `msg_test.go` fails for any `XxxMsg` struct in the package
   without a value-receiver `apply`, so a new result cannot be forgotten.
 - `fs.go` — local filesystem helpers with no Bubble Tea dependency: `readDirectory` (the raw
-  entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch`), `getMountedDrives` (returns an error; reads
+  entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch`, which refuses a batch with two equal destination names, as
+  `transferBatchAt` does), `getMountedDrives` (returns an error; reads
   `mountsFile`, `/proc/mounts` unless a test points it elsewhere, and `parseMounts` filters to
   `/media`, `/mnt`, `/run/media`), `getStandardPaths` (home + XDG-style user dirs for the
   favorites list). `fileID` (device, inode, birth time, change time) identifies a listed file:
@@ -372,7 +397,7 @@ responsibility rather than by feature:
   `jobSpec.morePaths` adds paths that take reading the disk to know: a trash job reports the
   trash directories it may use (`trashPlaces`), so a delete of a trash, or of a folder holding
   one, waits for it, and trash jobs into one trash run one after another. `trashJob` reports
-  `trashDoneMsg`: `trashed` (pushed on `m.undo` as an `undoTrash` entry), and for items whose filesystem has
+  `trashDoneMsg`: `parts` (one `trashPart` per folder, for a trash of search results), `trashed` (pushed on `m.undo` as an `undoTrash` entry), and for items whose filesystem has
   no usable trash `noTrash` / `noTrashWhy` (`*noTrashError`s) / `noTrashErr`. `apply` opens the
   `asyncConfirm` "Delete for good?" for those, never for an ordinary error: only an
   `errNoTrashHere` (`errors.As` to `*noTrashError`) counts as no trash. Kept items are selected again.

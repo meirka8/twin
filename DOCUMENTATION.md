@@ -173,6 +173,7 @@ action as in the last column.
 | `Alt+M` | `F6` | Move to the other pane | `move` |
 | `Shift+F6` `Alt+R` | | Rename the entry under the cursor in place; with two or more selected, Multi-Rename | `rename` |
 | `Ctrl+M` | | Rename many entries by a pattern ([N] name, [E] extension, [C] counter, find and replace, case), with a table of the new names first; Ctrl+M needs the Kitty keyboard protocol, elsewhere use Rename on two or more selected | `multi_rename` |
+| `Alt+F7` `Alt+/` | | Find files by name and content below the active pane's folder; the results are a panel to view, edit, copy out or trash from, and Enter goes to a file | `find` |
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
 | `Shift+F4` | | Create an empty file in the active pane, never over an existing one, and edit it | `new_file` |
 | | | Change the permissions of the selection or the entry under the cursor, optionally of everything inside, folders and files apart (not undone) | `chmod` |
@@ -964,6 +965,7 @@ noticed. A rule with `terminal = true` runs in Twin's terminal instead, like the
 F4 and Alt+E edit the file under the cursor with `$VISUAL`, else `$EDITOR`, else `vi`. The editor
 runs in Twin's terminal; Twin is suspended meanwhile, and when the editor exits Twin comes back
 and reads both panes again. A non-zero exit is reported in the error log.
+A file that changed since it was listed is refused.
 
 - The variable may carry arguments (`code -w`, `emacs -nw`). They are split into words like a
   shell does, with quotes and backslashes, but the line never runs through a shell: nothing is
@@ -1167,6 +1169,66 @@ Alt+A adds the directory under the cursor to the favorites, or the active pane's
 when the cursor is on a file or on `..`; a directory already in the list is not added again.
 Favorites are saved as soon as they change (see [State](#state)). The drive list is read when
 Twin starts, each time the list opens and after each unmount.
+
+### Find files
+
+Alt+F7 (or Alt+/) opens a dialog in place of the active pane that looks for files below the
+pane's folder. Tab and Down go to the next row, Shift+Tab and Up to the previous one, Space
+ticks a box, Enter starts the search and Esc closes the dialog. It starts filled with what the
+last search looked for.
+
+- **Name**: part of a name, or a glob when it has `*`, `?` or `[`. Case does not matter unless
+  "Name: match case" is ticked; "Name is a regular expression" reads it as one instead. Empty
+  matches every name.
+- **Content**: text to find inside files, plain or, with "Content is a regular expression", a
+  regular expression; "Content: match case" makes it case sensitive. It is matched a line at a
+  time, and a binary file (a NUL byte in its first 8 KiB) never matches. Empty skips the
+  content.
+- **Depth**: how many levels below the folder to look, 1 or more; empty is any.
+- **Hidden files and folders**: off by default. Everything in a hidden folder is hidden too.
+- **Stay on this filesystem**: on by default; a folder on another mount (a drive, a bind
+  mount, a subvolume) is not entered.
+
+Twin runs `fd` (or `fdfind`) for names and `rg` for content when they are installed, and
+otherwise walks the tree itself; the results are the same. Symlinks are never followed: a
+link is a result by its own name, never a folder to go into, nor a file whose content is read.
+Ignore files such as `.gitignore` are not honoured: a find finds everything. What `fd` and `rg`
+print is checked again by Twin (a path below the folder, a name that matches, nothing hidden
+unless asked for, no folder reached through a symlink, no other mount when staying on one
+filesystem), and anything else is dropped. A search stops at 50 000 results.
+
+**The results panel.** The results appear in the pane while the search goes on, each as its
+path below the folder searched, and the header reads `folder: find <what>`. The footer shows
+the progress: the folders searched and the results so far, and at the end how it ended
+(`stopped`, or `stopped at the limit`). The filter, quick search, Select Group and the
+hidden-files toggle work on the path shown. Enter on a result goes to the file: its folder opens
+in the pane with the cursor on it, and the results are gone (a search still running stops).
+Esc stops a running search; Esc again, Backspace, or Enter on `..` leave the panel and return
+to the folder it was opened from. Every listing looks at each result afresh and drops those
+that are gone, and one whose folder is another folder now (or is reached through a symlink) is
+dropped with a note in the error log.
+
+A results panel keeps searching as long as any tab holds it. Its tab is labelled
+`<folder>: find <pattern>`. Results tabs are not saved: after a restart the tab opens on the
+folder.
+
+What works on results:
+
+- View (F3), Edit (F4), Quick view, Info, Copy Path and Compare.
+- Copy (F5) to a local folder in the other pane. Two results with the same name in one batch
+  are refused, since both would go to one place. Links are copied as links.
+- Trash (F8), as one job with one Ctrl+Z. Each result is trashed as a local pane on its folder
+  would; a folder result together with results inside it trashes the folder only. "Delete for
+  good?" is asked only for results whose filesystem has no trash, which it lists by path.
+- Open in Other on a found folder.
+
+Refused: Move, Rename, Multi-rename, Delete for good (directly), New folder, New file,
+Permissions, Owner, Symlink and Hard Link, Synchronize Directories, folder sizes, and using the
+panel as the destination of a copy.
+
+View and Edit act only if the result's folder is still the folder it was found in and the file
+is unchanged; otherwise they say so and you search again. Viewing a result that is a symlink is
+refused (Enter goes to it).
 
 ### Sync panes and Open in other
 
@@ -1562,8 +1624,8 @@ renders it. Anything that touches the disk runs in a command off the UI thread a
 with a message, so the interface does not freeze.
 
 Each pane shows a directory of a *source* and reads its entries and files only through it. The
-local filesystem is the only source so far; archives, remote filesystems and search results are
-meant to plug in as others. Copying, moving, deleting, creating folders and opening files with
+local filesystem, the trash and the results of a [find](#find-files) are sources; archives and
+remote filesystems are meant to plug in as others. Copying, moving, deleting, creating folders and opening files with
 other programs are kept to the local filesystem.
 
 Dialogs are modals on a stack: the one on top gets every key press and paste until it closes,
@@ -1596,6 +1658,7 @@ the list showing.
 | `delete.go`, `mount.go` | The delete engine; telling mount points apart |
 | `trash.go` | The freedesktop trash: finding the right trash, moving items into it |
 | `trash_source.go`, `trash_browser.go` | The trash as a source, and restoring, deleting and emptying from it |
+| `find.go`, `modal_find.go`, `search_source.go` | Find files: the search by fd, rg or a walk, its dialog, and the results as a source |
 | `undo.go` | The undo stack and the jobs that put a move, a trash, a new folder or links back |
 | `attrs.go`, `modal_chmod.go`, `modal_chown.go` | Changing permissions and owner, also recursively, and their dialogs |
 | `links.go` | Making symlinks, relative symlinks and hard links |

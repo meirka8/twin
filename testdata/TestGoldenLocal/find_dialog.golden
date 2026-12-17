@@ -1,0 +1,24 @@
+╭───────────────────────────────────────┌─ ~/x/work ──────────────── 41G free ─┐
+│                                       │ ..                                   │
+│  Find files                           │ .cache                        -   2d │
+│  Below ~/x/work                       │ docs                          -   2d │
+│                                       │ src                           -   2d │
+│    Name      *.go                     │ main.go                       1   2d │
+│    Content   any                      │ notes.txt                     1   2d │
+│    Depth     any                      │                                      │
+│                                       │                                      │
+│    [ ] Name is a regular expression   │                                      │
+│    [ ] Name: match case               │                                      │
+│    [ ] Content is a regular expres…   │                                      │
+│    [ ] Content: match case            │                                      │
+│  > [ ] Hidden files and folders       │                                      │
+│    [x] Stay on this filesystem        │                                      │
+│    Symlinks are never followed.       │                                      │
+│                                       │                                      │
+│  [Enter] Find  [Tab] Next             │                                      │
+│  [Space] Tick  [Esc] Close            │                                      │
+│                                       │                                      │
+╰───────────────────────────────────────│                                      │
+                                        └──────────────────────────── 5 items ─┘
+ .. | parent directory | drwxr-xr-x | user | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

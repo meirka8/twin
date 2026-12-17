@@ -42,7 +42,7 @@ func newGroupMatcher(pattern string) groupMatcher {
 
 // match reports whether the pattern takes f. ".." never matches.
 func (g groupMatcher) match(f file) bool {
-	return !f.IsParent && f.IsDir == g.folders && g.names.match(f.Name)
+	return !f.IsParent && f.IsDir == g.folders && g.names.match(f.shownName()) // A search result by its path
 }
 
 // what names an entry the pattern takes, for messages: "file" or "folder".

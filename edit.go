@@ -212,12 +212,21 @@ func checkAbsolute(action, path string) error {
 	return nil
 }
 
-// editFileCmd runs the editor on the file at path of src, for the pane with paneID, whose
-// cursor stays on the file.
-func editFileCmd(paneID int, src Source, path string) tea.Cmd {
+// editFileCmd runs the editor on the file f of src, for the pane with paneID, whose cursor
+// stays on the file. A file listed is refused if it is no longer the file listed (see
+// unchanged); a search result also if its folder is not the one it was found in.
+func editFileCmd(paneID int, src Source, f file) tea.Cmd {
+	path := f.Path
 	return func() tea.Msg {
-		if err := localOnly(editAction, src); err != nil {
+		if err := localFiles(editAction, src); err != nil {
 			return programExitedMsg{err: err}
+		}
+		check := unchanged
+		if s, ok := src.(*searchSource); ok {
+			check = s.checkResult
+		}
+		if err := check(f); err != nil {
+			return programExitedMsg{err: fmt.Errorf("%s: %w", editAction, err)}
 		}
 		if err := checkAbsolute(editAction, path); err != nil {
 			return programExitedMsg{err: err}
@@ -245,13 +254,13 @@ func editFileCmd(paneID int, src Source, path string) tea.Cmd {
 func (m *model) edit() tea.Cmd {
 	p := m.activePane()
 	f, ok := p.cursorFile()
-	if err := localOnly(editAction, p.source); err != nil {
+	if err := localFiles(editAction, p.source); err != nil {
 		return m.reportError(err)
 	}
 	if !ok || f.IsDir || f.IsParent {
 		return m.reportError(fmt.Errorf("%s: only a file can be edited", editAction))
 	}
-	return editFileCmd(p.id, p.source, f.Path)
+	return editFileCmd(p.id, p.source, f)
 }
 
 // newFile asks for a name and creates an empty file of that name in the active pane's
@@ -297,7 +306,7 @@ func (msg fileCreatedMsg) apply(m *model) tea.Cmd {
 		}
 		cmds = append(cmds, p.reloadCmd(focus))
 	}
-	return tea.Batch(append(cmds, editFileCmd(msg.paneID, msg.source, msg.path))...)
+	return tea.Batch(append(cmds, editFileCmd(msg.paneID, msg.source, file{Name: filepath.Base(msg.path), Path: msg.path}))...)
 }
 
 // createFileCmd creates the empty file name in directory dir of src for the pane with

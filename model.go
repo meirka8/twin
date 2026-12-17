@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -41,6 +42,24 @@ type file struct {
 	// Trash is the record of an item at the top of the trash (see trashSource); nil for
 	// every other entry. It is never changed once listed.
 	Trash *trashEntry
+	// Shown is what a pane shows in place of Name, "" to show Name: a search result's path
+	// below the folder searched (see searchSource). Operations go by Name and Path only.
+	Shown string
+}
+
+// dotted reports whether f is a hidden file, or for a search result, below a hidden folder:
+// a name shown with a dot at the start of it or of any of its folders.
+func (f file) dotted() bool {
+	n := f.shownName()
+	return strings.HasPrefix(n, ".") || strings.Contains(n, "/.")
+}
+
+// shownName is the name a pane shows for f: Shown if it has one, else Name.
+func (f file) shownName() string {
+	if f.Shown != "" {
+		return f.Shown
+	}
+	return f.Name
 }
 
 // fileID identifies a file as it was listed: the device and inode of the entry itself (a
@@ -201,6 +220,11 @@ type model struct {
 	lastPaneID int
 	// panel is the quick view or the info shown in place of the inactive pane; see panel.go.
 	panel sidePanel
+
+	// searches are the finds under way (see search_source.go), cancelled when Twin quits;
+	// findSpec is the last one started, which the find dialog offers again.
+	searches []*searchSource
+	findSpec findSpec
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,

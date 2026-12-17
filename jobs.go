@@ -764,7 +764,8 @@ type jobDoneMsg struct {
 // Undo's wait for it, in the same update as its result pushes its undo entry.
 func (msg jobDoneMsg) apply(m *model) tea.Cmd {
 	m.undo.done(msg.id)
-	return msg.res.apply(m)
+	cmd := msg.res.apply(m)
+	return tea.Batch(cmd, m.refreshSearches()) // A result listed there may have gone
 }
 
 // startJob adds a job and returns the commands that run it and, if none is out, the
@@ -888,6 +889,16 @@ type trashDoneMsg struct {
 	noTrashWhy []*noTrashError
 	noTrashErr error
 	err        error // One line per other file not trashed, or the cancel
+	// parts are, for a job over several folders (search results, see trashFoundJob), what
+	// each folder had trashed; dir is then the folder below which they all are.
+	parts []trashPart
+}
+
+// trashPart is what a trash job over several folders trashed from one of them.
+type trashPart struct {
+	dir     string
+	dirID   fileID
+	trashed []trashedItem
 }
 
 // apply puts the batch on the undo stack, drops the trashed files from both selections and reloads
@@ -900,30 +911,96 @@ func (msg trashDoneMsg) apply(m *model) tea.Cmd {
 	if len(msg.trashed) > 0 && localOnly("Trash", msg.source) == nil {
 		m.undo.push(trashUndo(msg.trashed))
 	}
-	deleted := make(map[string]struct{}, len(msg.trashed))
-	for _, it := range msg.trashed {
-		// The item's own name: the trash resolves only the directory's symlinks.
-		deleted[filepath.Join(msg.dir, filepath.Base(it.originalPath))] = struct{}{}
+	parts := msg.parts
+	if parts == nil {
+		parts = []trashPart{{dir: msg.dir, dirID: msg.dirID, trashed: msg.trashed}}
 	}
-	done := fileDeletedMsg{err: msg.err, source: msg.source, dir: msg.dir, dirID: msg.dirID, deleted: deleted}
-	if len(msg.noTrash) > 0 && isCancel(msg.err) { // Cancelled: no question, just the reasons
-		done.err = errors.Join(msg.err, msg.noTrashErr)
+	var cmds []tea.Cmd
+	for i, part := range parts {
+		deleted := make(map[string]struct{}, len(part.trashed))
+		for _, it := range part.trashed {
+			// The item's own name: the trash resolves only the directory's symlinks.
+			deleted[filepath.Join(part.dir, filepath.Base(it.originalPath))] = struct{}{}
+		}
+		done := fileDeletedMsg{source: msg.source, dir: part.dir, dirID: part.dirID, deleted: deleted}
+		if i == 0 {
+			done.err = msg.err
+			if len(msg.noTrash) > 0 && isCancel(msg.err) { // Cancelled: no question, just the reasons
+				done.err = errors.Join(msg.err, msg.noTrashErr)
+			}
+		}
+		cmds = append(cmds, done.apply(m)) // The toast is about the files that failed for real
 	}
-	cmd := done.apply(m) // The toast is about the files that failed for real
+	cmd := tea.Batch(cmds...)
 	if len(msg.noTrash) == 0 || isCancel(msg.err) {
 		return cmd
 	}
 	for _, line := range errorLines(msg.noTrashErr) {
 		m.logNotice(line)
 	}
-	src, dir, dirID, files := msg.source, msg.dir, msg.dirID, msg.noTrash
+	src, dir, dirID, files, parts := msg.source, msg.dir, msg.dirID, msg.noTrash, msg.parts
+	del := files
+	if parts != nil {
+		del = namedByPath(files) // The delete's lines name each result by its path
+	}
 	m.openBelow(newAsyncConfirm("Delete for good?", noTrashBody(files, msg.noTrashWhy), "Delete for good",
-		func(m *model) tea.Cmd { return m.startJob(deleteJob(src, dir, files)) },
+		func(m *model) tea.Cmd { return m.startJob(deleteJob(src, dir, del)) },
 		func(m *model) tea.Cmd {
+			if parts != nil {
+				m.reselectFound(parts, files)
+				return nil
+			}
 			m.reselect(src, dir, dirID, files)
 			return nil
 		}))
 	return cmd
+}
+
+// namedByPath is files with each one's Name the name it is shown by (a search result's
+// path below the folder searched), for a delete whose lines then say which is which: a
+// delete names a file by Name and acts on its Path only.
+func namedByPath(files []file) []file {
+	named := slices.Clone(files)
+	for i := range named {
+		named[i].Name = named[i].shownName()
+	}
+	return named
+}
+
+// reselectFound selects again files, search results trashed by a job over parts, where
+// they are still listed as the same file: by their paths in the panes on search results,
+// and in the local panes on each part's folder.
+func (m *model) reselectFound(parts []trashPart, files []file) {
+	for _, p := range m.panes() {
+		var want []file
+		switch {
+		case isSearch(p.source):
+			want = files
+		case isLocal(p.source):
+			for _, part := range parts {
+				if p.path == part.dir || p.dirID.same(part.dirID) {
+					for _, f := range files {
+						if filepath.Dir(f.Path) == part.dir {
+							g := f
+							g.Path = filepath.Join(p.path, filepath.Base(f.Path)) // The folder under the pane's path
+							want = append(want, g)
+						}
+					}
+				}
+			}
+		}
+		for _, f := range want {
+			i := slices.IndexFunc(p.all, func(g file) bool { return g.Path == f.Path && !g.IsParent })
+			if i < 0 || !f.ID.stillIs(p.all[i].ID) {
+				continue
+			}
+			if p.selected == nil {
+				p.selected = make(map[string]fileID)
+			}
+			p.selected[f.Path] = p.all[i].ID
+			p.selectionLost = false
+		}
+	}
 }
 
 // reselect selects again, in the panes showing directory dir of src (whose identity is
@@ -955,7 +1032,7 @@ const noTrashMaxNames = 5
 func noTrashBody(files []file, why []*noTrashError) []string {
 	what, it := fmt.Sprintf("%d items", len(files)), "them"
 	if len(files) == 1 {
-		what, it = files[0].Name, "it"
+		what, it = files[0].shownName(), "it" // A search result by its path
 	}
 	body := []string{what + " can't go to the trash."}
 	seen := make(map[string]bool)
@@ -972,7 +1049,7 @@ func noTrashBody(files []file, why []*noTrashError) []string {
 	if len(files) > 1 {
 		var names []string
 		for _, f := range files[:min(len(files), noTrashMaxNames)] {
-			names = append(names, f.Name)
+			names = append(names, f.shownName())
 		}
 		list := strings.Join(names, ", ")
 		if more := len(files) - len(names); more > 0 {

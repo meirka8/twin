@@ -237,7 +237,7 @@ const minStatusName = 12
 // without one. ".." is the parent directory. Everything from the filesystem is made safe
 // to draw (see safeText).
 func entryStatus(f file, width int) string {
-	name := safeText(f.Name)
+	name := safeText(f.shownName())
 	if f.IsParent {
 		name = ".." + statusSep + "parent directory"
 	}

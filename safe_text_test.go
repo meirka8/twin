@@ -256,6 +256,25 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		t.Errorf("no question for a selection, top %T", top(question))
 	}
 	screen("user menu question for a selection", question)
+
+	// The find dialog names the folder searched; the results show each path below it, in
+	// the rows, the status bar and the header (the folder and what was looked for).
+	screen("find dialog", send(t, m, findKey))
+	found := findFor(t, m, "")
+	found = send(t, found, tea.WindowSizeMsg{Width: 240, Height: 30})
+	if len(shownNames(found)) != len(hostileNames)+1 { // And the link
+		t.Fatalf("found %q", shownNames(found))
+	}
+	screen("find results", found)
+	screen("find results, brief", send(t, found, alt('t')))
+	for _, name := range hostileNames {
+		screen("find result "+name, resultTo(t, found, name))
+	}
+	odd := send(t, m, findKey)
+	odd = send(t, odd, tea.PasteMsg{Content: "\x1b]0;x\x07\u202e"})
+	screen("find dialog, typed", odd)
+	odd = send(t, odd, press(tea.KeyEnter))
+	screen("find results header", odd)
 }
 
 // Drawing a name safely never changes it: operations act on the real file.

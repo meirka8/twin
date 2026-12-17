@@ -13,8 +13,9 @@ import (
 )
 
 // A Source is where a pane's entries come from. A pane lists, enters and previews only
-// through its source, so it works the same on any of them: only the local filesystem
-// exists so far; archives, SFTP and search results ("panelize") are to come. Paths are the
+// through its source, so it works the same on any of them: the local filesystem, the trash
+// (trash_source.go) and search results ("panelize", search_source.go); archives and SFTP
+// are to come. Paths are the
 // source's own; on the local filesystem they are absolute OS paths.
 //
 // Changing files (copy, move, delete, mkdir) and handing them to other programs work only
@@ -68,6 +69,12 @@ type localBacked interface {
 type nestedSource interface {
 	Leave(dir string) (out Source, ok bool)
 }
+
+// A listNote is an error a List returns with a listing that stands as it is, even with no
+// entries: something to tell the user, not a directory that could not be read (see listDir).
+type listNote struct{ error }
+
+func (n listNote) Unwrap() error { return n.error }
 
 // assertComparable does not compile for a type that is not comparable.
 func assertComparable[T comparable]() {}
@@ -139,11 +146,24 @@ func localOnly(action string, sources ...Source) error {
 		if _, ok := src.(trashSource); ok {
 			return fmt.Errorf("%s: %w", action, errTrashReadOnly)
 		}
+		if isSearch(src) {
+			return fmt.Errorf("%s: %w", action, errSearchReadOnly)
+		}
 		if _, ok := src.(localFS); !ok {
 			return fmt.Errorf("%s works on the local filesystem only", action)
 		}
 	}
 	return nil
+}
+
+// localFiles is localOnly for an action on single files, each acted on where it is as a
+// local pane would (edit): it also takes search results, which are local files listed by
+// their real paths.
+func localFiles(action string, src Source) error {
+	if isSearch(src) {
+		return nil
+	}
+	return localOnly(action, src)
 }
 
 // transferSources returns an error unless files of src may be copied (or, if move, moved)

@@ -148,7 +148,7 @@ func infoFields(f file, info entryInfo, p *pane, sizeKey string, ascii bool) []i
 			out = append(out, infoField{label, safeText(value)})
 		}
 	}
-	name := f.Name
+	name := f.shownName()
 	if f.IsParent {
 		name = filepath.Base(f.Path) + " (..)"
 	}

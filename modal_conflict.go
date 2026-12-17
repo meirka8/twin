@@ -274,8 +274,10 @@ func (c conflictModal) run(m *model) tea.Cmd {
 		return nil
 	}
 	opts := m.cfg.Copy.options()
-	if _, ok := c.src.(trashSource); ok {
-		opts = opts.noFollow() // Links in the trash are what was trashed: copy them as links
+	if _, ok := c.src.(localBacked); ok {
+		// Links in the trash are what was trashed, and a search never follows one: copy
+		// them as links
+		opts = opts.noFollow()
 	}
 	return m.startJob(transferJob(c.src, items, c.dst, c.dest, c.move, opts))
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -32,6 +33,8 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	// No test depends on fd or rg being installed: those that run them stub them.
+	lookTool = func(string) (string, error) { return "", exec.ErrNotFound }
 	code := m.Run()
 	_ = removeTree(data)
 	os.Exit(code)

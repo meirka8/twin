@@ -270,7 +270,7 @@ func TestOpenAndEditTakeOnlyAbsolutePaths(t *testing.T) {
 	if msg := openWithCmd(localFS{}, "-rf", nil)().(fileOpenedMsg); msg.err == nil || !strings.Contains(msg.err.Error(), "not an absolute path") {
 		t.Errorf("open of a relative path: %v", msg.err)
 	}
-	if msg := editFileCmd(noPane, localFS{}, "-rf")().(programExitedMsg); msg.err == nil || !strings.Contains(msg.err.Error(), "not an absolute path") {
+	if msg := editFileCmd(noPane, localFS{}, file{Name: "-rf", Path: "-rf"})().(programExitedMsg); msg.err == nil || !strings.Contains(msg.err.Error(), "not an absolute path") {
 		t.Errorf("edit of a relative path: %v", msg.err)
 	}
 	if len(*launches)+len(*calls) != 0 {

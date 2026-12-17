@@ -10,13 +10,13 @@
 │ Move                        Alt+M F6 ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
 │ Multi-Rename                  Ctrl+M ││                                      │
+│ Find                    Alt+F7 Alt+/ ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
 │ New File                    Shift+F4 ││                                      │
 │ Permissions                          ││                                      │
 │ Owner                                ││                                      │
 │ Symlink                              ││                                      │
 │ Relative Symlink                     ││                                      │
-│ Hard Link                            ││                                      │
 │                                      ││                                      │
 │ Quit; asks first while jobs run      ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

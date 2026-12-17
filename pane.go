@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -30,8 +31,10 @@ type pane struct {
 	search    textinput.Model // Quick-search query
 	loadSeq   int             // Number of the last listing asked for; see loadDirectoryCmd
 	pending   int             // loadSeq of a listing asked for and not answered yet; 0 if none
-	shownSeq  int             // Number of the listing shown, -1 before the first
-	dirID     fileID          // Identity of the directory shown, if its source tells
+	// pendingSrc is the source of the listing pending asks for.
+	pendingSrc Source
+	shownSeq   int    // Number of the listing shown, -1 before the first
+	dirID      fileID // Identity of the directory shown, if its source tells
 	// complete: the listing shown has every entry of the directory; false when it could
 	// not be read, or some of its entries could not (the log says why). Compare needs it.
 	complete bool
@@ -213,7 +216,7 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 // only if it asks for no other listing in the meantime: each request is numbered.
 func (p *pane) loadDirectoryCmd(src Source, dir, focusPath string) tea.Cmd {
 	p.loadSeq++
-	p.pending = p.loadSeq
+	p.pending, p.pendingSrc = p.loadSeq, src
 	return p.listCmd(p.loadSeq, src, dir, focusPath, false)
 }
 
@@ -227,7 +230,7 @@ func (p *pane) reloadCmd(focusPath string) tea.Cmd {
 // if it is gone, the pane goes to its nearest ancestor that is still there.
 func (p *pane) refreshCmd(focusPath string) tea.Cmd {
 	p.loadSeq++
-	p.pending = p.loadSeq
+	p.pending, p.pendingSrc = p.loadSeq, p.source
 	return p.listCmd(p.loadSeq, p.source, p.path, focusPath, true)
 }
 
@@ -280,7 +283,8 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 // without a way up. With listed true, err reports the entries that could not be read.
 func listDir(src Source, dir string, spec sortSpec) (files []file, listed bool, err error) {
 	files, err = src.List(dir)
-	listed = err == nil || len(files) > 0
+	var note listNote
+	listed = err == nil || len(files) > 0 || errors.As(err, &note)
 	files = sortFiles(files, spec)
 	if parent, ok := src.Parent(dir); ok {
 		dotdot := file{Name: "..", Path: parent, IsDir: true, IsParent: true, Mode: os.ModeDir}
@@ -506,6 +510,9 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 				case f.IsParent && p.leaves():
 					cmd := p.leaveCmd()
 					return p, cmd
+				case isSearch(p.source) && !f.IsParent: // A result: go to it, in its folder
+					cmd := p.loadDirectoryCmd(localFS{}, filepath.Dir(f.Path), f.Path)
+					return p, cmd
 				case f.IsParent: // Back up with the cursor on the directory we leave
 					// Numbers the request in p before p is returned; TestEnterInstallsTheListing
 					cmd := p.loadDirectoryCmd(p.source, f.Path, p.path)
@@ -517,12 +524,15 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 					return p, openFileCmd(p.source, f.Path)
 				}
 			}
-		case "esc": // Clears the search, else the filter, else leaves the trash
+		case "esc": // Clears the search, else the filter, else stops a find, else leaves the trash
+			s, finding := p.source.(*searchSource)
 			switch {
 			case p.search.Value() != "":
 				p.search.Reset()
 			case p.filter.Value() != "":
 				p.clearFilter()
+			case finding && s.running():
+				s.stop() // Its results stay; the next Esc leaves them
 			case p.leaves():
 				cmd := p.leaveCmd()
 				return p, cmd
@@ -579,7 +589,7 @@ func (p *pane) leaveCmd() tea.Cmd {
 	}
 	// Where it was entered from may be gone since: then its nearest ancestor that is left.
 	p.loadSeq++
-	p.pending = p.loadSeq
+	p.pending, p.pendingSrc = p.loadSeq, out
 	return p.listCmd(p.loadSeq, out, back, "", true)
 }
 
@@ -649,9 +659,9 @@ func (p pane) quickSearch(msg tea.Msg) pane {
 	if query == "" {
 		return p
 	}
-	if i := slices.IndexFunc(p.files, func(f file) bool { return strings.HasPrefix(strings.ToLower(f.Name), query) }); i >= 0 {
+	if i := slices.IndexFunc(p.files, func(f file) bool { return strings.HasPrefix(strings.ToLower(f.shownName()), query) }); i >= 0 {
 		p.cursor = i
-	} else if i := slices.IndexFunc(p.files, func(f file) bool { return fuzzyMatch(query, f.Name) }); i >= 0 {
+	} else if i := slices.IndexFunc(p.files, func(f file) bool { return fuzzyMatch(query, f.shownName()) }); i >= 0 {
 		p.cursor = i
 	}
 	return p
