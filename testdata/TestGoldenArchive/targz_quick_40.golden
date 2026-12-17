@@ -1,0 +1,24 @@
+┌─ /home/user/dl ──┐┌─ site.tar.gz ────┐
+│ ..               ││ tar.gz archive,  │
+│ project.zip      ││ 4.0K             │
+│ site.tar.gz      ││ 3 files, 1       │
+│                  ││ folder, 21 B     │
+│                  ││ unpacked         │
+│                  ││ 1 entry with an  │
+│                  ││ unsafe path      │
+│                  ││ (absolute or ..) │
+│                  ││                  │
+│                  ││    -  site/      │
+│                  ││   12  site….html │
+│                  ││    0  site….html │
+│                  ││    9  ../es…e.sh │
+│                  ││                  │
+│                  ││                  │
+│                  ││                  │
+│                  ││                  │
+│                  ││                  │
+│                  ││                  │
+│                  ││                  │
+└──────── 2 items ─┘└─ → /h/u/other ───┘
+ site.tar.gz | -rw-r--r-- | user | 4.0…
+1Help3View4Edit5Cop6Mov7MkD8Tra9Pal10Qui

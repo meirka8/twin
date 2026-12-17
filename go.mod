@@ -17,7 +17,9 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gabriel-vasile/mimetype v1.4.16
+	github.com/klauspost/compress v1.21.0
 	github.com/sahilm/fuzzy v0.1.3
+	github.com/therootcompany/xz v1.0.1
 	golang.org/x/image v0.45.0
 	golang.org/x/sys v0.47.0
 )
