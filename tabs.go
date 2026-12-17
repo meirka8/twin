@@ -279,6 +279,9 @@ const maxTabLabel = 16
 // for the root.
 func tabLabel(p pane, home string) string {
 	name := filepath.Base(p.path)
+	if s, ok := p.source.(*searchSource); ok && p.path == s.top {
+		name = filepath.Base(s.folder) + s.what // "work: find *.go", the pattern whole
+	}
 	switch {
 	case isLocal(p.source) && home != "" && p.path == home:
 		name = "~"

@@ -52,6 +52,7 @@ func defaultActions() []action {
 		{name: "move", title: "Move", help: "Move to the other pane", group: groupFiles, keys: []string{"alt+m", "f6"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(true) }},
 		{name: "rename", title: "Rename", help: "Rename the entry under the cursor in place; with two or more selected, Multi-Rename", group: groupFiles, keys: []string{"shift+f6", "alt+r"}, enabled: hasTargets, needs: needsTargets, run: (*model).renameTargets},
 		{name: "multi_rename", title: "Multi-Rename", help: "Rename many entries by a pattern ([N] name, [E] extension, [C] counter, find and replace, case), with a table of the new names first; Ctrl+M needs the Kitty keyboard protocol, elsewhere use Rename on two or more selected", group: groupFiles, keys: []string{"ctrl+m"}, enabled: hasTargets, needs: needsTargets, run: (*model).multiRenameTargets},
+		{name: "find", title: "Find", help: "Find files by name and content below the active pane's folder; the results are a panel to view, edit, copy out or trash from, and Enter goes to a file", group: groupFiles, keys: []string{"alt+f7", "alt+/"}, run: (*model).openFind},
 		{name: "mkdir", title: "MkDir", help: "Create a folder in the active pane", group: groupFiles, keys: []string{"alt+n", "f7"}, run: (*model).newFolder},
 		{name: "new_file", title: "New File", help: "Create an empty file in the active pane, never over an existing one, and edit it", group: groupFiles, keys: []string{"shift+f4"}, run: (*model).newFile},
 		{name: "chmod", title: "Permissions", help: "Change the permissions of the selection or the entry under the cursor, optionally of everything inside, folders and files apart (not undone)", group: groupFiles, enabled: hasTargets, needs: needsTargets, run: (*model).chmodTargets},
@@ -246,6 +247,7 @@ func (m *model) quitNow() tea.Cmd {
 	m.quitting = true
 	m.stopWatching() // Its goroutine and the command waiting on it end now
 	m.stopSizing()   // So do the walks counting folder sizes
+	m.stopSearches() // And the finds
 	return tea.Quit
 }
 
@@ -322,17 +324,21 @@ func (m *model) trashTargets() tea.Cmd {
 	if isTrash(p.source) {
 		return m.notify(alreadyInTrash(m))
 	}
-	if err := localOnly("Trash", p.source); err != nil {
+	if err := localFiles("Trash", p.source); err != nil {
 		return m.reportError(err)
 	}
 	if err := p.checkSelection("Trash"); err != nil {
 		return m.reportError(err)
 	}
 	src, dir, files := p.source, p.path, p.targets()
+	job := trashJob(src, dir, files)
+	if s, ok := src.(*searchSource); ok {
+		job = trashFoundJob(s.spec.root, files) // Each from its own folder, as from a local pane
+	}
 	run := func(m *model) tea.Cmd {
 		note := m.leftOutNote("Trash")
 		m.activePane().deselect(files)
-		return tea.Batch(note, m.startJob(trashJob(src, dir, files)))
+		return tea.Batch(note, m.startJob(job))
 	}
 	if len(files) > trashAskAbove {
 		m.openModal(newConfirmModal(fmt.Sprintf("Move %d items to the trash?", len(files)), run))
@@ -475,5 +481,9 @@ func (m *model) toggleListingMode() tea.Cmd {
 func (m *model) openInOther() tea.Cmd {
 	p := m.activePane()
 	f, _ := p.cursorFile()
-	return m.inactivePane().loadDirectoryCmd(p.source, f.Path, "")
+	src := p.source
+	if isSearch(src) {
+		src = localFS{} // A folder found is a local one
+	}
+	return m.inactivePane().loadDirectoryCmd(src, f.Path, "")
 }

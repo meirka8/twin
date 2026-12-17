@@ -351,6 +351,10 @@ func transferBatchAt(ctx context.Context, items []transferItem, dst *dirHandle, 
 		}
 	}()
 
+	names := make(map[string]int, len(items))
+	for _, it := range items {
+		names[it.dstName()]++
+	}
 	for i, it := range items {
 		if prog.wait(ctx) != nil { // Blocks while the job is paused
 			c.cancelled(move, i, len(items))
@@ -359,6 +363,10 @@ func transferBatchAt(ctx context.Context, items []transferItem, dst *dirHandle, 
 		src := it.file
 		if err := checkFileName(it.dstName()); err != nil { // Never a path to somewhere else
 			c.fail(it.label(), err)
+			continue
+		}
+		if n := names[it.dstName()]; n > 1 { // planBatch refuses them; never one over the other
+			c.errs = append(c.errs, errSameName(it.dstName(), n))
 			continue
 		}
 		dstPath := filepath.Join(destDir, it.dstName())

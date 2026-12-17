@@ -629,6 +629,64 @@ func TestGoldenLocal(t *testing.T) {
 		}
 		golden.RequireEqual(t, frame(m))
 	})
+
+	// The find dialog, filled in, and the panel of its results, the cursor on one.
+	findTree := func(t *testing.T) (model, string) {
+		base := longTempDir(t)
+		mkdirs(t, base, "work/src/deep", "work/docs", "work/.cache")
+		writeFiles(t, filepath.Join(base, "work"), "x", "main.go", "notes.txt")
+		writeFiles(t, filepath.Join(base, "work", "src"), "x", "util.go", "util_test.go")
+		writeFiles(t, filepath.Join(base, "work", "src", "deep"), "x", "Привет.go")
+		writeFiles(t, filepath.Join(base, "work", ".cache"), "x", "hidden.go")
+		fixLocal(t, base)
+		m := newTestModel(t, filepath.Join(base, "work"), filepath.Join(base, "work"))
+		m.home = filepath.Dir(base)
+		return send(t, m, tea.WindowSizeMsg{Width: 80, Height: 24}), base
+	}
+	t.Run("find_dialog", func(t *testing.T) {
+		m, _ := findTree(t)
+		m = send(t, m, tea.KeyPressMsg{Code: tea.KeyF7, Mod: tea.ModAlt})
+		m = typeText(t, m, "*.go")
+		for range findRowHidden {
+			m = send(t, m, press(tea.KeyTab))
+		}
+		if _, ok := top(m).(findModal); !ok {
+			t.Fatalf("no find dialog, got %T", top(m))
+		}
+		golden.RequireEqual(t, frame(m))
+	})
+	t.Run("find_dialog_tiny", func(t *testing.T) {
+		m, _ := findTree(t)
+		m = send(t, m, tea.WindowSizeMsg{Width: 20, Height: 5})
+		m = send(t, m, tea.KeyPressMsg{Code: tea.KeyF7, Mod: tea.ModAlt})
+		if _, ok := top(m).(findModal); !ok {
+			t.Fatalf("no find dialog, got %T", top(m))
+		}
+		golden.RequireEqual(t, frame(m))
+	})
+	t.Run("find_results_tiny", func(t *testing.T) {
+		m, _ := findTree(t)
+		m = send(t, m, tea.KeyPressMsg{Code: tea.KeyF7, Mod: tea.ModAlt})
+		m = typeText(t, m, "*.go")
+		m = send(t, m, press(tea.KeyEnter))
+		m = send(t, m, tea.WindowSizeMsg{Width: 20, Height: 5})
+		if !isSearch(m.leftPane.source) {
+			t.Fatalf("no results: log %+v", m.errLog)
+		}
+		golden.RequireEqual(t, frame(m))
+	})
+	t.Run("find_results", func(t *testing.T) {
+		m, _ := findTree(t)
+		m = send(t, m, tea.KeyPressMsg{Code: tea.KeyF7, Mod: tea.ModAlt})
+		m = typeText(t, m, "*.go")
+		m = send(t, m, press(tea.KeyEnter))
+		if !isSearch(m.leftPane.source) {
+			t.Fatalf("no results: log %+v", m.errLog)
+		}
+		m = send(t, m, press(tea.KeyDown))
+		m = send(t, m, press(tea.KeyDown))
+		golden.RequireEqual(t, frame(m))
+	})
 }
 
 // The screen never takes more than the terminal: not wider, not higher, whatever is open.

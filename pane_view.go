@@ -357,7 +357,7 @@ func nameCell(f file, width int, icons bool) string {
 // fitName is f's name as a pane shows it (see safeText), cut in the middle to width cells:
 // a symlink's ends in "@", as in ls -F, which is never cut off.
 func fitName(f file, width int) string {
-	name := safeText(f.Name)
+	name := safeText(f.shownName())
 	if f.Trash != nil && f.Trash.err != nil {
 		name = "!" + name // Its record is wrong: the status line says how
 	}

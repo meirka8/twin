@@ -75,13 +75,23 @@ func sameFile(src file, dst string) bool {
 }
 
 // planBatch sorts a copy/move batch into files that can go straight to destDir, files
-// that would overwrite something, and files that must be refused. It touches nothing. A
-// conflict carries the identity of what is at the destination, so that the batch replaces
+// that would overwrite something, and files that must be refused: "..", a file onto itself,
+// a folder into itself, and every file whose name another file of the batch has (search
+// results and the trash list such files), which would go to the same place. It touches
+// nothing. A conflict carries the identity of what is at the destination, so that the batch replaces
 // it only if it is still that file (see place).
 func planBatch(sources []file, destDir string) batchPlan {
 	var plan batchPlan
+	names := make(map[string]int, len(sources))
+	for _, src := range sources {
+		names[src.Name]++
+	}
 	for _, src := range sources {
 		dst := filepath.Join(destDir, src.Name)
+		if names[src.Name] > 1 { // Search results, the trash: both would go to the same place
+			plan.rejected = append(plan.rejected, errSameName(src.Name, names[src.Name]).Error())
+			continue
+		}
 		if err := checkTransfer(src, dst); err != nil {
 			plan.rejected = append(plan.rejected, err.Error())
 			continue
@@ -102,6 +112,11 @@ func planBatch(sources []file, destDir string) batchPlan {
 		plan.taken = takenNames(destDir, plan.conflicts)
 	}
 	return plan
+}
+
+// errSameName is why an item of a batch that n items go to under name is refused.
+func errSameName(name string, n int) error {
+	return fmt.Errorf("%s: %d items of the batch are called that, and would go to the same place; copy them one at a time", name, n)
 }
 
 // existingFile describes the entry at path, as statx found it, for the conflict dialog:

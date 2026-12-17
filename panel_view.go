@@ -103,7 +103,7 @@ func (m model) panelHeader(inner int, position []span) borderText {
 	}
 	name := ""
 	if pn.key.ok {
-		name = pn.file.Name
+		name = pn.file.shownName() // A search result: its path below the search's folder
 		if pn.file.IsParent {
 			name = ".."
 		}
@@ -157,6 +157,6 @@ func (m model) panelFooter(inner int) borderText {
 	if budget < minBorderTitle {
 		return borderText{}
 	}
-	path, _ := breadcrumb(p.path, home, budget)
+	path, _ := p.breadcrumb(home, budget) // A search's pattern stays whole
 	return borderText{title: []span{{arrow + path, m.styles.borderNote}}}
 }

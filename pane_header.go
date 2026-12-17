@@ -171,7 +171,7 @@ func (p pane) keepsWithTabs(t, plain borderText, l listing) bool {
 	if !isLocal(p.source) {
 		home = ""
 	}
-	full, _ := breadcrumb(p.path, home, math.MaxInt)
+	full, _ := p.breadcrumb(home, math.MaxInt)
 	leaf := full[strings.LastIndex(full, "/")+1:]
 	return !strings.HasPrefix(path, "…") && strings.HasSuffix(path, "/"+leaf)
 }
@@ -221,7 +221,7 @@ func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 		if budget < 1 {
 			continue
 		}
-		if path, ok := breadcrumb(p.path, home, budget); ok || v.cut && budget >= minHeaderPath {
+		if path, ok := p.breadcrumb(home, budget); ok || v.cut && budget >= minHeaderPath {
 			title := []span{{path, pathStyle}}
 			if len(v.git) > 0 {
 				title[0].text += " " // With the separator's own space, two
@@ -233,10 +233,10 @@ func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 	// No room for the branch: the path alone, cut further, without the line before it when
 	// the pane is too narrow even for that.
 	if budget := inner - borderDecor - 1; budget >= minBorderTitle {
-		path, _ := breadcrumb(p.path, home, budget)
+		path, _ := p.breadcrumb(home, budget)
 		return borderText{title: []span{{path, pathStyle}}}
 	}
-	path, _ := breadcrumb(p.path, home, inner)
+	path, _ := p.breadcrumb(home, inner)
 	return borderText{title: []span{{path, pathStyle}}, bare: true}
 }
 
@@ -332,6 +332,9 @@ func (p pane) footer(st *styles, inner int) borderText {
 	if p.totalCount > p.itemCount { // Some are hidden
 		items = []span{{fmt.Sprintf("%d of %s", p.itemCount, plural(p.totalCount, "item")), st.borderNote}}
 	}
+	if s, ok := p.source.(*searchSource); ok {
+		items = []span{{s.status(p.itemCount, p.totalCount), st.borderNote}}
+	}
 	withSize := append(sel, size...)
 	for _, t := range []borderText{
 		{title: withSize, note: items, sep: " "},
@@ -419,4 +422,22 @@ func firstLetter(name string) string {
 		return cs[0].text + cs[1].text
 	}
 	return cs[0].text
+}
+
+// breadcrumb is breadcrumb of the pane's path. At the top of search results, only the
+// folder searched is a path whose folders shrink: what was looked for (which may hold a
+// "/") stays whole after it, until the whole is cut at its start.
+func (p pane) breadcrumb(home string, width int) (string, bool) {
+	s, ok := p.source.(*searchSource)
+	if !ok || p.path != s.top {
+		return breadcrumb(p.path, home, width)
+	}
+	what := safeText(s.what)
+	if w := ansi.StringWidth(what); width > w {
+		if folder, ok := breadcrumb(s.folder, "", width-w); ok {
+			return folder + what, true
+		}
+	}
+	full := safeText(s.folder) + what
+	return truncateStart(full, max(width, 0)), ansi.StringWidth(full) <= width
 }

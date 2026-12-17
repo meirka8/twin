@@ -96,7 +96,7 @@ func sortFiles(files []file, spec sortSpec) []file {
 	items := make([]item, len(files))
 	for i := range files {
 		f := &files[i]
-		it := item{group: 2, name: keyOf(f.Name)}
+		it := item{group: 2, name: keyOf(f.shownName())} // A search result by its path
 		switch {
 		case f.IsParent:
 			it.group = 0
@@ -393,9 +393,9 @@ func (p pane) hider() func(f file) hideCause {
 		switch {
 		case f.IsParent:
 			return shown
-		case hideDot && strings.HasPrefix(f.Name, "."):
+		case hideDot && f.dotted():
 			return hiddenDotfile
-		case q != "" && !fm.match(f.Name):
+		case q != "" && !fm.match(f.shownName()): // A search result by its path
 			return hiddenByFilter
 		}
 		return shown
@@ -550,7 +550,7 @@ func (p pane) hiddenFocus(path string) string {
 	if c == shown {
 		return ""
 	}
-	return fmt.Sprintf("%s is there, hidden %s", safeText(p.all[i].Name), hiddenWhy(map[hideCause]bool{c: true}))
+	return fmt.Sprintf("%s is there, hidden %s", safeText(p.all[i].shownName()), hiddenWhy(map[hideCause]bool{c: true}))
 }
 
 // leftOut is the notice that the selected entries the pane does not show are left out of
