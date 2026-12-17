@@ -40,6 +40,23 @@ type config struct {
 	Menu []menuEntry `toml:"menu"`
 	// History sets where the favorites' Recent section comes from; see history.go.
 	History historyConfig `toml:"history"`
+	// Preview sets what the viewer (F3) and quick view do with a file; see preview.go.
+	Preview previewConfig `toml:"preview"`
+}
+
+// previewConfig is the [preview] section.
+type previewConfig struct {
+	// Syntax highlights source code and config files (JSON is laid out either way). nil is
+	// true. See preview_text.go.
+	Syntax *bool `toml:"syntax"`
+	// Markdown renders Markdown files; without it they are highlighted as source. nil is
+	// true. See preview_markdown.go.
+	Markdown *bool `toml:"markdown"`
+}
+
+// options are the preview options the section sets.
+func (c previewConfig) options() previewOptions {
+	return previewOptions{noSyntax: c.Syntax != nil && !*c.Syntax, noMarkdown: c.Markdown != nil && !*c.Markdown}
 }
 
 // copyConfig is the [copy] section. A job takes it when it is made, so a change applies to

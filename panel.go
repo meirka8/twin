@@ -56,6 +56,10 @@ type panelKey struct {
 	size   int64
 	ok     bool // There is an entry under the cursor
 	hex    bool // Quick view in hex (sidePanel.hex)
+	// Quick view's text options (sidePanel.raw and noWrap, and the config's [preview]), so
+	// that a change reads it again; noWrap only while the document shown was made for the
+	// size (sized), since other documents are only fitted to the width again.
+	text previewOptions
 	// Quick view's text area, compared only while the document shown was made for its size
 	// (sidePanel.sized; see sameAs): then a new size reads it again.
 	width, height int
@@ -70,6 +74,7 @@ type panelKey struct {
 func (k panelKey) sameAs(o panelKey, sized bool) bool {
 	if !sized {
 		k.width, k.height, o.width, o.height = 0, 0, 0, 0
+		k.text.noWrap, o.text.noWrap = false, false
 	}
 	return k == o
 }
@@ -79,6 +84,8 @@ type sidePanel struct {
 	mode    panelMode
 	focused bool     // Tab gave it the keyboard: it scrolls; see panelKeyPress
 	hex     bool     // Quick view shows files in hex (h while focused; see viewerKeys)
+	raw     bool     // Quick view shows files as plain text (r while focused)
+	noWrap  bool     // Quick view cuts long lines at the edge (w while focused)
 	sized   bool     // The document shown was made for the text area's size (previewDoc.sized)
 	want    panelKey // What the cursor is on, as syncPanel last saw it
 	seq     int      // Number of the last read asked for; see panelReadMsg
@@ -125,8 +132,15 @@ func (m *model) panelWant() panelKey {
 		if spec, why := diffSpecFor(p, f); m.panel.diff && why == "" {
 			k.diff, k.gitSeq = spec, p.gitSeq
 		}
+		k.text = m.textOptions(m.panel.raw, m.panel.noWrap)
 	}
 	return k
+}
+
+// textOptions are the options of a text document, raw and noWrap with the config's.
+func (m *model) textOptions(raw, noWrap bool) previewOptions {
+	cfg := m.cfg.Preview.options()
+	return previewOptions{raw: raw, noWrap: noWrap, noSyntax: cfg.noSyntax, noMarkdown: cfg.noMarkdown}
 }
 
 // syncPanel runs after every message (see Update): when the cursor is on something else
@@ -172,7 +186,14 @@ func (m *model) panelTextWidth() int {
 // wrapped returns pn with quick view's text wrapped to width, wrapping it only if it is not
 // already (see previewModal.wrapped).
 func (pn sidePanel) wrapped(width int) sidePanel {
-	if pn.lines == nil || pn.wrapWidth != width {
+	switch {
+	case pn.lines != nil && pn.wrapWidth == width:
+	case pn.noWrap:
+		pn.lines, pn.wrapWidth = strings.Split(pn.quick, "\n"), width
+		for i, l := range pn.lines {
+			pn.lines[i] = cutLine(l, width)
+		}
+	default:
 		pn.lines, pn.wrapWidth = calculateWrappedLines(pn.quick, width), width
 	}
 	return pn
@@ -206,6 +227,8 @@ func (m *model) quickRequest(f file) previewRequest {
 	if want := m.panelWant(); m.panel.diff && want.path == f.Path {
 		req.opts.diff = want.diff
 	}
+	t := m.textOptions(m.panel.raw, m.panel.noWrap)
+	req.opts.raw, req.opts.noWrap, req.opts.noSyntax, req.opts.noMarkdown = t.raw, t.noWrap, t.noSyntax, t.noMarkdown
 	return m.folderOptions(p, req)
 }
 
@@ -345,6 +368,20 @@ func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "d":
 		return m.togglePanelDiff(msg)
+	case "r":
+		if pn.mode != panelQuick {
+			cmd, _ := m.runKey(msg)
+			return cmd
+		}
+		pn.raw = !pn.raw // syncPanel reads it again
+		return nil
+	case "w":
+		if pn.mode != panelQuick {
+			cmd, _ := m.runKey(msg)
+			return cmd
+		}
+		pn.noWrap, pn.lines = !pn.noWrap, nil // Fitted again; a document laid out for the wrap is read again (sameAs)
+		return nil
 	default:
 		cmd, _ := m.runKey(msg)
 		return cmd

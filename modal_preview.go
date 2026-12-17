@@ -16,10 +16,16 @@ import (
 // its lines are fetched a page at a time as the view reaches them, and a line not fetched
 // yet is drawn empty. The viewer's own keys are in viewerKeys.
 type previewModal struct {
-	source  Source
-	path    string   // File shown, of source
-	file    file     // It, as listed
-	hex     bool     // Shown in hex (h, F4; see viewerKeys)
+	source Source
+	path   string      // File shown, of source
+	file   file        // It, as listed
+	hex    bool        // Shown in hex (h, F4; see viewerKeys)
+	raw    bool        // r: the file as plain text (previewOptions.raw)
+	noWrap bool        // w: long lines cut at the edge (previewOptions.noWrap)
+	kind   previewKind // The document's kind
+	// filled says the content came from the cache when the request started: the request's
+	// first stage, plainer, is not shown over it, only its last (see applyViewer).
+	filled  bool
 	seq     int      // Its request (model.viewSeq); a previewDoneMsg of another is stale
 	content []string // The document's lines as the viewer shows them (viewerLines); nil until it comes
 	scrollY int      // First line shown
@@ -55,6 +61,22 @@ var viewerKeys = []viewerKey{
 		applies: func(_ *model, p previewModal) bool { return !p.file.IsDir }},
 	{keys: "d", short: "Git diff", help: "The git diff of a changed file in place of its content, and back",
 		applies: func(m *model, p previewModal) bool { return p.diff.mode != diffNone || p.canDiff(m) }},
+	{keys: "r", short: "Raw", help: "Raw text, or rendered again: highlighting, laid-out JSON, Markdown",
+		applies: func(_ *model, p previewModal) bool { return p.textLike() }},
+	{keys: "w", short: "Wrap", help: "Cut long lines at the edge, or wrap them again",
+		applies: func(_ *model, p previewModal) bool { return p.textLike() }},
+}
+
+// textLike reports whether p shows a document of text, which r and w change.
+func (p previewModal) textLike() bool {
+	if p.hex || p.file.IsDir {
+		return false
+	}
+	switch p.kind {
+	case textKind, syntaxKind, markdownKind:
+		return true
+	}
+	return false
 }
 
 // viewerHint is the hint line of the viewer p of m: the keys that apply to it, then Esc.
@@ -73,21 +95,33 @@ func viewerHint(m *model, p previewModal) string {
 // pageLines is how many lines of a paged document the viewer fetches at a time.
 const pageLines = 512
 
-// wrapped returns p with its content wrapped to width (cut, when fixedWidth), only if it is
-// not already. Wrapping happens where the modal's state changes (a key, the content
+// wrapped returns p with its content wrapped to width (cut, when fixedWidth or noWrap), only
+// if it is not already. Wrapping happens where the modal's state changes (a key, the content
 // arriving, a resize), never in paneView, which cannot keep the result.
 func (p previewModal) wrapped(width int) previewModal {
 	switch {
 	case p.pager != nil || p.lines != nil && p.wrapWidth == width:
-	case p.fixedWidth:
+	case p.fixedWidth || p.noWrap:
 		p.lines, p.wrapWidth = make([]string, len(p.content)), width
 		for i, l := range p.content {
-			p.lines[i] = ansi.Truncate(l, width, "")
+			p.lines[i] = cutLine(l, width)
 		}
 	default:
 		p.lines, p.wrapWidth = calculateWrappedLines(strings.Join(p.content, "\n"), width), width
 	}
 	return p
+}
+
+// cutLine is line, an SGR line, cut to width cells; an SGR it keeps is ended.
+func cutLine(line string, width int) string {
+	if ansi.StringWidth(line) <= width {
+		return line
+	}
+	cut := ansi.Truncate(line, max(width, 0), "")
+	if strings.IndexByte(cut, 0x1b) >= 0 && !strings.HasSuffix(cut, sgrReset) {
+		cut += sgrReset
+	}
+	return cut
 }
 
 // lineCount is how many lines the viewer can scroll through.
@@ -190,6 +224,21 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 		}
 	case "d":
 		return p.toggleDiff(m)
+	case "r":
+		if p.textLike() {
+			p.raw = !p.raw
+			return p.reread(m)
+		}
+	case "w":
+		if p.textLike() {
+			p.noWrap = !p.noWrap
+			if p.kind == markdownKind { // Laid out for the wrap
+				return p.reread(m)
+			}
+			p.lines = nil
+			p = p.wrapped(width) // Fitted again: the document stays
+			maxScroll = max(p.lineCount()-height, 0)
+		}
 	}
 	p.scrollY = max(min(p.scrollY, maxScroll), 0)
 	return p.fetchShown(m, height)
@@ -248,6 +297,9 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 	st := m.styles
 	req := previewRequest{source: p.source, file: p.file, width: width, height: height, styles: &st, styleGen: m.styleGen}
 	req.opts.hex, req.opts.diff = p.hex, p.diff
+	req.opts.raw, req.opts.noWrap = p.raw, p.noWrap
+	cfg := m.cfg.Preview.options()
+	req.opts.noSyntax, req.opts.noMarkdown = cfg.noSyntax, cfg.noMarkdown
 	req = m.folderOptions(m.activePane(), req)
 	p = p.reset()
 	p.seq, p.docWidth = m.viewSeq, width
@@ -255,6 +307,7 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 	if doc, ok := m.previews.lookup(req); ok {
 		var fetch tea.Cmd
 		p, fetch = p.withDoc(m, doc, p.file)
+		p.filled = true
 		return p, tea.Batch(fetch, cmd)
 	}
 	return p, cmd
@@ -263,7 +316,7 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 // reset is p without its document: what a new request (a toggle, a new size) clears. The
 // file, the toggles and the scroll stay.
 func (p previewModal) reset() previewModal {
-	p.content, p.lines, p.wrapWidth, p.fixedWidth = nil, nil, 0, false
+	p.content, p.lines, p.wrapWidth, p.fixedWidth, p.kind, p.filled = nil, nil, 0, false, "", false
 	p.pager, p.total, p.pages, p.asking = nil, 0, nil, -1
 	return p
 }
@@ -287,7 +340,7 @@ func (m *model) refitViewers() tea.Cmd {
 func (p previewModal) withDoc(m *model, doc previewDoc, f file) (previewModal, tea.Cmd) {
 	width, height := previewArea(m)
 	p = p.reset()
-	p.content, p.fixedWidth = viewerLines(doc, f), doc.kind == hexKind
+	p.content, p.fixedWidth, p.kind = viewerLines(doc, f), doc.kind == hexKind, doc.kind
 	if doc.pager != nil {
 		p.pager, p.total, p.pages = doc.pager, doc.pager.lines(), map[int][]string{}
 	}
@@ -308,6 +361,9 @@ func (msg previewDoneMsg) applyViewer(m *model) tea.Cmd {
 		if msg.err != nil && !msg.kept {
 			m.setModal(i, nil) // Nothing to show
 			return m.reportError(fmt.Errorf("could not read file: %w", msg.err))
+		}
+		if p.filled && msg.err == nil && msg.next != nil {
+			return msg.next // The cache's document stays until the last stage
 		}
 		p, fetch := p.withDoc(m, msg.doc, msg.file)
 		m.setModal(i, p)

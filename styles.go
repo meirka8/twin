@@ -96,6 +96,13 @@ type styles struct {
 	barDone   lipgloss.Style
 	barLeft   lipgloss.Style
 
+	// The preview's highlighted text (preview_text.go), by syntaxClass, and the colours of
+	// its Markdown (preview_markdown.go). plain says there is no colour: the preview then
+	// highlights nothing and draws Markdown without colour.
+	syntax   [syntaxClasses]lipgloss.Style
+	markdown markdownColors
+	plain    bool
+
 	// ls gives names their LS_COLORS styles instead of their kind's colour, with [theme]
 	// ls_colors on; nil otherwise, and always without colour (see restyle).
 	ls *lsColors
@@ -216,7 +223,45 @@ func newStyles(p palette, plain bool) styles {
 	s.jobStates[jobFailed] = s.jobStates[jobFailed].Bold(true)
 	s.barDone = s.barDone.Foreground(p.Accent)
 	s.barLeft = s.barLeft.Foreground(p.Muted)
+
+	n := lipgloss.NewStyle
+	s.syntax = [syntaxClasses]lipgloss.Style{
+		syntaxKeyword: n().Foreground(p.Accent), syntaxType: n().Foreground(p.Symlink),
+		syntaxName: n().Foreground(p.Info), syntaxString: n().Foreground(p.Success),
+		syntaxNumber: n().Foreground(p.Warning), syntaxComment: n().Foreground(p.Muted).Italic(true),
+		syntaxMeta: n().Foreground(p.Warning), syntaxInserted: n().Foreground(p.Success),
+		syntaxDeleted: n().Foreground(p.Error), syntaxHeading: n().Foreground(p.Accent).Bold(true),
+		syntaxError: n().Foreground(p.Error).Underline(true),
+	}
+	s.markdown = markdownColors{heading: p.Accent, link: p.Info, linkText: p.Accent, code: p.Success,
+		quote: p.Subtle, rule: p.Muted, image: p.Muted}
 	return s
+}
+
+// syntaxClass is what a token of highlighted text is, as far as its colour goes: chroma's
+// token types come down to these (syntaxClassOf), each a token of the palette.
+type syntaxClass int8
+
+const (
+	syntaxText     syntaxClass = iota // Not coloured: names, operators, punctuation
+	syntaxKeyword                     // Keywords, and the tags of HTML and XML
+	syntaxType                        // Type keywords: int, string
+	syntaxName                        // A function, a class, a builtin, an attribute
+	syntaxString                      // String literals
+	syntaxNumber                      // Number literals and other literals
+	syntaxComment                     // Comments
+	syntaxMeta                        // Preprocessor lines, decorators
+	syntaxInserted                    // A diff's added lines
+	syntaxDeleted                     // A diff's removed lines
+	syntaxHeading                     // A diff's headings
+	syntaxError                       // What the lexer could not read
+	syntaxClasses
+)
+
+// markdownColors are the palette's colours of a rendered Markdown document; nil, the
+// terminal's own.
+type markdownColors struct {
+	heading, link, linkText, code, quote, rule, image color.Color
 }
 
 // plainStyles are the styles without colour. The cursor is reverse video, faint in the
@@ -262,6 +307,7 @@ func plainStyles() styles {
 	s.jobStates[jobPaused] = s.jobStates[jobPaused].Bold(true)
 	s.jobStates[jobFailed] = s.jobStates[jobFailed].Bold(true)
 	s.barDone = s.barDone.Bold(true)
+	s.plain = true
 	return s
 }
 

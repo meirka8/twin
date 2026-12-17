@@ -495,7 +495,7 @@ func TestHexViewerRefits(t *testing.T) {
 func TestViewerHint(t *testing.T) {
 	m := fixtureModel(t)
 	m = send(t, cursorTo(t, m, "notes.txt"), press(tea.KeyF3))
-	if got := ansi.Strip(m.statusBarView()); !strings.Contains(got, "[h] Hex  [Esc] Close") {
+	if got := ansi.Strip(m.statusBarView()); !strings.Contains(got, "[h] Hex  [r] Raw  [w] Wrap  [Esc] Close") {
 		t.Fatalf("hint %q", got)
 	}
 	m.toast = "something failed"
