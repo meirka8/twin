@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
+	"golang.org/x/sys/unix"
 )
 
 // state is what Twin remembers between sessions. Unlike the config, Twin writes it itself.
@@ -22,6 +24,9 @@ type state struct {
 	// list is saved as one, so that removing every favorite sticks.
 	Favorites []string `json:"favorites"`
 	RightDir  string   `json:"right_dir,omitempty"` // Where the right pane was; it reopens there
+	// Frecency counts the visits to each local directory, for the favorites' Recent section
+	// (see history.go). Saves add a session's visits to it (mergeState), never replace it.
+	Frecency map[string]frecencyEntry `json:"frecency,omitempty"`
 }
 
 // statePath returns $XDG_STATE_HOME/twin/state.json, or ~/.local/state/twin/state.json.
@@ -76,6 +81,11 @@ func updateState(path string, seq int, change func(st *state, written int)) erro
 	if seq <= stateSaves.last[path] {
 		return nil
 	}
+	unlock, err := lockState(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	st, err := readState(path)
 	if err != nil {
 		return fmt.Errorf("%w; not saved over it", err)
@@ -86,6 +96,53 @@ func updateState(path string, seq int, change func(st *state, written int)) erro
 	}
 	stateSaves.last[path] = seq
 	return nil
+}
+
+// mergeState applies change to the state file at path, as updateState does, but whatever
+// saves were written before: change must only add to the file (visits to the frecency) or
+// take out of it, so that the order of two such saves does not matter, and none is dropped.
+func mergeState(path string, change func(st *state)) error {
+	stateSaves.Lock()
+	defer stateSaves.Unlock()
+	unlock, err := lockState(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st, err := readState(path)
+	if err != nil {
+		return fmt.Errorf("%w; not saved over it", err)
+	}
+	change(&st)
+	return writeState(path, st)
+}
+
+// lockState takes an exclusive flock on path's lock file (state.json.lock, beside it) and
+// returns what releases it. Other Twins take it around the same read, change and write, so
+// that a save from one never lands between another's read and write and is lost: with the
+// visits saved every few seconds, that would otherwise be frequent. stateSaves orders the
+// saves within this Twin; the lock, the Twins on one machine. The lock file is left in
+// place, empty: removing it would let two Twins lock two different files.
+func lockState(path string) (unlock func(), err error) {
+	lockPath := path + ".lock"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	for {
+		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	return func() { f.Close() }, nil // Closing the file releases the lock
 }
 
 // writeState writes st to path through a temporary file, so that the file is never left
@@ -153,8 +210,8 @@ func (m *model) setFavorites(favs []string) tea.Cmd {
 }
 
 // saveOnExit saves the state of the model Twin ended with, final, as the program's Run
-// returned it: the right pane's directory, and the favorites if their last save has not
-// been written. Once it has, they stay as they are in the file, which another Twin may have
+// returned it: the right pane's directory, the visits not saved yet (see frecencyState),
+// and the favorites if their last save has not been written. Once it has, they stay as they are in the file, which another Twin may have
 // changed since. A directory of another source than the local filesystem is not saved,
 // since a new session starts on the local one.
 func saveOnExit(final tea.Model) error {
@@ -168,6 +225,12 @@ func saveOnExit(final tea.Model) error {
 		}
 		if m.favoritesSave > written {
 			st.Favorites = slices.Clone(m.favorites)
+		}
+		if len(m.frecency.pending) > 0 {
+			st.Frecency = addVisits(st.Frecency, m.frecency.pending, m.now())
+		}
+		for dir := range m.frecency.forgotten {
+			delete(st.Frecency, dir)
 		}
 	})
 }

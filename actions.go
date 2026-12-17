@@ -65,10 +65,13 @@ func defaultActions() []action {
 		{name: "invert_selection", title: "Invert Selection", help: "Invert the selection of the files shown; folders keep theirs", group: groupFiles, keys: []string{"*"}, run: (*model).invertSelection},
 		{name: "select_extension", title: "Select by Extension", help: "Select the files shown with the extension of the file under the cursor", group: groupFiles, enabled: onFile, needs: "a file under the cursor", run: (*model).selectByExtension},
 		{name: "select_same", title: "Select Same as Other Pane", help: "Select the entries shown whose names the other pane has too", group: groupFiles, run: (*model).selectSameAsOther},
-		{name: "favorites", title: "Favorites", help: "Favorites and drives", group: groupPlaces, keys: []string{"alt+f"}, run: (*model).openFavorites},
+		{name: "favorites", title: "Favorites", help: "Favorites, drives and the directories visited most", group: groupPlaces, keys: []string{"alt+f", "ctrl+\\"}, run: (*model).openFavorites},
 		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", group: groupPlaces, keys: []string{"alt+a"}, run: (*model).addFavorite},
 		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", group: groupPanes, keys: []string{"alt+i"}, run: (*model).syncPanes},
 		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", group: groupPanes, keys: []string{"alt+o"}, enabled: onDirectory, needs: "a directory under the cursor", run: (*model).openInOther},
+		{name: "back", title: "Back", help: "Go back to the directory the active pane was in before", group: groupPanes, keys: []string{"alt+left", "alt+y"}, enabled: canGoBack, needs: "an earlier directory in the pane's history", run: (*model).goBack},
+		{name: "forward", title: "Forward", help: "Go forward again, after Back", group: groupPanes, keys: []string{"alt+right", "alt+u"}, enabled: canGoForward, needs: "a later directory in the pane's history", run: (*model).goForward},
+		{name: "history", title: "History", help: "The active pane's directory history, newest first: go to any of them", group: groupPanes, keys: []string{"alt+h"}, enabled: hasHistory, needs: "a directory in the pane's history", run: (*model).openHistory},
 		{name: "jobs", title: "Jobs", help: "Jobs panel: progress; pause, resume or cancel a job, read its errors", group: groupTwin, keys: []string{"alt+j"}, run: opens(jobsModal{})},
 		{name: "error_log", title: "Log", help: "Error log", group: groupTwin, keys: []string{"alt+l"}, run: opens(logModal{})},
 		{name: "listing_mode", title: "Brief/Full", help: "Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns)", group: groupPanes, keys: []string{"alt+t"}, run: (*model).toggleListingMode},
@@ -387,7 +390,7 @@ func (m *model) openPalette() tea.Cmd {
 // openFavorites opens the favorites and reads the drives again, so that one plugged in
 // since the last time is there.
 func (m *model) openFavorites() tea.Cmd {
-	m.openModal(favoritesModal{})
+	m.openModal(favoritesModal{recent: recentDirs(m)})
 	return refreshDrivesCmd()
 }
 

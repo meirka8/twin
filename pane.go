@@ -71,6 +71,8 @@ type pane struct {
 	// back is the local directory the pane was in when it entered a nestedSource (the
 	// trash), where leaving it takes the pane; "" for the home directory.
 	back string
+	// history is the pane's Back and Forward list; see history.go.
+	history dirHistory
 }
 
 // newPane returns an empty pane on dir of src; loadDirectoryCmd fills it.
@@ -121,6 +123,11 @@ type directoryLoadedMsg struct {
 	free      int64    // Bytes free on path's filesystem, if freeKnown
 	freeKnown bool     // The source is a spaceReporter and said
 	keepGit   bool     // A reload that uses the cached git status; see watchDueMsg
+	// From historyCmd: histMove says the listing is of history entry histIndex, which the pane
+	// moves to rather than pushing; histGone are the entries skipped on the way, being gone.
+	histMove  bool
+	histIndex int
+	histGone  []string
 }
 
 // apply installs the listing in its pane if it is the last one the pane asked for, or a
@@ -145,8 +152,16 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 		}
 		dir := p.path // Where the selection was, before the listing may move the pane
 		reload := msg.source == p.source && msg.path == p.path
+		from, first, focus := p.source, p.shownSeq < 0, ""
+		if f, ok := p.cursorFile(); ok && !f.IsParent {
+			focus = f.Name
+		}
 		shown, deselected, replaced := p.applyListing(msg)
+		if !shown && latest {
+			p.history = p.history.without(msg.histGone) // Back found nothing left; see historyCmd
+		}
 		if shown {
+			cmds = append(cmds, m.recordVisit(p, msg, from, dir, focus, first))
 			p.shownSeq = msg.seq
 			cmds = append(cmds, m.gitCmd(p, reload && !msg.keepGit))
 			installed = true

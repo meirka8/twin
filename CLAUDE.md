@@ -169,7 +169,7 @@ responsibility rather than by feature:
   "apply to all" box on Tab; it runs the copy/move batch. A decided item is a `transferItem`
   with the new destination name when renamed and the `ifOlder` flag; `batchPlan.taken` holds
   the destination's names at plan time, so an automatic name avoids them and the batch;
-  `checkFileName` validates a typed name), `modal_favorites.go`, `modal_log.go`,
+  `checkFileName` validates a typed name), `modal_favorites.go` (`favoritesModal` also lists the Recent directories, a snapshot ranked when it opens so the order holds while it is open; `d` there calls `m.forget`), `modal_history.go` (the Alt+H list; Enter moves through `dirHistory.moveTo`, leaving the history as it is), `modal_log.go`,
   `modal_jobs.go` (the jobs panel: `jobsModal`; `cancelJob` asks the manager's `cancelWaiting`, which decides under the lock whether a job has a place yet, so a waiting job is cancelled at once and a running one after a y/n),
   `modal_palette.go` (the command palette: fuzzy match over title, name and help with
   `sahilm/fuzzy`; Enter on a disabled action shows its `needs`), `modal_help.go` (the help
@@ -340,7 +340,21 @@ responsibility rather than by feature:
   start, `stateUnread`, when they are the defaults); `main` calls `saveOnExit` for the right
   pane's directory, including on SIGHUP, and the favorites only if their last save
   (`favoritesSave`) was never written. `startDir` falls back to the working directory when the saved one is
-  gone.
+  gone. `mergeState` is `updateState` for a change that only adds to the file or takes out of
+  it (visits, forgetting), so saves in any order lose none. Both take `lockState`, an `flock` on
+  `state.json.lock` beside the file, around read → write, so two Twins never lose each other's
+  save; the lock file stays in place, empty.
+- `history.go` — directory history and frecency. `dirHistory` is a pane's back/forward list (100
+  entries, local directories only, each with the cursor's entry); `directoryLoadedMsg.apply`
+  calls `recordVisit`, the one place every way of moving is recorded, and Back/Forward/the history
+  list move along it without pushing (`historyCmd`, which drops a gone directory with a notice).
+  `frecencyState` on the model holds the visits not saved yet (`pending`) and the `forgotten`
+  directories; `addVisits` and `frecencyScore` (zoxide-like aging) rank them, `pruneFrecency` caps
+  the map, `recentDirs` gives the favorites' Recent. Visits are saved by `scheduleFrecencySave`
+  a few seconds after the first one, through `mergeState`; `m.forget` removes a directory and
+  keeps it out of every later merge until visited again. `[history] zoxide` (`historyConfig`)
+  makes `importZoxide` read `zoxide query -ls` through the stubbable `runZoxide` (2 s timeout);
+  those directories are only seeds for the ranking, never saved.
 - `view_jobs.go` — the job strip between the panes and the status bar: `jobGlyphs` (the Unicode set and
   the ASCII one for `env.asciiOnly`, which also holds the text parts like arrows), one line per job
   or one summary line (`maxStripJobs`, `minPaneWithStrip`), progress bars, rate and ETA formatting.
