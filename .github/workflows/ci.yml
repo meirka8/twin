@@ -50,16 +50,21 @@ jobs:
         run: |
           sudo mkdir -p /mnt/twin-xdev
           sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/twin-xdev
+      - name: Install the shells the quoting is checked against
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh fish ksh mksh
       - name: go test
         shell: bash # Runs with pipefail, so a failing test fails the step despite tee
         env:
           TWIN_XDEV_DIR: /mnt/twin-xdev
+          TWIN_SHELLS_REQUIRED: "1" # TestQuoteRoundTripRealShells fails if sh, dash, bash, zsh, fish, ksh or mksh is missing
         run: go test -race -count=1 -v ./... | tee "$RUNNER_TEMP/test.log"
-      - name: Check the cross-device tests ran
+      - name: Check the cross-device and shell tests ran
         run: |
-          for test in TestMoveAcrossRealDevices TestTrashAcrossRealDevices TestTrashKeyAcrossRealDevices; do
+          for test in TestMoveAcrossRealDevices TestTrashAcrossRealDevices TestTrashKeyAcrossRealDevices TestQuoteRoundTripRealShells; do
             if ! grep -q -- "--- PASS: $test " "$RUNNER_TEMP/test.log"; then
-              echo "::error::$test was skipped: TWIN_XDEV_DIR is not on another filesystem, or has no usable trash"
+              echo "::error::$test did not pass (for the cross-device tests: TWIN_XDEV_DIR is not on another filesystem, or has no usable trash)"
               exit 1
             fi
           done
