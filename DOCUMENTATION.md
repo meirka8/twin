@@ -170,6 +170,11 @@ action as in the last column.
 | | | Delete everything in the trash for good, after asking | `empty_trash` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
 | `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
+| `+` | | Select the files shown that match a pattern like *.go (folders: end it with /) | `select_group` |
+| `-` | | Deselect the files shown that match a pattern like *.go (folders: end it with /) | `unselect_group` |
+| `*` | | Invert the selection of the files shown; folders keep theirs | `invert_selection` |
+| | | Select the files shown with the extension of the file under the cursor | `select_extension` |
+| | | Select the entries shown whose names the other pane has too | `select_same` |
 | `Alt+F` | | Favorites and drives | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
@@ -216,7 +221,8 @@ Terminal opens its own help); the command palette lists Help too.
 | `PgUp` `PgDn` | Move the cursor by the entries a pane shows: a page (all visible columns in Brief mode) |
 | `Home` `End` | First or last entry |
 | `Enter` | Enter a directory, or open a file with `xdg-open`. On `..`, go up with the cursor on the directory you came from |
-| any letter, digit or symbol, in any script | Quick search |
+| `Shift+↑` `Shift+↓` | Select a range: each press selects the entry under the cursor and moves on. If that entry is already selected, the range deselects instead. `..` is skipped; any other key ends the range |
+| any letter, digit or symbol, in any script | Quick search. `+` `-` `*` (the keypad ones too) are commands while the quick search is empty: see [Selecting](#selecting) |
 | `Esc` | Clear the quick search |
 
 ### Quick search
@@ -227,6 +233,34 @@ query as if typed. The cursor jumps to the first entry whose name starts with th
 ignoring case; if there is none, to the first entry that contains the query's characters in
 order (`cmg` finds `commands.go`). Backspace deletes the last character of the query. Esc,
 ↑/↓, PgUp/PgDn and Enter clear the query.
+
+A key that types and also has an action (`+`, `-`, `*`, or one the config gave an action) runs
+the action only while the quick search is empty. With text in the search it types, so a search
+cannot start with such a character, though a paste can. The search ends when any action runs,
+and when the entry it found leaves the listing or the filter hides it.
+
+### Selecting
+
+Insert selects or deselects the entry under the cursor and moves down. These select many at
+once:
+
+- `+` (Select Group) and `-` (Unselect Group) ask for a pattern, starting with `*`. The pattern
+  is the [filter's](#filter): a glob such as `*.go`, or a part of the name, in any case. It
+  takes files only; end it with `/` to take folders only. An empty pattern cancels.
+- `*` (Invert Selection) inverts the selection of the files. Folders keep their state.
+- Shift+Up and Shift+Down select a range as the cursor moves. The first press decides: on an
+  entry that is already selected, the range deselects. `..` is skipped, and any other key ends
+  the range. A terminal that does not report Shift with the arrows (the Linux console) can use
+  Insert.
+- Select by Extension (palette only) selects the files shown with the extension of the file
+  under the cursor, in any case. On a file without an extension it selects the files without
+  one; a name that only starts with a dot counts as having none.
+- Select Same as Other Pane (palette only) selects the entries whose name and kind (file or
+  folder) the other pane lists anywhere in its listing.
+
+These act only on the entries the pane shows. An entry that the filter or the hidden-files
+toggle hides is never selected or deselected by them, and stays selected if it was (see
+[Selection and hidden entries](#selection-and-hidden-entries)). `..` is never selected.
 
 ### Sorting
 
@@ -722,11 +756,15 @@ verify = false                   # Read each copied file back and compare its sh
   and rarer ones such as `menu`, `printscreen` or `mediaplay`.
 - With Alt or Ctrl, write the Latin letter even if you type in another layout: Twin reads these
   shortcuts by the key's place on a US layout (see [Shortcuts](#shortcuts)).
-- Two kinds of keys stay with the pane and cannot run an action. These are the keys that move
-  around it (`up`, `down`, `pgup`, `pgdown`, `home`, `end`, `enter`, `esc`, `backspace`) and
-  the keys that type into the quick search: a character, Space, Shift and a letter, or a
-  keypad key that types a character, such as `plus`. With Alt or Ctrl they can run an action:
-  `ctrl+plus`.
+- The keys that move around the pane stay with it and cannot run an action: `up`, `down`,
+  `left`, `right`, `pgup`, `pgdown`, `home`, `end`, `enter`, `esc`, `backspace`, `shift+up` and
+  `shift+down`.
+- An action may have a key that types: a character such as `+`, `=` or `Q`, or `space`. It runs
+  only while the quick search is empty; once the search has text the key types into it. In a
+  dialog the key types too, so it never closes one. Give such keys to an action knowing that a
+  name cannot be searched for from its first character.
+- A keypad key, alone or with Shift (`plus`, `minus`, `mul`, `div`), reads as the character it
+  types, so `plus` is `+`. With Alt or Ctrl it stays a key of its own: `ctrl+plus`.
 - The key bar shows an action when it has a function key, F1 to F12, under the title of the action.
 - `[view] mode` is `"full"` (the default) or `"brief"`. A changed `mode` sets both panes to it;
   other edits to the file keep the mode Alt+T gave each pane.

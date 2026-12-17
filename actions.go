@@ -32,6 +32,7 @@ func (a action) do(m *model) tea.Cmd {
 	if !a.available(m) {
 		return nil
 	}
+	m.activePane().endTyping() // An action ends the quick search, so it never outlives its entry
 	return a.run(m)
 }
 
@@ -57,6 +58,11 @@ func defaultActions() []action {
 		{name: "empty_trash", title: "Empty Trash", help: "Delete everything in the trash for good, after asking", group: groupFiles, run: (*model).emptyTrash},
 		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", group: groupFiles, keys: []string{"alt+p"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).copyPath},
 		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", group: groupFiles, keys: []string{"insert"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).toggleSelection},
+		{name: "select_group", title: "Select Group", help: "Select the files shown that match a pattern like *.go (folders: end it with /)", group: groupFiles, keys: []string{"+"}, run: (*model).selectGroup},
+		{name: "unselect_group", title: "Unselect Group", help: "Deselect the files shown that match a pattern like *.go (folders: end it with /)", group: groupFiles, keys: []string{"-"}, run: (*model).unselectGroup},
+		{name: "invert_selection", title: "Invert Selection", help: "Invert the selection of the files shown; folders keep theirs", group: groupFiles, keys: []string{"*"}, run: (*model).invertSelection},
+		{name: "select_extension", title: "Select by Extension", help: "Select the files shown with the extension of the file under the cursor", group: groupFiles, enabled: onFile, needs: "a file under the cursor", run: (*model).selectByExtension},
+		{name: "select_same", title: "Select Same as Other Pane", help: "Select the entries shown whose names the other pane has too", group: groupFiles, run: (*model).selectSameAsOther},
 		{name: "favorites", title: "Favorites", help: "Favorites and drives", group: groupPlaces, keys: []string{"alt+f"}, run: (*model).openFavorites},
 		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", group: groupPlaces, keys: []string{"alt+a"}, run: (*model).addFavorite},
 		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", group: groupPanes, keys: []string{"alt+i"}, run: (*model).syncPanes},
@@ -143,10 +149,13 @@ func (a action) available(m *model) bool {
 	return a.enabled == nil || a.enabled(m)
 }
 
-// keyRuns reports whether key runs the action called name.
+// keyRuns reports whether key runs the action called name, for a modal to close on the key
+// that opened it. A key that types never does: in a modal it types, or keeps the modal's own
+// meaning, even when the config gave it to the action (palette = ["p"]).
 func (m *model) keyRuns(key tea.KeyPressMsg, name string) bool {
-	a, ok := m.keymap[key.String()]
-	return ok && a.name == name
+	k := key.String()
+	a, ok := m.keymap[k]
+	return ok && a.name == name && !typesText(k)
 }
 
 // searchKeys are keys that edit the quick search while it has text, as typing does, even
@@ -154,10 +163,13 @@ func (m *model) keyRuns(key tea.KeyPressMsg, name string) bool {
 var searchKeys = []string{"delete"}
 
 // runKey runs the action bound to key, if it is enabled; ok is false when no action is, or
-// when the key goes to the quick search (see searchKeys).
+// when the key goes to the quick search. A key that types (typesText: +, -, *, a letter
+// the config gave an action) runs its action only while the quick search is empty; once
+// the search has text, it types into it, as do the searchKeys.
 func (m *model) runKey(key tea.KeyPressMsg) (_ tea.Cmd, ok bool) {
-	a, ok := m.keymap[key.String()]
-	if !ok || (slices.Contains(searchKeys, key.String()) && m.activePane().search.Value() != "") {
+	k := key.String()
+	a, ok := m.keymap[k]
+	if !ok || (m.activePane().search.Value() != "" && (typesText(k) || slices.Contains(searchKeys, k))) {
 		return nil, false
 	}
 	return a.do(m), true

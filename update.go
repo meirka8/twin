@@ -131,5 +131,5 @@ func layoutKey(key tea.KeyPressMsg) tea.KeyPressMsg {
 	if key.Code <= unicode.MaxASCII {
 		key.BaseCode = 0
 	}
-	return key
+	return keypadKey(key) // A keypad key without its text types its character all the same
 }

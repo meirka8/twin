@@ -299,10 +299,12 @@ func TestPaneKeysAreTheOnesTheConfigCannotTake(t *testing.T) {
 		}
 		p.search.SetValue("a")
 		for _, code := range codes {
-			k := tea.KeyPressMsg{Code: code}
-			next, cmd := p.update(k)
-			if cmd != nil || next.cursor != p.cursor || next.viewportY != p.viewportY || next.search.Value() != p.search.Value() {
-				handled[k.String()] = true
+			for _, mod := range []tea.KeyMod{0, tea.ModShift} {
+				k := tea.KeyPressMsg{Code: code, Mod: mod}
+				next, cmd := p.update(k)
+				if cmd != nil || next.cursor != p.cursor || next.viewportY != p.viewportY || next.search.Value() != p.search.Value() || len(next.selected) != len(p.selected) {
+					handled[k.String()] = true
+				}
 			}
 		}
 	}

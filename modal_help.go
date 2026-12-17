@@ -17,21 +17,23 @@ type helpModal struct {
 
 // paneKeyHelp says what each of paneKeys does; a test checks that none is missing.
 var paneKeyHelp = map[string]string{
-	"up":        "Cursor up",
-	"down":      "Cursor down",
-	"left":      "Column left (Brief mode)",
-	"right":     "Column right (Brief mode)",
-	"pgup":      "Page up",
-	"pgdown":    "Page down",
-	"home":      "First entry",
-	"end":       "Last entry",
-	"enter":     "Enter the directory, or open the file with its default application",
-	"esc":       "Clear the quick search, else the filter",
-	"backspace": "Delete the last character of the quick search",
+	"up":         "Cursor up",
+	"down":       "Cursor down",
+	"left":       "Column left (Brief mode)",
+	"right":      "Column right (Brief mode)",
+	"pgup":       "Page up",
+	"pgdown":     "Page down",
+	"home":       "First entry",
+	"end":        "Last entry",
+	"enter":      "Enter the directory, or open the file with its default application",
+	"esc":        "Clear the quick search, else the filter",
+	"backspace":  "Delete the last character of the quick search",
+	"shift+up":   "Select upwards; deselect, if the first entry was selected",
+	"shift+down": "Select downwards; deselect, if the first entry was selected",
 }
 
 // typingHelp is the help line for typing in a pane, which has no key of its own.
-const typingHelp = "Quick search: typing jumps to the first name that matches, in any script"
+const typingHelp = "Quick search: typing jumps to the first name that matches, in any script; + - * select until the search has text"
 
 func (h helpModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	key, ok := msg.(tea.KeyPressMsg)

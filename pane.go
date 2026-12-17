@@ -46,6 +46,9 @@ type pane struct {
 	// directory was replaced). Copy, move and delete then refuse, rather than act on the
 	// entry under the cursor the user never chose; the next key in the pane clears it.
 	selectionLost bool
+	// ranging is what the Shift+Up / Shift+Down under way does to the entries it passes
+	// over; any other key ends it (see rangeStep in select.go).
+	ranging rangeMode
 
 	// What the header and the git column show (see pane_header.go), each from a command
 	// run after a listing. git is the status of the repository the directory is in, nil
@@ -276,6 +279,12 @@ func listDir(src Source, dir string, spec sortSpec) (files []file, listed bool, 
 // another file. replaced reports it.
 func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected int, replaced bool) {
 	focus := msg.focusPath
+	at, _ := p.cursorFile()
+	defer func() {
+		if installed {
+			p.keepSearch(at.Path) // A search for an entry no longer under the cursor ends
+		}
+	}()
 	replaced = msg.source == p.source && msg.path == p.path && msg.listed &&
 		msg.dirID.known() && p.dirID.known() && !msg.dirID.same(p.dirID)
 	switch {
@@ -386,7 +395,7 @@ func (p pane) targets() []file {
 
 // paneKeys are the keys update moves around the pane with. The config cannot give them to
 // an action, which would take them from the pane, until they are actions themselves.
-var paneKeys = []string{"up", "down", "left", "right", "pgup", "pgdown", "home", "end", "enter", "esc", "backspace"}
+var paneKeys = []string{"up", "down", "left", "right", "pgup", "pgdown", "home", "end", "enter", "esc", "backspace", "shift+up", "shift+down"}
 
 // update handles the keys and pastes no action takes: navigation and quick search. A key
 // that puts the cursor on another entry (a move, or a quick-search jump) ends a lost
@@ -405,7 +414,17 @@ func (p pane) update(msg tea.Msg) (pane, tea.Cmd) {
 func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
+		if k := msg.String(); k != "shift+up" && k != "shift+down" {
+			p.ranging = rangeNone // Any other key ends a Shift range
+		}
 		switch msg.String() {
+		case "shift+up", "shift+down": // Select or deselect a range; see rangeStep
+			p.search.Reset() // Clear search on navigation
+			if msg.String() == "shift+up" {
+				p.rangeStep(-1)
+			} else {
+				p.rangeStep(1)
+			}
 		case "home":
 			p.cursor = 0
 		case "end":
@@ -476,6 +495,7 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 			}
 		}
 	case tea.PasteMsg:
+		p.ranging = rangeNone
 		p = p.quickSearch(oneLinePaste(msg))
 	}
 

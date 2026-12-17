@@ -280,11 +280,21 @@ responsibility rather than by feature:
   first; the model
   holds them in `m.actions` with `m.keymap` (key → action), both set by `setActions`.
   `runKey` runs a key's action through `action.do`, which skips a disabled one, so call `do`
-  rather than `run`; the key of a disabled action does nothing and never reaches the pane. The key bar, the help screen, the palette and the shortcut table in DOCUMENTATION.md are
+  rather than `run`; the key of a disabled action does nothing and never reaches the pane.
+  `do` ends the quick search and any Shift range first (`pane.endTyping`). A key that types
+  (`typesText`) runs its action in `runKey` only while the quick search is empty, and types
+  otherwise. The key bar, the help screen, the palette and the shortcut table in DOCUMENTATION.md are
   generated from the actions. A new command is one line in `defaultActions()` with a run
   method (or `opens(someModal{})` for a dialog), never a key string matched in `Update`;
   then regenerate the documentation (see Commands). `m.keyRuns(key, name)` lets a modal close
-  on the key that opened it, and `m.keyOf(name)` names an action's key in a message.
+  on the key that opened it (never a typing key, which a dialog types), and `m.keyOf(name)` names an action's key in a message.
+- `select.go` — selecting many entries, all on the entries the pane shows and never `..`:
+  `groupMatcher` (the pattern of `+` and `-`: the filter's syntax, a trailing `/` means folders),
+  `pane.mark` (select or deselect what a predicate takes), `invertFiles`, `selectByExtension`,
+  `selectSameAsOther`, and `rangeStep` for Shift+Up/Down with `pane.ranging` (a `rangeMode`:
+  the first press decides select or deselect; any other key ends it). `endTyping` ends the
+  quick search and the range; `keepSearch` clears the search after a reload when the entry it
+  found is no longer under the cursor.
 - `sort.go` — `sortSpec` and `sortFiles`, which sorts by keys computed once per entry
   (`naturalKey` makes the natural order a plain string comparison); `newFilterMatcher` (substring
   or glob, case-insensitive); `panesConfig` (`[panes]`, applied by `applyPanes` at start and on a
@@ -298,9 +308,11 @@ responsibility rather than by feature:
   it with BurntSushi/toml, and an unknown setting is an error. `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
-  could match: names come from `keyNames`, built from Bubble Tea's own. Keys in `paneKeys`
-  (a test checks it against `pane.update`) and keys that type (`typesText`) stay with the
-  pane. Any mistake returns an error and no actions,
+  could match: names come from `keyNames`, built from Bubble Tea's own, and a keypad name
+  alone or with Shift (`plus`) becomes its character (`keypadChars`). Keys in `paneKeys`
+  (a test checks it against `pane.update`; it includes shift+up/down) stay with the pane; keys
+  that type (`typesText`) may run an action. `layoutKey` in `update.go` runs `keypadKey`, which
+  gives a keypad key that arrived without text its character. Any mistake returns an error and no actions,
   so the keys never end up half changed; `inFile` names the file on every line. `watchConfigCmd` polls the
   file's `fileStamp` every `configPollInterval` and rereads it on a change; `configMsg.apply`
   takes the result and schedules the next check. `loadConfig` returns the config with its
