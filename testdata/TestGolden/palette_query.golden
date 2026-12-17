@@ -3,6 +3,7 @@
 │                                      ││ 2025                          -   2d │
 │ Copy                        Alt+C F5 ││ notes.txt                    10   2d │
 │ Copy Path                      Alt+P ││                                      │
+│ Compare                     Shift+F2 ││                                      │
 │ Select Same as Other Pane            ││                                      │
 │ Select Group                       + ││                                      │
 │ Unselect Group                     - ││                                      │
@@ -15,7 +16,6 @@
 │ Edit                        Alt+E F4 ││                                      │
 │ Filter                        Ctrl+F ││                                      │
 │ Brief/Full                     Alt+T ││                                      │
-│                                      ││                                      │
 │                                      ││                                      │
 │                                      ││                                      │
 │ Copy to the other pane               ││                                      │

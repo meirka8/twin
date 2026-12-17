@@ -32,10 +32,13 @@ type pane struct {
 	pending   int             // loadSeq of a listing asked for and not answered yet; 0 if none
 	shownSeq  int             // Number of the listing shown, -1 before the first
 	dirID     fileID          // Identity of the directory shown, if its source tells
-	mode      listingMode     // Full or Brief; see pane_view.go
-	sort      sortSpec        // The order of the entries; see sort.go
-	sortSeq   int             // Number of the last sorting asked for; see sortBy
-	watch     watchBurst      // Changes the watcher saw, not reloaded yet; see watch.go
+	// complete: the listing shown has every entry of the directory; false when it could
+	// not be read, or some of its entries could not (the log says why). Compare needs it.
+	complete bool
+	mode     listingMode // Full or Brief; see pane_view.go
+	sort     sortSpec    // The order of the entries; see sort.go
+	sortSeq  int         // Number of the last sorting asked for; see sortBy
+	watch    watchBurst  // Changes the watcher saw, not reloaded yet; see watch.go
 	// hideHidden hides the entries whose names start with a dot (Alt+.).
 	hideHidden bool
 	// filter is the quick filter (Ctrl+F): only the names that match it are shown. It is
@@ -118,6 +121,9 @@ type directoryLoadedMsg struct {
 	files     []file
 	listed    bool  // The directory itself was read, even if some of its entries were not (err)
 	err       error // Why the directory, or some of its entries, could not be read
+	// complete: the directory listed was read in full, every entry of it. Unlike err, it
+	// is not about the free space or the climb up from a directory that is gone.
+	complete  bool
 	focusPath string
 	sort      sortSpec // The order files are in
 	free      int64    // Bytes free on path's filesystem, if freeKnown
@@ -222,6 +228,7 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 	return func() tea.Msg {
 		msg := directoryLoadedMsg{paneID: id, seq: seq, source: src, requested: dir, path: dir, focusPath: focusPath, sort: spec}
 		msg.files, msg.listed, msg.err = listDir(src, dir, spec)
+		msg.complete = msg.listed && msg.err == nil
 		for at := dir; climb && !msg.listed && errors.Is(msg.err, fs.ErrNotExist); {
 			parent, ok := src.Parent(at)
 			if !ok {
@@ -231,6 +238,7 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 			if listed {
 				gone := fmt.Errorf("%s is gone, so the pane went up to %s", dir, parent)
 				msg.path, msg.files, msg.listed, msg.err, msg.focusPath = parent, files, true, errors.Join(gone, err), at
+				msg.complete = err == nil
 				break
 			}
 			at = parent
@@ -339,6 +347,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		}
 	}
 	p.all = msg.files
+	p.complete = msg.complete
 	if msg.sort != p.sort { // Sorted again since it was asked for
 		p.all = sortFiles(p.all, p.sort)
 	}

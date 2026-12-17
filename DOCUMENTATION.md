@@ -178,6 +178,7 @@ action as in the last column.
 | `*` | | Invert the selection of the files shown; folders keep theirs | `invert_selection` |
 | | | Select the files shown with the extension of the file under the cursor | `select_extension` |
 | | | Select the entries shown whose names the other pane has too | `select_same` |
+| `Shift+F2` | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
@@ -267,6 +268,29 @@ once:
 These act only on the entries the pane shows. An entry that the filter or the hidden-files
 toggle hides is never selected or deselected by them, and stays selected if it was (see
 [Selection and hidden entries](#selection-and-hidden-entries)). `..` is never selected.
+
+### Compare directories
+
+Shift+F2 (Compare Directories) replaces the selection of both panes with the entries that
+differ: what the other side lacks, the newer file of each pair, and files of different size.
+F5 then copies across what is missing or newer.
+
+- Times up to 2 s apart count as equal, for FAT drives. Files of different size are selected on
+  both sides as different, even within 2 s.
+- A file against a folder, or a name listed twice (in the trash), is different on both sides.
+- Folders are compared by name only, without looking inside. Names match exactly, also on a
+  case-insensitive drive. Contents are not compared.
+- Entries that the filter or the hidden-files toggle hides are never selected; the notice counts
+  them.
+- It works on local folders and on the trash.
+
+The notice reads like `Left: 3 newer, 2 only here · Right: 1 only here`, or `No differences
+(folders compared by name only)`. When every newer file shown is exactly 1 hour newer with the
+same size, it adds `all newer by exactly 1 hour: a FAT drive across a DST change?`.
+
+It refuses, and leaves the selections as they were, while a pane is still being read, when a
+directory could not be read in full (press Ctrl+R, then compare again) and when both panes show
+the same directory.
 
 ### Sorting
 
