@@ -8,6 +8,8 @@ pick files in one pane and act on them towards the other. It is Linux-focused.
 - Linux. Mounted drives are read from `/proc/mounts`, and unmounting runs `umount`.
 - `xdg-open` to open files with their default application, and an editor to edit them: `$VISUAL`,
   `$EDITOR`, or `vi`.
+- Optional, for previews: `pdftotext` and `pdfinfo` (poppler) for a PDF's text, and `ffprobe`
+  (FFmpeg 6.0 or later) for audio and video details. Without them those files show a note.
 - For Copy Path: `wl-copy` (Wayland), `xclip` or `xsel`. Without any of them Twin sends the path
   to the terminal with the OSC 52 escape sequence, which most current terminals put on the
   clipboard.
@@ -1142,20 +1144,124 @@ notice is not logged. Copy Path has no function key: F9 opens the palette.
 
 ## Views
 
-### File preview
+### Previews
 
-Alt+V (F3) shows the file under the cursor in place of the active pane; the other pane stays
-visible; on a directory it does nothing. Long lines wrap. Only the first 100 KB of a larger file
-is read and shown, so a huge file opens as fast as a small one. Only text is shown: a file
-whose first 100 KB are not valid UTF-8 or hold a NUL byte shows a "binary" placeholder. FIFOs, sockets and device files are
-not previewed.
+Alt+V (F3) shows the file or folder under the cursor in place of the active pane; the other pane
+stays visible. Ctrl+Q ([quick view](#quick-view-and-info)) shows the same previews in the
+inactive pane's place as the cursor moves. What a preview shows depends on what the entry is:
 
-| Key | Action |
+| Entry | Preview |
+| --- | --- |
+| Source code and config files (`.go`, `.py`, `.toml`, `.yaml`, `.html`, scripts with a `#!` line and the like) | The text, highlighted in the colours of the [theme](#theme) |
+| JSON | Laid out with indentation when it is valid, then highlighted; invalid JSON is shown as it is |
+| Markdown (`.md`, `.markdown`) | Rendered to the width of the text area: headings, lists, quotes, tables, code blocks. Images are never loaded; a link shows its text and its URL |
+| Other text | The text; long lines wrap |
+| A binary file | A hex dump: the offset, 16 bytes in hex (8, 4, 2 or 1 in a narrow pane) and the same bytes as ASCII, a dot for each that is not printable. F3 pages through a local file of any size |
+| A folder | A tree two levels deep, then, for a local folder, how its size is shared among its entries |
+| PNG, JPEG, GIF (its first frame), WebP, BMP, TIFF | A line with the format and size, and the picture under it (Kitty graphics, else half blocks) |
+| PDF | The text of the first 20 pages, under the page count |
+| Audio and video | The container, duration, bit rate, tags and one line per stream |
+| zip (also `.jar`, `.docx`, `.epub` and other zip formats), tar, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, and one file compressed with gzip, bzip2, xz or zstd | The entries in stored order, with mode, size, time and link target, under their count and total size |
+| An empty file | `(empty file)` |
+
+FIFOs, sockets and device files are never opened. A 7-Zip archive is named, not listed. Text
+that is not valid UTF-8, or that holds a NUL byte, is shown as hex. Whatever the file holds,
+only text and colours reach the terminal: control characters are drawn as `?`, and the colours
+of a renderer are kept but nothing else it writes.
+
+| Key in F3 | Action |
 | --- | --- |
 | `↑` `↓` or `k` `j` | Scroll by a line |
 | `PgUp` `PgDn` | Scroll by a page |
 | `Home` or `g`, `End` or `G` | Top or bottom |
+| `h` or `F4` | Show the file in hex, text too, and back; the scroll position is kept. F4 does this in the viewer only; in quick view F4 stays Edit |
+| `d` | Show the git diff of a changed file in place of its content, and back |
+| `r` | Show the raw text, without highlighting, laid-out JSON or rendering, and back |
+| `w` | Cut long lines at the edge instead of wrapping them, and back |
 | `Esc` or `q` | Close |
+
+The bottom line of the viewer shows the keys that apply to the file in front of you: `r` and `w`
+only for text, `d` only for a file git reports changed, and `h` not for a folder. The same keys
+work in quick view while the panel has the keyboard (Tab). The help screen lists them too.
+
+Text shows at once, and highlighting or rendering follows a moment later, so a large file never
+holds up the screen. When a file is not highlighted or rendered, the preview says why in a line
+over it:
+
+- `Not highlighted: too large`: only the first 512 KiB of a file are highlighted (a JSON file
+  is read up to 1 MiB and laid out up to 64 levels, but its laid-out text must still be within
+  512 KiB to be highlighted).
+- `Not highlighted: a line is too long`: a line of more than 10,000 characters, as minified code
+  has.
+- `Not highlighted: too slow`: highlighting got its time, one second in quick view and three in
+  the viewer.
+- `Not rendered: too complex`, `Not rendered: too slow`: a Markdown file nested very deep, or
+  with thousands of headings, or one that took longer than that time to render. Markdown
+  files over 64 KiB are not rendered. The source is shown highlighted under the line.
+
+A preview that stops for time is not remembered, so it is tried again the next time. Whatever
+the file, no preview is longer than 4 MiB of text: past that a line says the rest is cut. Other
+text is read up to the first 100 KB, and a line says so when a file is larger. Previews are remembered while the file is unchanged (up to 32 MiB), so a file looked at
+in the viewer shows at once in quick view; a file that changed on disk is read again, and F3
+always reads again.
+
+**Hex.** The viewer's hex view reopens the file for each page and refuses a file that is no
+longer the one it read. If the file shrank, it shows what is left and says where the file ends
+now. Quick view shows the first 16 KiB.
+
+**Git diff.** `d` shows the changes of a file git reports as modified, staged or both: the work
+tree against the index, the index against `HEAD`, or both, as the file's status says. It works
+on the local filesystem only, and a clean file, an untracked one or a file outside a repository
+says why there is no diff. Twin runs only git's plumbing commands (`diff-files`,
+`diff-index`), which never write the index, with the repository's external diffs, text
+conversion, filters and hooks switched off. The diff stops at 256 KiB, and a file or a blob
+over 32 MiB is not diffed. Quick view shows the file's content, and `d` its diff.
+
+**Folders.** The tree reads the folder through the pane's source, in the pane's order and with
+hidden entries, and shows at most 300 entries: those of the folder first, and the rest of the
+room shared among its subfolders. A symlink to a folder is shown as a link and never listed.
+`… N more` counts what is left out. For a local folder the breakdown that follows is a count of
+sizes with bars, made by a read-only walk like the one behind [Space](#folder-sizes): by
+descriptor, a symlink counts as itself and is never followed, another mount is not entered (its
+entry is marked, not counted), and a hard link counts once. The walk stops after 2 seconds or
+200,000 entries; the sizes it got then are shown with `≥` and the entries it did not reach are
+marked as not counted. A folder whose size Space already counted for the pane is not walked
+again. `..` shows the tree only. A folder preview is never remembered, as a change two levels
+down leaves the folder's time as it was.
+
+**Images.** In half blocks a picture is drawn two pixels to a cell, scaled to the text area with its shape
+kept and centred; transparent parts show the terminal's background. A file over 64 MiB, a
+picture over 40 million pixels or one that would take more than 256 MiB to decode is refused
+with a line saying so, before it is decoded. A damaged file or an animated WebP gets a line, not
+a picture. A terminal without colour, one in the ASCII mode and `[preview] images = "none"` show
+the line alone. GIF shows its first frame; nothing is animated.
+
+On kitty and Ghostty, with true colour or 256 colours, the picture is drawn with the Kitty
+graphics protocol, at the terminal's own resolution and scaled to the text area's pixels; a
+dialog or a scroll over it works as over any text. Twin deletes a picture from the terminal when
+it leaves the screen and all of them when it quits. On 16 colours, and on other terminals
+(WezTerm, Konsole and the like), pictures are drawn in half blocks. Under tmux the protocol goes
+through tmux's passthrough, which needs `set -g allow-passthrough on` in `tmux.conf`; without
+it, set `images = "halfblocks"`. Forcing `images = "kitty"` on a terminal that does not know the
+protocol can show the picture's base64 as text or in a window title.
+
+**PDF, audio and video.** These are read by other programs: `pdftotext` and `pdfinfo` (from
+poppler) for a PDF, and `ffprobe` (from FFmpeg, version 6.0 or later) for audio and video.
+Without a program a note says what is missing and the preview is tried again the next time. They
+run only on local files, and the file is handed to the program as an open descriptor, never as a
+path, so a program cannot be made to open anything else; `ffprobe` may open nothing but that
+descriptor, so a playlist that names other files or addresses is not followed. A program runs
+with no shell, an empty environment, resource limits and its own process group, and is killed
+after 3 seconds, when its output passes 1 MiB, or when you move on. `[preview] programs = false`
+never runs one.
+
+**Archives.** An archive is listed, never unpacked and never opened by another program. A zip is
+read by its central directory only, so a zip bomb costs what its directory costs. A tar is read
+as a stream; a compressed tar is unpacked on the way up to 256 MiB or 2 seconds, and what was
+read by then is shown. At most 5,000 entries are listed, and the rest is counted. An entry whose
+name or link target is absolute or has a `..` part is marked `(unsafe path)`; link targets are
+shown and never followed. A damaged archive shows what could be read before the damage, with a
+note.
 
 ### Quick view and info
 
@@ -1164,13 +1270,9 @@ active pane's cursor: move the cursor and the panel shows the new entry, a momen
 cursor stops, so holding a key down reads only where it ends. The same key again shows the pane
 again; the other key switches the panel to the other mode.
 
-Quick view shows the start of the file under the cursor, read through the same rules as the
-[file preview](#file-preview): only the first 100 KB are read, and a larger file starts with a
-line saying so. A file that is not text shows its MIME type and size, an empty file says so, and
-a folder shows how many folders and files it holds, the size of its files, and then its names in
-the pane's order, folders ending in `/`. FIFOs, sockets and device files are never opened.
-Quick view and the file preview share a cache of what they read, so a file looked at in one
-shows at once in the other; a file that changed on disk is read again.
+Quick view shows the entry under the cursor as the [previews](#previews) describe. A file that is
+not text shows hex, an empty file says so, and a folder shows its tree and sizes. FIFOs, sockets
+and device files are never opened.
 
 Info shows the name, path, type, size (with the exact bytes), mode (as `ls` writes it and in
 octal), owner and group with their ids, the modified, accessed, changed and born times, the
@@ -1294,7 +1396,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view, the panes, the jobs, the copy options and the programs that open files. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys, the theme, the view, the panes, the previews, the jobs, the copy options and the programs that open files. Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -1314,6 +1416,11 @@ mouse = true                     # Twin takes the mouse (false leaves it to the 
 [panes]
 sort = "time"                    # Panes start sorted by time, newest first
 show_hidden = false              # Panes start without hidden files
+
+[preview]
+syntax = true                    # Highlight source and config files in previews
+programs = false                 # Never run pdftotext, pdfinfo or ffprobe for a preview
+images = "none"                  # Pictures show a line, not the picture
 
 [history]
 zoxide = true                    # Recent also draws on zoxide's directories
@@ -1380,6 +1487,15 @@ verify = false                   # Read each copied file back and compare its sh
   digits as numbers; `show_hidden` (`true`) shows hidden files. A pane keeps the order or the
   hidden-files choice you gave it with a key until the config changes that setting. Any other
   value is an error.
+- `[preview]` sets what the [previews](#previews) show, and applies as soon as the file is saved.
+  `syntax` (`true`) highlights source and config files; `false` shows plain text (JSON is still
+  laid out). `markdown` (`true`) renders Markdown; `false` highlights it as source. `programs`
+  (`true`) lets a preview run `pdftotext`, `pdfinfo` and `ffprobe` on a local file; `false` never
+  runs one, and a PDF, audio or video file then shows a note. `images` is `"auto"` (the default),
+  `"kitty"`, `"halfblocks"` or `"none"`: `auto` uses the Kitty graphics protocol on kitty and
+  Ghostty with true colour or 256 colours, else half blocks; `kitty` uses the protocol on any
+  terminal; `halfblocks` always draws half blocks; `none` shows the line about the picture and
+  nothing more. Any other value is an error.
 - `[history] zoxide` is `false` (the default) or `true`. When true, Twin runs
   `zoxide query -ls` once per session (it gives up after 2 seconds) and ranks its existing
   directories into Recent along with Twin's own visits. They are never saved in `state.json`, and
@@ -1662,7 +1778,7 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
   from the rest of it, and may refuse a btrfs subvolume as another filesystem.
-- The config file sets the keys, the theme, the view, the panes, the jobs and the copy options so far.
+- The config file sets the keys, the theme, the view, the panes, the previews, the jobs and the copy options so far.
 - A pane's directory history is not saved; only the visit counts behind Recent are.
 - A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
   starts from `[panes]`.
@@ -1705,6 +1821,7 @@ the list showing.
 | `git.go` | Reading `git status` safely, cached per repository |
 | `folder_head.go`, `folder_branches.go` | Reading the `HEAD` of listed subfolders that are repositories, and showing it after their names |
 | `owner.go` | The owner's and group's names for the status line and the info panel |
+| `preview.go`, `preview_*.go`, `capped_exec.go` | The preview pipeline and its previewers: text, Markdown, hex, folders, git diff, images, PDF and media, archives |
 | `panel.go`, `panel_info.go`, `panel_view.go` | Quick view and info: the panel in place of the inactive pane, what it reads and how it is drawn |
 | `source.go` | Where a pane's entries come from, and the local filesystem |
 | `update.go` | `Update`: results of commands, then keys to the modal on top, the actions or the pane |

@@ -136,7 +136,12 @@ responsibility rather than by feature:
   `req.open`, `localOnly`) and `preview(req)`, which returns a `previewStage`: a `previewDoc` and
   an optional `next` func for a richer stage, run as another command. `previewDoc` has `lines`,
   `note`, `partial`, `pager` (a `previewPager`, fetched a range at a time, the viewer only) and
-  `image`, which bypasses `sgrOnly`. `req.open()` opens through the source and records on
+  `image`, which bypasses `sgrOnly`. A stage with `transient` set is a fallback for now (out of
+  time, no program) and is never cached. `finish` cuts a document at `previewDocMax` (4 MiB)
+  with `capDoc`, whatever the previewer. `previewOptions` carry the user's toggles (`hex`,
+  `diff`, `raw`, `noWrap`, `noSyntax`, `noMarkdown`, `noPrograms`, `noImage`); `cacheKey`
+  zeroes `noWrap` and `noImage` for a document that is not sized (width and height 0), so they
+  do not split its cache entry. `req.open()` opens through the source and records on
   Close whether the file was still the one listed (`readCheck`). The `previewRunner`
   (`m.previews`, shared between model copies like `gitCache`) has two slots, `slotViewer` and
   `slotPanel`, one request each: `start`, `fetch`, `cancel`, `lookup`. Its cache is an LRU of
@@ -149,7 +154,74 @@ responsibility rather than by feature:
   one is dropped. `viewerLines` and `quickLines` word a document for each consumer. A rich
   previewer (chroma, glamour) gives the file's text to `stripControls` first and its output
   to `sgrOnly`; the runner passes every line through `sgrLines` (`sgrOnly` plus a reset when an
-  SGR is left open).
+  SGR is left open). Which file does what: `preview_text.go`, `preview_markdown.go`,
+  `preview_hex.go`, `preview_dir.go`, `preview_diff.go`, `preview_image.go`,
+  `preview_tools.go`, `preview_archive.go`, below.
+- `preview_text.go` — highlighting (`syntaxKind`; the header comment has the rules): chroma with
+  `styles.syntax` (a `syntaxClass` per token, `syntaxClassOf`), two stages (plain text, then
+  highlighted as `next`), JSON laid out by `json.Indent` (`jsonLimit`, `maxIndentDepth`).
+  `highlightLimit`, `highlightLineLimit` and `highlightBudget` decide when a file stays plain,
+  with a notice line (`withNotice`: "Not highlighted: ..."); `runBudgeted` runs the work under
+  `richBudget(slot)` with one run at a time per slot (chroma's regexp2 can backtrack for long).
+  The text goes through `stripControls` first.
+- `preview_markdown.go` — Markdown (`markdownKind`; `bySize`, `wholeFile`): glamour renders in a
+  child process, `renderInChild`, which is Twin's own executable run with `markdownChildEnv`
+  set; `main` and `TestMain` (`trash_ui_test.go`) call `markdownChild` first when it is, and
+  nothing else of Twin starts. The child has memory and CPU limits, its own process group and
+  a `markdownOutLimit`; the parent kills it at `richBudget`. `markdownTooComplex` keeps nested
+  or huge documents from it, and `safeReferences` turns numeric references to stripped
+  characters into U+FFFD. Where it is not rendered the source is shown highlighted under
+  "Not rendered: ...". `styles.markdown` has the colours; no colour renders with glamour's ASCII
+  layout.
+- `preview_hex.go` — the hex view (`hexKind`) and the previewer of `binaryKind`; any file when
+  `previewOptions.hex`. `newHexLayout` picks 16, 8, 4, 2 or 1 bytes a row for the width. A local
+  file longer than `hexHeadBytes` also gets a `hexPager`, which holds no open file: each fetch
+  reopens through the source and checks the file is still the one found.
+- `preview_dir.go` — the folder preview (`folderKind`, `noCache`): a tree two levels deep
+  through `Source.List` (`dirTreeMax`, `dirTreeMinPerFolder`, never through a symlink), and for a
+  local folder a second stage that walks sizes with the `sizeWalk` of `dirsize.go`
+  (`dirSizeBudget`, `dirSizeEntries`; "≥" when cut). `previewRequest.counted` is what the pane
+  counted already.
+- `preview_diff.go` — the git diff (`diffKind`, never detected: `previewOptions.diff`, `noCache`).
+  `diffSpecFor(pane, file)` makes the `gitDiffSpec` from the pane's git status (or says why not);
+  `diffStyles` colours it from the theme's git tokens; `togglePanelDiff` is `d` in quick view.
+  Local filesystem only.
+- `preview_image.go` — pictures (`imageKind`, `bySize`): decoded in-process and drawn in half
+  blocks (`previewImage.halfBlocks`; `imageLines` is what the consumers draw). Refused before
+  decoding by `imageMaxBytes`, `imageMaxPixels` and `imageMaxDecoded` (`bytesPerPixel`); a
+  decoder's panic is caught by `guarded`; `imageBudget` bounds it. Transparency is drawn over
+  `styles.imageBg` (half blocks), which `m.termBg` (the terminal's reported background; `theme.go`) sets.
+- `preview_kitty.go` — pictures through the Kitty graphics protocol (the header comment has the
+  rules): the picture is sent once as a virtual placement and drawn as a grid of U+10EEEE
+  placeholders, with the row and column as diacritics and the image id as the foreground colour,
+  so Bubble Tea's renderer moves and clears them like text. `m.graphics()` gives the
+  `graphicsSpec` (kitty, indexed, tmux, cell size), which is part of `previewOptions` and so of
+  the cache key. Ids come from `newKittyID`; on 256 colours the low byte is the colour (16 to
+  255) and the high byte a third diacritic. The document holds a `*kittyImage` made in the
+  command, with the send escape already built (Update only copies bytes). `imageLines(lines,
+  img, g, w, h)` returns the lines and `placed`, the `*kittyImage` it put placeholders for;
+  `pictureLines` is the consumers' call. Sending is state in `m.kitty` (`kittyState`):
+  `syncImages`, after every message, queues the deletion of what is no longer placed and the
+  sending of what is new; `kittyWrite` sends the queue as one `tea.RawMsg` at a time and
+  waits for it to reach Update, relying on Bubble Tea passing a RawMsg to Update right after
+  writing it. `resendImages` and `stale` redo everything after a program ran in the terminal
+  (`programExitedMsg`); `refitPictures` asks again when the area or graphics change;
+  `cellSizeCmd` reads the cell size (`cellSizeMsg`, TIOCGWINSZ). `graphicsGoodbye` in `main`
+  deletes what is sent when Twin ends. `terminalEnv.kitty` and `.tmux` (`model.go`) say what the
+  terminal is. An id already placed with another picture draws half blocks.
+- `preview_tools.go` — PDF (`pdfKind`, pdftotext and pdfinfo) and media (`mediaKind`, ffprobe),
+  `localOnly`. `lookTool` finds the program; `req.open` gives `toolFile`, handed over as fd 3,
+  never a path; `runPreviewTool` runs an argv with no shell, an empty environment, `toolLimits`
+  by `limitProcess` and its own process group, under `previewToolTimeout` and
+  `toolOutputLimit`. A note for a missing program is a `transient` stage. Read the header before
+  changing an argv: a test pins them.
+- `preview_archive.go` — archive listings (`archiveKind`, `bySize`), read in-process and never
+  unpacked to disk: a zip by its central directory, a tar as a stream (`namedTar`), single
+  compressed files, at most `archiveMaxEntries`; `archiveColumnsFor` fits the columns;
+  `guardArchive` turns a decoder's panic into a note. 7z is named only.
+- `capped_exec.go` — `cappedBuffer` (output kept to a limit, `Over`) and `limitProcess` /
+  `procLimit` (resource limits set on a child from outside), shared by git, find, the Markdown
+  child and the preview programs.
 - `panel_info.go` — what info shows: `readInfo` (in a command: `statx`, owner and group, link
   target, MIME) and `infoFields`, which also draws from the model (folder size, git mark).
   `mountFor` finds the mount by mount ID through `mountByID`, which reads `mountInfoFile`
@@ -248,7 +320,14 @@ responsibility rather than by feature:
   screen, generated from `paneKeys` with `paneKeyHelp` and from the actions by `group`),
   `modal_preview.go` (the viewer, `slotViewer` of `preview.go`: F3 always reads, a cached
   document only fills it first; `content` is the document's lines as `viewerLines` made them;
-  a paged document is fetched `pageLines` (512) lines at a time through its pager and not wrapped).
+  a paged document is fetched `pageLines` (512) lines at a time through its pager and not wrapped;
+  `viewerKeys` is the one table of its keys, h (and F4), d, r and w, each with an `applies`, and
+  `viewerHint` draws the hint line from it through the `hinter` interface of `view.go`, as
+  `modal_help.go` lists it; the model's `previewModal.reset` empties what the content made
+  (`fixedWidth` for a document made for a width, `picture`, `kind`, `filled` when the cache
+  filled it), and `refitViewers` asks again when the width changes). The panel handles the same
+  keys in `panelKeyPress`, except F4; `panelKey` carries them (`hex`, `diff`, `raw`, `noWrap`)
+  so a change reads again.
 - `edit.go` — F4 and Shift+F4. `editorCommand` gives `$VISUAL`, else `$EDITOR`, else `vi`,
   split by `splitCommand` (quotes and backslash, never a shell). `runInTerminal` runs a program
   in Twin's terminal through `execProcess` (`tea.ExecProcess`; tests stub it and the default
@@ -525,7 +604,7 @@ responsibility rather than by feature:
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[theme]` and `[panes]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]` and `[preview]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
@@ -538,7 +617,8 @@ responsibility rather than by feature:
   file's `fileStamp` every `configPollInterval` and rereads it on a change; `configMsg.apply`
   takes the result and schedules the next check. `loadConfig` returns the config with its
   actions; `m.setConfig` stores both as `m.cfg` and `m.actions` (`configMsg.changed` tells a
-  reread from an unchanged file). A new setting is a field of `config`, added
+  reread from an unchanged file). `previewConfig` is `[preview]` (`syntax`, `markdown`, `programs`, `images`):
+  `options()` makes the `previewOptions`, `check()` refuses an unknown `images`. A new setting is a field of `config`, added
   with the feature it sets.
 - `state.go` — `state.json` at `$XDG_STATE_HOME/twin/` (`statePath`): the favorites (nil means
   never saved, so the defaults) and the right pane's directory. Every save goes through
@@ -619,7 +699,8 @@ responsibility rather than by feature:
   `restyle` sets `styles.ls` from `m.env.lsColors` (nil for mono) and `entry` returns the
   LS_COLORS style, except for a selected entry; on the cursor `lsOnCursor` keeps its colour at
   `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
-  ANSI golden per theme.
+  ANSI golden per theme. `styles.syntax` and `styles.markdown` colour the previews, `styles.plain`
+  says there is no colour, and `styles.imageBg` is what a picture's transparent parts lie over.
 - `trash.go` — the freedesktop trash (F8, Alt+D and Delete reach it through `trashTargets` and `trashJob`; Delete stays with the quick search while it has text, `searchKeys`; a batch over `trashAskAbove` asks first):
   `trashFiles(ctx, src, files, prog)` moves items into the home trash or a filesystem's
   private `.Trash-$uid` (a shared `.Trash/$uid` only when `.Trash` is root-owned and sticky),
@@ -634,7 +715,7 @@ responsibility rather than by feature:
   inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /
   `marks` / `dirMark` turn it into per-entry marks. Browsed repositories are untrusted: read
   the "Trust" comment before changing how git is run — repo-scope filters are pinned, no
-  fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
+  fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Every run drops `GIT_CONFIG` and the pathspec variables from the environment and pins `core.hooksPath` and `diff.orderFile`. The diff for the previews: `gitDiff(ctx, gitDiffSpec)` runs the plumbing (`diff-files`, `diff-index`), never `git diff`, which writes nothing; `gitDiffSpec.check` keeps its paths inside the repository and `diffSizes` sizes every blob first (`gitDiffMaxFile`, `errTooBigToDiff`); output stops at `gitDiffLimit`. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
 - `utils.go` — small pure helpers (`sgrOnly` keeps only SGR sequences of a renderer's output, `stripControls` readies a file's text for a renderer; `unsafeRune` also names U+10EEEE, Kitty's placeholder, and the prepended concatenation marks; `fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
 
