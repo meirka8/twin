@@ -313,12 +313,12 @@ func (t tabStrip) spans(st *styles, ascii bool, level int) []span {
 		bar, dash = "|", "-"
 	}
 	if level == stripCount {
-		return []span{{fmt.Sprintf("%d/%d", t.current+1, len(t.labels)), st.tabCurrent}, {dash, st.borderNote}}
+		return []span{{text: fmt.Sprintf("%d/%d", t.current+1, len(t.labels)), style: st.tabCurrent}, {text: dash, style: st.borderNote}}
 	}
 	var out []span
 	for i, label := range t.labels {
 		if i > 0 && level != stripNumbers {
-			out = append(out, span{bar, st.borderNote})
+			out = append(out, span{text: bar, style: st.borderNote})
 		}
 		text := strconv.Itoa(i + 1)
 		switch level {
@@ -331,9 +331,9 @@ func (t tabStrip) spans(st *styles, ascii bool, level int) []span {
 		if i == t.current {
 			style = st.tabCurrent
 		}
-		out = append(out, span{text, style})
+		out = append(out, span{text: text, style: style, part: headerTab, tab: i})
 	}
-	return append(out, span{dash, st.borderNote})
+	return append(out, span{text: dash, style: st.borderNote})
 }
 
 // The tabs in the state file (see state.go), saved when Twin quits and restored when it

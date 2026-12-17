@@ -74,7 +74,7 @@ func (m model) panelView(width, height int) string {
 
 	var position []span
 	if len(lines) > rows && rows > 0 {
-		position = []span{{fmt.Sprintf("%d-%d/%d", start+1, end, len(lines)), m.styles.borderNote}}
+		position = []span{{text: fmt.Sprintf("%d-%d/%d", start+1, end, len(lines)), style: m.styles.borderNote}}
 	}
 	b, line := style.GetBorderStyle(), borderStyle(style)
 	top := borderLine(width, b.TopLeft, b.Top, b.TopRight, line, m.panelHeader(inner, position))
@@ -133,11 +133,11 @@ func (m model) panelHeader(inner int, position []span) borderText {
 			}
 			title += truncateMiddle(name, r)
 		}
-		if t := (borderText{title: []span{{title, titleStyle}}, note: c.note, sep: " "}); t.fits(inner) {
+		if t := (borderText{title: []span{{text: title, style: titleStyle}}, note: c.note, sep: " "}); t.fits(inner) {
 			return t
 		}
 	}
-	return borderText{title: []span{{ansi.Truncate(label, inner, ""), titleStyle}}, bare: true}
+	return borderText{title: []span{{text: ansi.Truncate(label, inner, ""), style: titleStyle}}, bare: true}
 }
 
 // panelFooter is the text of the panel's bottom border: the directory of the pane underneath,
@@ -158,5 +158,5 @@ func (m model) panelFooter(inner int) borderText {
 		return borderText{}
 	}
 	path, _ := p.breadcrumb(home, budget) // A search's pattern stays whole
-	return borderText{title: []span{{arrow + path, m.styles.borderNote}}}
+	return borderText{title: []span{{text: arrow + path, style: m.styles.borderNote}}}
 }

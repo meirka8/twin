@@ -73,12 +73,21 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 }
 
 func (f favoritesModal) paneView(m *model, width, height int) string {
+	body, _ := f.body(m, width)
+	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, m.styles.popup.Render(body))
+}
+
+// body is the text of the popup in a box width cells wide, and for each of its lines the
+// index of the entry on it (see entries), -1 for a line of no entry. paneView draws it, and
+// a click finds its entry by it (see click).
+func (f favoritesModal) body(m *model, width int) (string, []int) {
 	cursor := clampIndex(f.cursor, len(f.entries(m)))
 	// The popup's content is as wide as the box leaves it: a longer path loses its start,
 	// and the hint wraps.
 	room := max(width-m.styles.popup.GetHorizontalFrameSize(), 0)
 	var s strings.Builder
 	s.WriteString("Favorites\n\n")
+	rows := []int{-1, -1}
 	item := func(i int, path string) {
 		path = truncateStart(safeText(path), room-2) // A mount point can be named anything
 		if i == cursor {
@@ -87,6 +96,7 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 			s.WriteString("  " + path)
 		}
 		s.WriteString("\n")
+		rows = append(rows, i)
 	}
 	for i, fav := range m.favorites {
 		item(i, fav)
@@ -94,12 +104,14 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 	item(len(m.favorites), trashRoot)
 	if len(m.drives) > 0 {
 		s.WriteString(m.styles.separator.Render(strings.Repeat("─", min(22, room))) + "\n")
+		rows = append(rows, -1)
 		for i, drive := range m.drives {
 			item(len(m.favorites)+1+i, drive)
 		}
 	}
 	if len(f.recent) > 0 {
 		s.WriteString(m.styles.separator.Render(ansi.Truncate("── Recent "+strings.Repeat("─", 12), room, "")) + "\n")
+		rows = append(rows, -1)
 		for i, dir := range f.recent {
 			item(recentStart(m)+i, dir)
 		}
@@ -115,8 +127,33 @@ func (f favoritesModal) paneView(m *model, width, height int) string {
 		hints = append(hints, "[d] Unmount")
 	}
 	s.WriteString("\n" + strings.Join(wrapHints(room, hints...), "\n"))
+	return s.String(), rows
+}
 
-	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, m.styles.popup.Render(s.String()))
+// entryAt is the entry at cell (x, y) of the box, -1 for none. The popup lists every
+// entry, so a row never moves under the pointer.
+func (f favoritesModal) entryAt(m *model, x, y int) int {
+	width, height := m.activePane().boxSize()
+	body, rows := f.body(m, width)
+	if line := popupLine(m.styles.popup, body, width, height, x, y); line >= 0 && line < len(rows) {
+		return rows[line]
+	}
+	return -1
+}
+
+// pick puts the cursor on entry i; a double click goes there, as Enter does.
+func (f favoritesModal) pick(m *model, i int, double bool) (modal, tea.Cmd) {
+	f.cursor = i
+	if double {
+		return f.update(m, enterKey)
+	}
+	return f, nil
+}
+
+// scroll moves the cursor by step entries.
+func (f favoritesModal) scroll(m *model, step int) modal {
+	f.cursor = clampIndex(f.cursor+step, len(f.entries(m)))
+	return f
 }
 
 // entries are the entries of the favorites popup, in its order: the favorites, the trash
@@ -157,3 +194,11 @@ func wrapHints(width int, hints ...string) []string {
 }
 
 func (f favoritesModal) statusView(*model) string { return "" }
+
+// entryKey is entry i's path.
+func (f favoritesModal) entryKey(m *model, i int) string {
+	if entries := f.entries(m); i >= 0 && i < len(entries) {
+		return entries[i]
+	}
+	return ""
+}

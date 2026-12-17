@@ -21,6 +21,7 @@ import (
 type paletteModal struct {
 	input  textinput.Model
 	cursor int    // Index into the matches
+	top    int    // The first match shown; moved only to keep the cursor in view
 	note   string // Why the action under the cursor did not run; cleared by a move or a key
 }
 
@@ -67,6 +68,7 @@ func (p paletteModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 			return p.edit(msg)
 		}
 		p.cursor = clampIndex(p.cursor, len(matches))
+		p.top = keepInView(p.top, p.cursor, m.paletteRows(), len(matches))
 		p.note = ""
 		return p, nil
 	case tea.PasteMsg:
@@ -81,7 +83,7 @@ func (p paletteModal) edit(msg tea.Msg) (modal, tea.Cmd) {
 	var cmd tea.Cmd
 	p.input, cmd = p.input.Update(msg)
 	if p.input.Value() != query {
-		p.cursor, p.note = 0, ""
+		p.cursor, p.top, p.note = 0, 0, ""
 	}
 	return p, cmd
 }
@@ -150,7 +152,7 @@ func (p paletteModal) paneView(m *model, width, height int) string {
 	p.input.SetWidth(max(inner-st.inputPrompt.GetHorizontalFrameSize()-ansi.StringWidth(p.input.Prompt)-1, 1))
 	lines := []string{st.inputPrompt.Width(inner).MaxWidth(inner).Render(p.input.View()), ""}
 
-	first := max(cursor-rows+1, 0) // The cursor's row stays in view
+	first := keepInView(p.top, cursor, rows, len(matches))
 	for i := first; i < min(first+rows, len(matches)); i++ {
 		lines = append(lines, paletteRow(m, m.actions[matches[i]], i == cursor, inner))
 	}
@@ -207,3 +209,50 @@ func paletteRow(m *model, a action, onCursor bool, width int) string {
 }
 
 func (p paletteModal) statusView(*model) string { return "" }
+
+// paletteListLine is the line of the palette's box, inside its frame, of its first match:
+// after the query and the line under it.
+const paletteListLine = 2
+
+// entryAt is the match at cell (x, y) of the box, -1 for none.
+func (p paletteModal) entryAt(m *model, x, y int) int {
+	st := &m.styles
+	width, height := m.activePane().boxSize()
+	rows := max(height-st.panel.GetVerticalFrameSize()-paletteChrome, 0)
+	matches := m.paletteMatches(p.input.Value())
+	line := y - st.panel.GetBorderTopSize() - st.panel.GetPaddingTop() - paletteListLine
+	if x < st.panel.GetBorderLeftSize() || x >= width-st.panel.GetBorderRightSize() || line < 0 || line >= rows {
+		return -1
+	}
+	if i := keepInView(p.top, clampIndex(p.cursor, len(matches)), rows, len(matches)) + line; i < len(matches) {
+		return i
+	}
+	return -1
+}
+
+// pick puts the cursor on match i; a double click runs it, as Enter does.
+func (p paletteModal) pick(m *model, i int, double bool) (modal, tea.Cmd) {
+	p.cursor, p.note = i, ""
+	p.top = keepInView(p.top, p.cursor, m.paletteRows(), len(m.paletteMatches(p.input.Value())))
+	if double {
+		return p.update(m, enterKey)
+	}
+	return p, nil
+}
+
+// scroll moves the cursor by step actions.
+func (p paletteModal) scroll(m *model, step int) modal {
+	n := len(m.paletteMatches(p.input.Value()))
+	p.cursor = clampIndex(p.cursor+step, n)
+	p.top = keepInView(p.top, p.cursor, m.paletteRows(), n)
+	p.note = ""
+	return p
+}
+
+// entryKey is the name of match i's action.
+func (p paletteModal) entryKey(m *model, i int) string {
+	if matches := m.paletteMatches(p.input.Value()); i >= 0 && i < len(matches) {
+		return m.actions[matches[i]].name
+	}
+	return ""
+}

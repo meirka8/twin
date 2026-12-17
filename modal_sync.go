@@ -193,7 +193,7 @@ func (sm syncModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 		return sm, nil
 	}
 	sm.cursor = clampIndex(sm.cursor, len(rows))
-	sm.top = min(max(sm.top, sm.cursor-page+1, 0), sm.cursor)
+	sm.top = keepInView(sm.top, sm.cursor, page, len(rows))
 	return sm, nil
 }
 
@@ -515,7 +515,7 @@ func (sm syncModal) paneView(m *model, width, height int) string {
 
 	rows := sm.rows()
 	cursor := clampIndex(sm.cursor, len(rows))
-	top := min(max(sm.top, cursor-rowsRoom+1, 0), max(cursor, 0))
+	top := keepInView(sm.top, cursor, rowsRoom, len(rows))
 	if len(rows) == 0 && rowsRoom > 0 {
 		lines = append(lines, cut("Nothing shown: 1, 2 and 3 show the groups"))
 	}
@@ -574,3 +574,13 @@ var (
 	_ uncoverer = syncModal{}
 	_ wideModal = syncModal{}
 )
+
+// scroll moves the cursor by step rows of the plan; never while it asks whether to run it.
+func (sm syncModal) scroll(m *model, step int) modal {
+	if sm.confirm {
+		return sm
+	}
+	sm.cursor = clampIndex(sm.cursor+step, len(sm.rows()))
+	sm.top = keepInView(sm.top, sm.cursor, m.syncListRows(), len(sm.rows()))
+	return sm
+}
