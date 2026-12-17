@@ -319,6 +319,7 @@ responsibility rather than by feature:
   the first press decides select or deselect; any other key ends it). `endTyping` ends the
   quick search and the range; `keepSearch` clears the search after a reload when the entry it
   found is no longer under the cursor.
+- `compare.go` — Shift+F2. `compareListings` is pure: from the two listings it returns what to select on each side (`picks`) and `hourApart` (every newer file exactly 1 h apart with equal size, for the DST hint); times within 2 s are equal, folders compare by name only. `compareDirs` is the action and holds the refusals (a pane still loading, an incomplete listing, both panes on one directory), which leave the selections as they were. `pane.complete` comes from `directoryLoadedMsg.complete`, set only from `listDir`'s own error.
 - `sort.go` — `sortSpec` and `sortFiles`, which sorts by keys computed once per entry
   (`naturalKey` makes the natural order a plain string comparison); `newFilterMatcher` (substring
   or glob, case-insensitive); `panesConfig` (`[panes]`, applied by `applyPanes` at start and on a

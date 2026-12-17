@@ -65,6 +65,7 @@ func defaultActions() []action {
 		{name: "invert_selection", title: "Invert Selection", help: "Invert the selection of the files shown; folders keep theirs", group: groupFiles, keys: []string{"*"}, run: (*model).invertSelection},
 		{name: "select_extension", title: "Select by Extension", help: "Select the files shown with the extension of the file under the cursor", group: groupFiles, enabled: onFile, needs: "a file under the cursor", run: (*model).selectByExtension},
 		{name: "select_same", title: "Select Same as Other Pane", help: "Select the entries shown whose names the other pane has too", group: groupFiles, run: (*model).selectSameAsOther},
+		{name: "compare", title: "Compare", help: "Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered", group: groupFiles, keys: []string{"shift+f2"}, run: (*model).compareDirs},
 		{name: "favorites", title: "Favorites", help: "Favorites, drives and the directories visited most", group: groupPlaces, keys: []string{"alt+f", "ctrl+\\"}, run: (*model).openFavorites},
 		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", group: groupPlaces, keys: []string{"alt+a"}, run: (*model).addFavorite},
 		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", group: groupPanes, keys: []string{"alt+i"}, run: (*model).syncPanes},
