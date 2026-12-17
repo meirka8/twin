@@ -67,14 +67,16 @@ func (msg toastExpiredMsg) apply(m *model) tea.Cmd {
 // actions (see actions.go) and then to the active pane.
 //
 // After every message, the jobs' snapshot is taken again (see syncJobs), so that the job
-// strip shows the jobs as they are and the layout has room for it.
+// strip shows the jobs as they are and the layout has room for it, and the quick view or
+// info panel, if on, reads the entry the cursor is on now (see syncPanel).
 //
 // Where a command comes from a method of m, it is assigned before returning because Go does
 // not order the evaluation of m against the method call in `return m, m.f()`.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m, cmd := m.route(msg)
 	flash := m.syncJobs()
-	return m, tea.Batch(cmd, flash)
+	read := m.syncPanel()
+	return m, tea.Batch(cmd, flash, read)
 }
 
 // route is Update without the jobs' snapshot.
@@ -97,10 +99,15 @@ func (m model) route(msg tea.Msg) (model, tea.Cmd) {
 }
 
 // updateKey hands a key press to the modal on top, or else runs the action bound to it, or
-// else hands it to the active pane.
+// else hands it to the active pane. While the quick view or info panel has the keyboard
+// (see panel.go), its keys scroll it first, and a key of no action goes nowhere.
 func (m model) updateKey(msg tea.KeyPressMsg) (model, tea.Cmd) {
 	// A key of an action runs it; the panes never see it, even while the action is disabled.
 	if len(m.modals) == 0 {
+		if m.panel.focused {
+			cmd := m.panelKeyPress(msg)
+			return m, cmd
+		}
 		if cmd, ok := m.runKey(msg); ok {
 			return m, cmd
 		}
@@ -116,6 +123,9 @@ func (m model) updateInput(msg tea.Msg) (model, tea.Cmd) {
 	if len(m.modals) > 0 {
 		cmd = m.updateTopModal(msg)
 		return m, cmd
+	}
+	if m.panel.focused {
+		return m, nil // A paste, while the panel has the keyboard: there is nothing to type in
 	}
 	p := m.activePane()
 	*p, cmd = p.update(msg)

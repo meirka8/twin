@@ -90,7 +90,24 @@ responsibility rather than by feature:
   nothing else calls git. `m.setGit` starts or stops it when `[view] git` changes. A failure is
   logged once per root.
 - `owner.go` — `ownerName(uid)` looks the user up once per uid (`lookupUser`, which tests stub);
-  `ownerOf(info)` for a `fs.FileInfo`. Run in the listing command, never in `View`.
+  `ownerOf(info)` for a `fs.FileInfo`; `groupName(gid)` through `lookupGroup`, which tests stub too. Run in a command, never in `View`.
+- `panel.go` — quick view (Ctrl+Q) and info (Ctrl+L): `m.panel`, a `sidePanel`, a display mode of
+  the inactive pane, not a modal. `syncPanel` runs after every message in `Update`, compares what
+  the active cursor is on (`panelKey`) with `want`, and only schedules a numbered read after
+  `panelDelay` (80 ms; 0 in tests) as a `panelDueMsg`; `panelReadMsg` is dropped unless its `seq`
+  and `want` are still current. `quickText` reads through the pane's `Source`, at most
+  `previewLimit`; `folderSummary` lists a folder. `togglePanel` switches the mode, `switchPane`
+  (Tab) moves the keyboard to the panel (`focused`), where `panelKeyPress` scrolls and Esc gives it
+  back and any other key runs its action. The hidden pane is untouched and stays live, so Copy and
+  Move still go to its directory.
+- `panel_info.go` — what info shows: `readInfo` (in a command: `statx`, owner and group, link
+  target, MIME) and `infoFields`, which also draws from the model (folder size, git mark).
+  `mountFor` finds the mount by mount ID through `mountByID`, which reads `mountInfoFile`
+  (`/proc/self/mountinfo`; tests set it to `os.DevNull`), else by the longest mount point. Non-local
+  sources get only what the listing has.
+- `panel_view.go` — `m.panelView(w, h)`: a box the size of the inactive pane, the mode and name in
+  the top border, `→ dir` of the hidden pane in the bottom one; `panelLines` wraps the text or
+  the fields. Pure drawing.
 - `pane_view.go` — the pane's rendering: `pane.view(st, listing)` with the model's `m.listing()`
   (mode, columns, `m.now` for relative ages, which tests fix), `fullRow` / `briefRow` and `fitRow`
   to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left. `nameCell`
@@ -141,9 +158,9 @@ responsibility rather than by feature:
   an `asyncConfirm`, removing only what it counted. `forgetTrashed` drops the entries of items
   gone from the trash from the undo stack.
 - `update.go` — `Update()` wraps `route`, which does the routing below, and calls `m.syncJobs()`
-  after every message (see `view_jobs.go`). A `result` (see `msg.go`) applies itself, whatever modal
+  and `m.syncPanel()` after every message (see `view_jobs.go`, `panel.go`). A `result` (see `msg.go`) applies itself, whatever modal
   is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
-  top of the stack if there is one, otherwise to the action bound to it (`runKey`) and then to
+  top of the stack if there is one, otherwise (when the panel has the keyboard) to `panelKeyPress`, otherwise to the action bound to it (`runKey`) and then to
   the active pane's `update()`; any other message (pastes) goes to the top modal or the pane
   (`updateInput`). `reportError` and the toast (`toastExpiredMsg`) live here; `m.notify` (in `model.go`) shows an
   info notice in the status bar, not logged, which an error toast hides.
@@ -413,7 +430,7 @@ responsibility rather than by feature:
   as long when failed, until `jobFlashOverMsg`; tests set it to 0) and lays the panes out again
   when `barHeights` differ from `laidBars`.
 - `view.go` — `View()` (a `tea.View`: alt screen and keyboard enhancements are declared there)
-  and the layout: the two panes (each from `pane.view()`), status bar and key bar
+  and the layout: the two panes (each from `pane.view()`; `panesView` draws the panel in place of the inactive one), status bar and key bar
   (`keyBarView`: one line, each bound F-key with its action's title, dimmed while the action is
   disabled, the width shared out). A terminal too short for the panes
   and the bars drops the key bar, then the job strip, then the status bar (`bars()` decides; `barHeights` lists the heights), and `render` cuts

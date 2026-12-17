@@ -1,0 +1,12 @@
+┌─ /h/u/projects ──┐┌─ notes.txt ──────┐
+│ ..               ││ Twin notes       │
+│ docs             ││                  │
+│ locked           ││ Copy goes from   │
+│ src              ││ the active pane  │
+│ go.mod           ││ to the other     │
+│ notes.txt        ││ one.             │
+│ Привет мир.md    ││ A long line that │
+│ שלום עולם.txt    ││ the preview has  │
+└──────── 9 items ─┘└─ → /h/u/backup ──┘
+ notes.txt | -rw-r--r-- | user | 153 B…
+1Help3View4Edit5Cop6Mov7MkD8Tra9Pal10Qui
