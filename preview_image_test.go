@@ -23,22 +23,16 @@ import (
 	"golang.org/x/image/tiff"
 )
 
-// tinyPNG is a 4×4 picture of fixed colours, its bottom right pixel transparent.
+// tinyPNG is a 4×4 picture of fixed colours, its bottom right pixel transparent. It is a
+// file, not encoded here: png.Encode's output differs between Go versions, and the header
+// line shows the file's size.
 func tinyPNG(t *testing.T) []byte {
 	t.Helper()
-	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
-	cols := []color.NRGBA{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}, {255, 255, 255, 255}}
-	for y := range 4 {
-		for x := range 4 {
-			img.SetNRGBA(x, y, cols[(x+y)%4])
-		}
-	}
-	img.SetNRGBA(3, 3, color.NRGBA{})
-	var b bytes.Buffer
-	if err := png.Encode(&b, img); err != nil {
+	data, err := os.ReadFile(filepath.Join("testdata", "images", "four.png"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	return b.Bytes()
+	return data
 }
 
 // bombPNG is a PNG of a few bytes whose header declares w×h RGBA pixels of depth bits.
