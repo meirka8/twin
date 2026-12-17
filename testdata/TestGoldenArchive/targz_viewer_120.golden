@@ -1,0 +1,22 @@
+╔══════════════════════════════════════════════════════════╗┌─ /home/user/other ───────────────────────────────────────┐
+║                                                          ║│ ..                                                       │
+║  tar.gz archive, 4.0K                                    ║│ x                                      0   2d -rw-r--r-- │
+║  3 files, 1 folder, 21 B unpacked                        ║│                                                          │
+║  1 entry with an unsafe path (absolute or ..)            ║│                                                          │
+║                                                          ║│                                                          │
+║  drwxr-xr-x     -  site/                                 ║│                                                          │
+║  -rw-r--r--    12  site/index.html                       ║│                                                          │
+║  lrwxrwxrwx     0  site/latest -> index.html             ║│                                                          │
+║  -rw-r--r--     9  ../escape.sh (unsafe path)            ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+║                                                          ║│                                                          │
+╚══════════════════════════════════════════════════════════╝└───────────────────────────────────────────────── 1 item ─┘
+ [h] Hex  [Esc] Close
+1Help       2Menu       3View       4Edit       5Copy       6Move       7MkDir      8Trash      9Palette    10Quit

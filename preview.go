@@ -62,6 +62,9 @@ import (
 //   - The user's toggles (previewOptions) are applied in produce, after detectKind: hex
 //     sends any file but an empty one to the hex view; diff, when on, wins over hex, as it
 //     shows a change rather than the bytes.
+//   - A document whose lines pass previewDocMax bytes is cut there, with a line saying so
+//     (capDoc, in finish), so that no previewer's document can hold the UI while it is
+//     wrapped.
 //   - A long document can page: previewDoc.pager gives its lines a range at a time
 //     (previewRunner.fetch, the viewer only; quick view shows doc.lines). A pager holds no
 //     open file: each fetch opens what it reads.
@@ -592,8 +595,8 @@ func (r *previewRunner) produce(req previewRequest) produced {
 func (r *previewRunner) finish(slot previewSlot, seq int, pr produced) previewDoneMsg {
 	req := pr.req
 	msg := previewDoneMsg{slot: slot, seq: seq, file: req.file, err: pr.err, kept: pr.kept}
-	msg.doc = pr.stage.doc
-	msg.doc.lines = sgrLines(pr.stage.doc.lines)
+	msg.doc = capDoc(pr.stage.doc)
+	msg.doc.lines = sgrLines(msg.doc.lines)
 	msg.doc.sized = pr.p != nil && pr.p.traits().bySize
 	if pr.err != nil || pr.stage.next == nil {
 		if t := pr.p; pr.err == nil && t != nil && !t.traits().noCache && !pr.stage.transient && req.check.fresh() && req.ctx.Err() == nil {
@@ -616,6 +619,25 @@ func (r *previewRunner) finish(slot previewSlot, seq int, pr produced) previewDo
 		return r.finish(slot, seq, produced{req: req, p: pr.p, stage: stage})
 	}
 	return msg
+}
+
+// previewDocMax is the most bytes of lines a document may hold when it reaches its
+// consumer; tests lower it.
+var previewDocMax = 4 << 20
+
+// capDoc is d cut to its first lines within previewDocMax bytes, then a line saying so, and
+// marked partial: the consumers wrap a document in Update, and one of tens of megabytes
+// would hold the UI for seconds. A document within the bound is returned as it is.
+func capDoc(d previewDoc) previewDoc {
+	total := 0
+	for i, l := range d.lines {
+		if total += len(l) + 1; total > previewDocMax {
+			d.lines = append(d.lines[:i:i], "--- Preview cut at "+formatBytes(int64(previewDocMax))+" ---")
+			d.partial = true
+			return d
+		}
+	}
+	return d
 }
 
 // sgrReset ends every colour and attribute.
