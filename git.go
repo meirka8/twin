@@ -33,10 +33,32 @@ package main
 //     (protocol.allow=never is passed too, but a repository's protocol.<name>.allow beats it);
 //   - sets GIT_CEILING_DIRECTORIES to the root's parent, so git never reports a repository
 //     above the root findRepoRoot chose as this one;
-//   - sets status.submoduleSummary=false and --no-pager, which porcelain ignores anyway.
+//   - sets status.submoduleSummary=false and --no-pager, which porcelain ignores anyway;
+//   - sets diff.orderFile=/dev/null: status compares HEAD with the index through the diff
+//     machinery, which reads the file diff.orderFile names, and a FIFO there would block
+//     git until gitTimeout.
+//   - sets core.hooksPath=/dev/null, so that no hook of the repository's could run even if
+//     a command did write the index (post-index-change) or ran one;
+//   - drops GIT_CONFIG from the environment: with it, `git config --list` reads that file
+//     alone, so the repository's filters would go unseen and unpinned while the command
+//     itself still reads .git/config (see gitEnv).
+// The diff the viewer shows (gitDiff, `d` in the viewer and quick view) runs under the same
+// rules, the filters pinned the same way (diffing the work tree hashes a file through its
+// clean filter). It uses the plumbing diff-files and diff-index, never `git diff`, which
+// refreshes the index of a stat-dirty file and writes it (running post-index-change),
+// whatever --no-optional-locks says. It also passes --no-ext-diff (diff.external,
+// diff.<driver>.command, GIT_EXTERNAL_DIFF), --no-textconv (diff.<driver>.textconv),
+// --no-color, --submodule=short (diff.submodule=diff would read a submodule's unvetted
+// configuration), -O/dev/null (as diff.orderFile=/dev/null above), core.bigFileThreshold
+// pinned after the repository's settings, and --literal-pathspecs, so a name with '*' or
+// ':(...)' is only itself. Its paths are checked to be plain paths relative to the root,
+// never outside it (gitDiffSpec.check); before it runs, the size of every blob and file it
+// would compare is looked up without reading it (ls-tree -l, ls-files -s with cat-file -s,
+// lstat), and a side over gitDiffMaxFile is refused, since git holds both sides and more in
+// memory; its output is cut at gitDiffLimit: git is killed past it.
 // Other configuration status reads (core.autocrlf, core.attributesFile, includes, ...) is
-// interpreted by git itself and runs nothing. Hooks do not run on status, and the index,
-// which post-index-change would follow, is never written. The user's own filters (git-lfs,
+// interpreted by git itself and runs nothing. Hooks do not run on status or on the
+// plumbing diffs, and neither writes the index. The user's own filters (git-lfs,
 // say) are trusted and do run, and may write under .git while status runs: that is the
 // user's own configuration doing what it says.
 //
@@ -62,11 +84,14 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // gitTimeout bounds one read of a repository's status. A variable so that tests need not
@@ -83,19 +108,115 @@ var gitSafeArgs = []string{
 	"-c", "core.fsmonitor=false",
 	"-c", "protocol.allow=never",
 	"-c", "status.submoduleSummary=false",
+	"-c", "diff.orderFile=/dev/null",
+	"-c", "core.hooksPath=/dev/null",
 }
 
 // runGit runs git with args in dir and returns its standard output. Tests replace it. Git
 // gets no standard input, so it never prompts, and its stderr comes back in the
 // *exec.ExitError. It runs in a process group of its own, so that when ctx ends whatever it
-// started dies with it; Wait gives up on the pipes a moment later regardless.
+// started dies with it; Wait gives up on the pipes a moment later regardless. A ctx from
+// withGitLimit bounds the output: see execGitCapped.
 var runGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	if limit, ok := ctx.Value(gitLimitKey{}).(int); ok {
+		return execGitCapped(ctx, dir, limit, args...)
+	}
+	return gitCommand(ctx, dir, args...).Output()
+}
+
+// gitCommand is the command runGit runs: git with gitSafeArgs, in dir, with gitEnv.
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append(append(append([]string{}, gitSafeArgs...), "-C", dir), args...)...)
 	cmd.Env = gitEnv(os.Environ(), gitCeiling(dir))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 500 * time.Millisecond
-	return cmd.Output()
+	return cmd
+}
+
+// gitLimitKey is the context key of the output limit withGitLimit sets.
+type gitLimitKey struct{}
+
+// withGitLimit is ctx telling runGit to keep at most limit+1 bytes of output: one more
+// than limit says the output went on.
+func withGitLimit(ctx context.Context, limit int) context.Context {
+	return context.WithValue(ctx, gitLimitKey{}, limit)
+}
+
+// gitMemLimit and gitCPULimit bound the address space and the CPU seconds of a git run
+// with a limited output (the diff): a backstop for whatever diffSizes cannot see (a blob
+// that grows between the look-up and the diff, a work-tree file swapped meanwhile). With
+// pack windows pinned small (gitDiffArgs), git needs far less. Variables for tests.
+var (
+	gitMemLimit uint64 = 1 << 30
+	gitCPULimit uint64 = 10
+)
+
+// limitGit sets gitMemLimit and gitCPULimit on the process pid, just started. It is set
+// from outside after the start, so for the moment between the two git runs unlimited:
+// enough to load itself, not to read a blob. A git over the limit fails to allocate and
+// says so ("Out of memory"), or is killed by the kernel; either is a failed diff.
+func limitGit(pid int) error {
+	if err := unix.Prlimit(pid, unix.RLIMIT_AS, &unix.Rlimit{Cur: gitMemLimit, Max: gitMemLimit}, nil); err != nil {
+		return err
+	}
+	return unix.Prlimit(pid, unix.RLIMIT_CPU, &unix.Rlimit{Cur: gitCPULimit, Max: gitCPULimit}, nil)
+}
+
+// gitStderrLimit is how much of git's stderr a capped run keeps for its error.
+const gitStderrLimit = 64 << 10
+
+// execGitCapped is runGit keeping at most limit+1 bytes of standard output: once git has
+// written more, it is killed with its process group and what was kept is returned without
+// an error, the kill being Twin's own doing. Memory stays bounded however much git writes,
+// and git's own memory and CPU time are bounded too (limitGit).
+func execGitCapped(ctx context.Context, dir string, limit int, args ...string) ([]byte, error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd := gitCommand(ctx, dir, args...)
+	out := &cappedBuffer{limit: limit + 1, full: stop}
+	errOut := &cappedBuffer{limit: gitStderrLimit}
+	cmd.Stdout, cmd.Stderr = out, errOut
+	err := cmd.Start()
+	if err == nil {
+		if lerr := limitGit(cmd.Process.Pid); lerr != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("could not limit git's memory: %w", lerr)
+		}
+		err = cmd.Wait() // Wait has finished the copies: out is no longer written
+	}
+	if out.over {
+		return out.buf.Bytes(), nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		exitErr.Stderr = errOut.buf.Bytes()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out.buf.Bytes(), nil
+}
+
+// cappedBuffer keeps the first limit bytes written to it and drops the rest, calling full
+// (if set) once something is dropped. Writes never fail, so the writer is never blocked.
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+	full  func()
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if room := c.limit - c.buf.Len(); room > 0 {
+		c.buf.Write(p[:min(len(p), room)])
+	}
+	if len(p) > 0 && c.buf.Len() >= c.limit && !c.over && c.full != nil {
+		c.over = true
+		c.full()
+	}
+	return len(p), nil
 }
 
 // gitConfigArgs list every configuration setting with its scope, includes followed.
@@ -115,6 +236,11 @@ func gitEnv(env []string, ceiling string) []string {
 		"GIT_OBJECT_DIRECTORY": true, "GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
 		"GIT_NAMESPACE": true, "GIT_PREFIX": true, "LC_ALL": true, "LANGUAGE": true,
 		"GIT_NO_LAZY_FETCH": true, "GIT_ALLOW_PROTOCOL": true, "GIT_CEILING_DIRECTORIES": true,
+		// git config --list would read this file alone, not the repository's (see Trust).
+		"GIT_CONFIG": true,
+		// Pathspecs are as the command line says (gitDiff passes --literal-pathspecs).
+		"GIT_LITERAL_PATHSPECS": true, "GIT_GLOB_PATHSPECS": true, "GIT_NOGLOB_PATHSPECS": true,
+		"GIT_ICASE_PATHSPECS": true,
 	}
 	out := make([]string, 0, len(env)+4)
 	for _, kv := range env {
@@ -610,17 +736,13 @@ func loadGitStatus(ctx context.Context, root string) (*gitStatus, error) {
 	if !checkGitDir(root) || strings.Contains(gitCeiling(root), ":") {
 		return nil, errNoGitStatus
 	}
-	list, err := runGit(ctx, root, gitConfigArgs...)
+	overrides, err := gitOverrides(ctx, "status", root)
 	if err != nil {
-		return nil, gitFailure(ctx, root, err)
-	}
-	overrides, err := repoConfigOverrides(list)
-	if err != nil {
-		return nil, fmt.Errorf("git status in %s: %w", root, err)
+		return nil, err
 	}
 	out, err := runGit(ctx, root, append(overrides, gitStatusArgs...)...)
 	if err != nil {
-		return nil, gitFailure(ctx, root, err)
+		return nil, gitFailure(ctx, "status", root, err)
 	}
 	s, err := parseGitStatus(out)
 	if err != nil {
@@ -630,24 +752,59 @@ func loadGitStatus(ctx context.Context, root string) (*gitStatus, error) {
 	return &s, nil
 }
 
-// gitFailure says why git failed in root, or errNoGitStatus when that is no failure.
-func gitFailure(ctx context.Context, root string, err error) error {
+// gitOverrides reads the configuration of the repository at root and returns the -c
+// arguments that pin its filters (see Trust above); what names the git command for errors.
+func gitOverrides(ctx context.Context, what, root string) ([]string, error) {
+	overrides, _, err := gitOverridesList(ctx, what, root)
+	return overrides, err
+}
+
+// gitOverridesList is gitOverrides that also returns the configuration it read (the output
+// of gitConfigArgs).
+func gitOverridesList(ctx context.Context, what, root string) ([]string, []byte, error) {
+	list, err := runGit(ctx, root, gitConfigArgs...)
+	if err != nil {
+		return nil, nil, gitFailure(ctx, what, root, err)
+	}
+	overrides, err := repoConfigOverrides(list)
+	if err != nil {
+		return nil, nil, fmt.Errorf("git %s in %s: %w", what, root, err)
+	}
+	return overrides, list, nil
+}
+
+// configSets reports whether the configuration list (the output of gitConfigArgs) sets key,
+// a lower-case section.name, in any scope.
+func configSets(list []byte, key string) bool {
+	fields := bytes.Split(list, []byte{0})
+	for i := 1; i < len(fields); i += 2 {
+		k, _, _ := strings.Cut(string(fields[i]), "\n")
+		if strings.EqualFold(k, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// gitFailure says why git (the command what) failed in root, or errNoGitStatus when that
+// is no failure.
+func gitFailure(ctx context.Context, what, root string, err error) error {
 	var exitErr *exec.ExitError
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
 		return errNoGitStatus
 	case ctx.Err() != nil:
-		return fmt.Errorf("git status in %s: %w", root, ctx.Err())
+		return fmt.Errorf("git %s in %s: %w", what, root, ctx.Err())
 	case errors.As(err, &exitErr):
 		msg := strings.TrimSpace(string(exitErr.Stderr))
 		if strings.Contains(msg, "not a git repository") || strings.Contains(msg, "detected dubious ownership") {
 			return errNoGitStatus
 		}
 		if first, _, _ := strings.Cut(msg, "\n"); first != "" {
-			return fmt.Errorf("git status in %s: %s", root, strings.TrimPrefix(first, "fatal: "))
+			return fmt.Errorf("git %s in %s: %s", what, root, strings.TrimPrefix(first, "fatal: "))
 		}
 	}
-	return fmt.Errorf("git status in %s: %w", root, err)
+	return fmt.Errorf("git %s in %s: %w", what, root, err)
 }
 
 // gitCache holds one status per repository root, safe for concurrent use. A status is read
@@ -733,4 +890,305 @@ func (c *gitCache) invalidate(root string) {
 		delete(c.repos, root)
 	}
 	c.mu.Unlock()
+}
+
+// gitDiffMode is what a diff compares.
+type gitDiffMode uint8
+
+const (
+	diffNone     gitDiffMode = iota // No diff: the zero value of gitDiffSpec
+	diffWorktree                    // The index with the work tree: diff-files
+	diffStaged                      // HEAD (or the empty tree) with the index: diff-index --cached
+	diffHead                        // HEAD with the work tree: diff-index HEAD
+)
+
+// gitDiffLimit is the most bytes of a diff that are shown: the viewer wraps and styles all
+// of it whenever its width changes.
+const gitDiffLimit = 256 << 10
+
+// gitDiffMaxFile is the largest blob or file a diff compares: git holds both sides of a
+// diff in memory, several times over, and inflates a blob whole.
+const gitDiffMaxFile = 32 << 20
+
+// gitDiffSpec says which diff to show: of the file rel (and orig, the path a rename or copy
+// came from, if any), both relative to the repository root, compared as mode says; noHead
+// says the branch has no commit yet. Comparable: it is part of previewOptions.
+type gitDiffSpec struct {
+	root, rel, orig string
+	mode            gitDiffMode
+	noHead          bool
+}
+
+// diffModeOf is the diff that shows f's changes, and false for an entry that has none to
+// show: untracked, a submodule, clean. A file changed in both the index and the work tree is
+// compared with HEAD, if there is one; before the first commit, the index with the work tree.
+// A conflicted file shows git's combined diff.
+func diffModeOf(f gitFileStatus, hasHead bool) (gitDiffMode, bool) {
+	switch {
+	case f.submodule || f.index == '?':
+		return diffNone, false
+	case f.unmerged:
+		return diffWorktree, true
+	case f.index != '.' && f.worktree != '.' && hasHead:
+		return diffHead, true
+	case f.worktree != '.':
+		return diffWorktree, true
+	case f.index != '.':
+		return diffStaged, true
+	}
+	return diffNone, false
+}
+
+// errBadDiffPath refuses a path gitDiff will not hand to git.
+var errBadDiffPath = errors.New("not a path inside the repository")
+
+// errOtherWorktree refuses a diff in a repository whose configuration sets core.worktree.
+var errOtherWorktree = errors.New("the repository's configuration puts its work tree elsewhere (core.worktree)")
+
+// errTooBigToDiff refuses a diff of a blob or a file over gitDiffMaxFile.
+var errTooBigToDiff = errors.New("too big to diff")
+
+// check refuses a spec whose paths are not plain paths below the root: empty, absolute,
+// not clean, with a ".." or a .git part. root must be absolute.
+func (d gitDiffSpec) check() error {
+	if d.mode == diffNone || d.mode > diffHead || d.mode == diffHead && d.noHead {
+		return fmt.Errorf("git diff: no diff asked for")
+	}
+	if !filepath.IsAbs(d.root) {
+		return fmt.Errorf("git diff in %q: %w", d.root, errBadDiffPath)
+	}
+	for _, p := range d.paths() {
+		bad := p == "" || path.IsAbs(p) || path.Clean(p) != p || strings.ContainsRune(p, 0)
+		for _, part := range strings.Split(p, "/") {
+			bad = bad || part == ".." || part == "." || strings.EqualFold(part, ".git")
+		}
+		if bad {
+			return fmt.Errorf("git diff of %q: %w", p, errBadDiffPath)
+		}
+	}
+	return nil
+}
+
+// paths are the paths the diff is of: rel, and orig for a diff with HEAD, where git pairs
+// the two as a rename. The index and the work tree have no orig.
+func (d gitDiffSpec) paths() []string {
+	if d.orig != "" && d.mode != diffWorktree {
+		return []string{d.rel, d.orig}
+	}
+	return []string{d.rel}
+}
+
+// gitDiffOptions are the options of every diff (see Trust above).
+var gitDiffOptions = []string{"-p", "--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", "-O/dev/null"}
+
+// gitDiffArgs are the arguments of the diff d asks for, after the -c overrides (see Trust);
+// tree is the empty tree's id, for a diff of the index before the first commit.
+func gitDiffArgs(d gitDiffSpec, tree string) []string {
+	args := []string{"-c", fmt.Sprintf("core.bigFileThreshold=%d", gitDiffMaxFile),
+		"-c", "core.packedGitWindowSize=32m", "-c", "core.packedGitLimit=128m", "--literal-pathspecs"}
+	switch d.mode {
+	case diffWorktree:
+		args = append(append(args, "diff-files"), gitDiffOptions...)
+	case diffStaged:
+		args = append(append(append(args, "diff-index"), gitDiffOptions...), "-M", "--cached", tree)
+	case diffHead:
+		args = append(append(append(args, "diff-index"), gitDiffOptions...), "-M", "HEAD")
+	}
+	return append(append(args, "--"), d.paths()...)
+}
+
+// errNoGitDiff means there is no repository git may be started in at the root, or git is
+// missing.
+var errNoGitDiff = errors.New("no git repository here, or git is not installed")
+
+// gitDiff runs the diff d asks for (see Trust above) and returns its output, at most
+// gitDiffLimit bytes, cut at the end of a line, and whether it was cut. It writes nothing,
+// refuses a side over gitDiffMaxFile with errTooBigToDiff, and takes at most gitTimeout.
+func gitDiff(ctx context.Context, d gitDiffSpec) ([]byte, bool, error) {
+	if err := d.check(); err != nil {
+		return nil, false, err
+	}
+	if !checkGitDir(d.root) || strings.Contains(gitCeiling(d.root), ":") {
+		return nil, false, fmt.Errorf("git diff in %s: %w", d.root, errNoGitDiff)
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	out, cut, err := runGitDiff(ctx, d)
+	if errors.Is(err, errNoGitStatus) {
+		err = fmt.Errorf("git diff in %s: %w", d.root, errNoGitDiff)
+	}
+	return out, cut, err
+}
+
+// runGitDiff is gitDiff once d is checked.
+func runGitDiff(ctx context.Context, d gitDiffSpec) ([]byte, bool, error) {
+	overrides, list, err := gitOverridesList(ctx, "diff", d.root)
+	if err != nil {
+		return nil, false, err
+	}
+	if configSets(list, "core.worktree") {
+		// Git would diff files elsewhere than the ones diffSizes looks at.
+		return nil, false, fmt.Errorf("git diff in %s: %w", d.root, errOtherWorktree)
+	}
+	run := func(ctx context.Context, args ...string) ([]byte, error) {
+		out, err := runGit(ctx, d.root, append(slices.Clone(overrides), args...)...)
+		if err != nil {
+			return nil, gitFailure(ctx, "diff", d.root, err)
+		}
+		return out, nil
+	}
+	if err := diffSizes(ctx, d, run); err != nil {
+		return nil, false, err
+	}
+	tree := ""
+	if d.mode == diffStaged {
+		if tree = "HEAD"; d.noHead {
+			out, err := run(ctx, "hash-object", "-t", "tree", "--no-filters", os.DevNull)
+			if tree = strings.TrimSpace(string(out)); err == nil && !isObjectID(tree) {
+				err = fmt.Errorf("git diff in %s: no empty tree but %q", d.root, tree)
+			}
+			if err != nil {
+				return nil, false, err
+			}
+		}
+	}
+	out, err := runGit(withGitLimit(ctx, gitDiffLimit), d.root, append(slices.Clone(overrides), gitDiffArgs(d, tree)...)...)
+	if overLimit(ctx, err) {
+		return nil, false, fmt.Errorf("git diff of %s: %w (git ran out of its %s of memory)", d.rel, errTooBigToDiff, formatBytes(int64(gitMemLimit)))
+	}
+	if err != nil {
+		return nil, false, gitFailure(ctx, "diff", d.root, err)
+	}
+	if len(out) <= gitDiffLimit {
+		return out, false, nil
+	}
+	out = out[:gitDiffLimit]
+	if i := bytes.LastIndexByte(out, '\n'); i >= 0 {
+		out = out[:i+1]
+	}
+	return out, true, nil
+}
+
+// diffSizes refuses, with errTooBigToDiff, a diff that would compare a blob or a file over
+// gitDiffMaxFile, and one whose work-tree side is neither a file nor a symlink. It looks
+// the sizes up without reading the contents: ls-tree -r -l for HEAD, ls-files -s and
+// cat-file -s for the index (every stage of a conflict), lstat for the work tree. A pathspec
+// also matches what is below a folder of that name: any entry git lists that is not one of
+// the paths themselves refuses the diff, since its work-tree file would not be looked at.
+func diffSizes(ctx context.Context, d gitDiffSpec, run func(context.Context, ...string) ([]byte, error)) error {
+	paths := d.paths()
+	tooBig := func(p string, size int64) error {
+		if size > gitDiffMaxFile {
+			return fmt.Errorf("git diff of %s: %w (%s, over %s)", p, errTooBigToDiff, formatBytes(size), formatBytes(gitDiffMaxFile))
+		}
+		return nil
+	}
+	// records lists git's records of the paths: each one's fields and path.
+	records := func(args ...string) ([][]string, []string, error) {
+		out, err := run(ctx, append(append([]string{"--literal-pathspecs"}, args...), paths...)...)
+		if err != nil {
+			return nil, nil, err
+		}
+		var metas [][]string
+		var names []string
+		for rec := range bytes.SplitSeq(out, []byte{0}) {
+			if len(rec) == 0 {
+				continue
+			}
+			meta, p, ok := strings.Cut(string(rec), "\t")
+			if !ok {
+				return nil, nil, fmt.Errorf("git diff in %s: malformed record %q", d.root, rec)
+			}
+			if !slices.Contains(paths, p) {
+				return nil, nil, fmt.Errorf("git diff of %s: git has %s, below it, as well", paths[0], p)
+			}
+			metas, names = append(metas, strings.Fields(meta)), append(names, p)
+		}
+		return metas, names, nil
+	}
+	if (d.mode == diffStaged || d.mode == diffHead) && !d.noHead {
+		metas, names, err := records("ls-tree", "-r", "-l", "-z", "HEAD", "--")
+		if err != nil {
+			return err
+		}
+		for i, f := range metas {
+			if len(f) != 4 || f[1] != "blob" {
+				continue // A submodule's commit: --submodule=short shows its id
+			}
+			size, err := strconv.ParseInt(f[3], 10, 64)
+			if err != nil {
+				return fmt.Errorf("git diff of %s: size %q", names[i], f[3])
+			}
+			if err := tooBig(names[i], size); err != nil {
+				return err
+			}
+		}
+	}
+	metas, names, err := records("ls-files", "-s", "-z", "--")
+	if err != nil {
+		return err
+	}
+	// Every mode sizes the index blobs: diff-index HEAD (diffHead) takes the work-tree side
+	// from the index blob when the entry is stat-clean and an attribute converts it.
+	{
+		for i, f := range metas {
+			if len(f) != 3 || !isObjectID(f[1]) || f[0] == "160000" {
+				continue
+			}
+			sized, err := run(ctx, "cat-file", "-s", f[1])
+			if err != nil {
+				return err
+			}
+			size, err := strconv.ParseInt(strings.TrimSpace(string(sized)), 10, 64)
+			if err != nil {
+				return fmt.Errorf("git diff of %s: size %q", names[i], sized)
+			}
+			if err := tooBig(names[i], size); err != nil {
+				return err
+			}
+		}
+	}
+	if d.mode == diffWorktree || d.mode == diffHead {
+		for _, p := range paths {
+			info, err := os.Lstat(filepath.Join(d.root, filepath.FromSlash(p)))
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				continue
+			case err != nil:
+				return fmt.Errorf("git diff: %w", err)
+			case !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0:
+				return fmt.Errorf("git diff of %s: not a file", p)
+			}
+			if err := tooBig(p, info.Size()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// overLimit reports whether err is git's failure to stay within limitGit's limits: it says
+// it is out of memory or could not map a file, or a signal killed it while ctx was still on
+// (SIGKILL or SIGXCPU past the CPU limit, SIGSEGV on a stack it could not grow).
+func overLimit(ctx context.Context, err error) bool {
+	var exitErr *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exitErr) {
+		return false
+	}
+	stderr := string(exitErr.Stderr)
+	if strings.Contains(stderr, "Out of memory") || strings.Contains(stderr, "mmap failed") {
+		return true
+	}
+	if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		switch ws.Signal() {
+		case syscall.SIGKILL, syscall.SIGXCPU, syscall.SIGSEGV:
+			return true
+		}
+	}
+	return false
+}
+
+// isObjectID reports whether s is a full object id: 40 (SHA-1) or 64 (SHA-256) hex digits.
+func isObjectID(s string) bool {
+	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
 }

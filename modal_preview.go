@@ -35,6 +35,7 @@ type previewModal struct {
 	total  int
 	pages  map[int][]string
 	asking int
+	diff   gitDiffSpec // The git diff shown in place of the file (d; preview_diff.go); none for the file
 }
 
 // viewerKey is a key of the viewer (F3) and of quick view while it has the keyboard: local
@@ -45,20 +46,22 @@ type viewerKey struct {
 	keys  string // As the help screen shows them, the hint's key first: "h F4"
 	short string // In the hint line, after the first key: "Hex"
 	help  string // On the help screen
-	// applies says whether the hint shows the key for the viewer p; nil means always.
-	applies func(p previewModal) bool
+	// applies says whether the hint shows the key for the viewer p of m; nil means always.
+	applies func(m *model, p previewModal) bool
 }
 
 var viewerKeys = []viewerKey{
 	{keys: "h F4", short: "Hex", help: "Hex view of the file, text too, and back (F4 in the viewer only)",
-		applies: func(p previewModal) bool { return !p.file.IsDir }},
+		applies: func(_ *model, p previewModal) bool { return !p.file.IsDir }},
+	{keys: "d", short: "Git diff", help: "The git diff of a changed file in place of its content, and back",
+		applies: func(m *model, p previewModal) bool { return p.diff.mode != diffNone || p.canDiff(m) }},
 }
 
-// viewerHint is the hint line of the viewer p: the keys that apply to it, then Esc.
-func viewerHint(p previewModal) string {
+// viewerHint is the hint line of the viewer p of m: the keys that apply to it, then Esc.
+func viewerHint(m *model, p previewModal) string {
 	var b strings.Builder
 	for _, k := range viewerKeys {
-		if k.applies != nil && !k.applies(p) {
+		if k.applies != nil && !k.applies(m, p) {
 			continue
 		}
 		first, _, _ := strings.Cut(k.keys, " ")
@@ -185,6 +188,8 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 			p.hex = !p.hex
 			return p.reread(m)
 		}
+	case "d":
+		return p.toggleDiff(m)
 	}
 	p.scrollY = max(min(p.scrollY, maxScroll), 0)
 	return p.fetchShown(m, height)
@@ -210,16 +215,16 @@ func (p previewModal) statusView(*model) string { return "" }
 // hintLine is the viewer's hint (viewerHint), which the status bar shows unless an error or
 // a notice is up (see statusBarView).
 func (p previewModal) hintLine(m *model) string {
-	if !p.hasKeys() {
+	if !p.hasKeys(m) {
 		return "" // The entry under the cursor, as with no viewer
 	}
-	return m.styles.statusBar.Render(ansi.Truncate(viewerHint(p), max(m.width-m.styles.statusBar.GetHorizontalFrameSize(), 0), "…"))
+	return m.styles.statusBar.Render(ansi.Truncate(viewerHint(m, p), max(m.width-m.styles.statusBar.GetHorizontalFrameSize(), 0), "…"))
 }
 
-// hasKeys reports whether any viewer key applies to p.
-func (p previewModal) hasKeys() bool {
+// hasKeys reports whether any viewer key applies to p, of m.
+func (p previewModal) hasKeys(m *model) bool {
 	for _, k := range viewerKeys {
-		if k.applies == nil || k.applies(p) {
+		if k.applies == nil || k.applies(m, p) {
 			return true
 		}
 	}
@@ -242,7 +247,7 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 	width, height := previewArea(m)
 	st := m.styles
 	req := previewRequest{source: p.source, file: p.file, width: width, height: height, styles: &st, styleGen: m.styleGen}
-	req.opts.hex = p.hex
+	req.opts.hex, req.opts.diff = p.hex, p.diff
 	req = m.folderOptions(m.activePane(), req)
 	p = p.reset()
 	p.seq, p.docWidth = m.viewSeq, width

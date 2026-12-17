@@ -632,7 +632,9 @@ func TestRunGitKillsItsChildren(t *testing.T) {
 
 func TestGitEnv(t *testing.T) {
 	env := []string{"PATH=/bin", "GIT_DIR=/x", "GIT_WORK_TREE=/y", "LC_ALL=de_DE", "GIT_CONFIG_GLOBAL=/g",
-		"GIT_NO_LAZY_FETCH=0", "GIT_ALLOW_PROTOCOL=ext:ssh", "GIT_CEILING_DIRECTORIES=/elsewhere"}
+		"GIT_NO_LAZY_FETCH=0", "GIT_ALLOW_PROTOCOL=ext:ssh", "GIT_CEILING_DIRECTORIES=/elsewhere",
+		"GIT_CONFIG=/dev/null", "GIT_LITERAL_PATHSPECS=1", "GIT_GLOB_PATHSPECS=1", "GIT_NOGLOB_PATHSPECS=1",
+		"GIT_ICASE_PATHSPECS=1"}
 	got := gitEnv(env, "/home/u")
 	want := "PATH=/bin GIT_CONFIG_GLOBAL=/g LC_ALL=C GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= GIT_CEILING_DIRECTORIES=/home/u"
 	if strings.Join(got, " ") != want {
