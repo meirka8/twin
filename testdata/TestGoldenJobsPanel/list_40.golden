@@ -1,0 +1,16 @@
+╭──────────────────╮┌─ /h/user/backup ─┐
+│ Jobs · 5 active… ││ ..               │
+│ ⟳ Copy 3 …backup ││ 2025             │
+│   running    ━━… ││ notes.txt        │
+│   3/10 files  4… ││                  │
+│ ‖ Move no…rchive ││                  │
+│   paused     ━━… ││                  │
+│   0/1 files  1m… ││                  │
+│ ○ Delete …er/tmp ││                  │
+│   queued     wa… ││                  │
+│                  ││                  │
+│ [p]ause [c]ance… ││                  │
+╰──────────────────╯└──────── 2 items ─┘
+ ⟳ 5 jobs · 2 running,…  ━━━━╸───   57%
+ .. | parent directory | drwxr-xr-x | …
+1Help3View5Copy6Move7MkDi8Tras9Pale10Qui

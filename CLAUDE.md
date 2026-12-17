@@ -117,7 +117,8 @@ responsibility rather than by feature:
   command, which takes the source(s), checks again. Copy Path is the exception: it copies text.
   A pane that changes source drops its selection, since paths of different sources can look
   alike. Sources are compared with `==`; add `var _ = assertComparable[T]` for a new one.
-- `update.go` — `Update()` only routes. A `result` (see `msg.go`) applies itself, whatever modal
+- `update.go` — `Update()` wraps `route`, which does the routing below, and calls `m.syncJobs()`
+  after every message (see `view_jobs.go`). A `result` (see `msg.go`) applies itself, whatever modal
   is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
   top of the stack if there is one, otherwise to the action bound to it (`runKey`) and then to
   the active pane's `update()`; any other message (pastes) goes to the top modal or the pane
@@ -146,6 +147,7 @@ responsibility rather than by feature:
   with the new destination name when renamed and the `ifOlder` flag; `batchPlan.taken` holds
   the destination's names at plan time, so an automatic name avoids them and the batch;
   `checkFileName` validates a typed name), `modal_favorites.go`, `modal_log.go`,
+  `modal_jobs.go` (the jobs panel: `jobsModal`; `cancelJob` asks the manager's `cancelWaiting`, which decides under the lock whether a job has a place yet, so a waiting job is cancelled at once and a running one after a y/n),
   `modal_palette.go` (the command palette: fuzzy match over title, name and help with
   `sahilm/fuzzy`; Enter on a disabled action shows its `needs`), `modal_help.go` (the help
   screen, generated from `paneKeys` with `paneKeyHelp` and from the actions by `group`),
@@ -253,11 +255,18 @@ responsibility rather than by feature:
   pane's directory, including on SIGHUP, and the favorites only if their last save
   (`favoritesSave`) was never written. `startDir` falls back to the working directory when the saved one is
   gone.
+- `view_jobs.go` — the job strip between the panes and the status bar: `jobGlyphs` (the Unicode set and
+  the ASCII one for `env.asciiOnly`, which also holds the text parts like arrows), one line per job
+  or one summary line (`maxStripJobs`, `minPaneWithStrip`), progress bars, rate and ETA formatting.
+  `m.syncJobs()` takes the snapshot (`jobList`, `jobsAt`) that the strip and the panel draw, keeps
+  the flash bookkeeping (`jobFlashes`; a job that just ended stays for `jobFlashDuration`, twice
+  as long when failed, until `jobFlashOverMsg`; tests set it to 0) and lays the panes out again
+  when `barHeights` differ from `laidBars`.
 - `view.go` — `View()` (a `tea.View`: alt screen and keyboard enhancements are declared there)
   and the layout: the two panes (each from `pane.view()`), status bar and key bar
   (`keyBarView`: one line, each bound F-key with its action's title, dimmed while the action is
   disabled, the width shared out). A terminal too short for the panes
-  and both bars drops the key bar, then the status bar (`barHeights`), and `render` cuts
+  and the bars drops the key bar, then the job strip, then the status bar (`bars()` decides; `barHeights` lists the heights), and `render` cuts
   the screen to the terminal's size. `newLayout` shares a terminal out into a `layout`: the bars (`barHeights`)
   take their lines and the panes the rest, every size clamped at 0 and the right pane taking
   the odd cell (`w - w/2`). `m.resize` runs on `tea.WindowSizeMsg`; `m.relayout` redoes the
@@ -339,7 +348,8 @@ responsibility rather than by feature:
   entry with `NAME is a mount point; ...` and goes on.
 - Copy, move and delete are jobs: start them with `m.startJob`, never by running the engine in
   a command of your own. A test of more than one job runs them with `drive` (`jobs_test.go`),
-  which runs the commands to the end, not `send`.
+  which runs the commands to the end, not `send`. A test that presses keys while jobs run (pause,
+  cancel) uses `jobRunner` (`jobs_ui_test.go`; `drive` is built on it).
 - Text from the filesystem, errors or files is drawn only through `safeText` / `safePreview`
   (`utils.go`) at the drawing boundary, never changed in the model or in the paths operations
   use. `TestHostileNamesRenderInert` must cover any new draw site.

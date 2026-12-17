@@ -1,11 +1,7 @@
 ╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
 │ Help                                 ││ ..                                   │
-│ Ctrl+R          Read the active      ││ 2025                          -   2d │
-│                 pane's directory and ││ notes.txt                    10   2d │
-│                 its git status again ││                                      │
-│                                      ││                                      │
-│ Favorites and drives                 ││                                      │
-│ Alt+F           Favorites and drives ││                                      │
+│ Favorites and drives                 ││ 2025                          -   2d │
+│ Alt+F           Favorites and drives ││ notes.txt                    10   2d │
 │ Alt+A           Add a directory to   ││                                      │
 │                 the favorites        ││                                      │
 │                                      ││                                      │
@@ -17,6 +13,10 @@
 │ Ctrl+P F9       Command palette:     ││                                      │
 │                 find any action by   ││                                      │
 │                 name and run it      ││                                      │
+│ Alt+J           Jobs panel:          ││                                      │
+│                 progress; pause,     ││                                      │
+│                 resume or cancel a   ││                                      │
+│                 job, read its errors ││                                      │
 │ Alt+L           Error log            ││                                      │
 │ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close  ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

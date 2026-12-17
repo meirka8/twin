@@ -75,6 +75,14 @@ type styles struct {
 	secondary lipgloss.Style // Text that explains: the keys in the palette, its help line
 	note      lipgloss.Style // Why the palette did not run an action
 
+	// The job strip and the jobs panel (see view_jobs.go): the glyph and word of a job's
+	// state, by jobState (a held job takes paused's); the done and the left part of a
+	// progress bar, which differ by glyph too, for a terminal without colour.
+	jobStrip  lipgloss.Style // A line of the strip: its padding
+	jobStates [jobCancelled + 1]lipgloss.Style
+	barDone   lipgloss.Style
+	barLeft   lipgloss.Style
+
 	// ls gives names their LS_COLORS styles instead of their kind's colour, with [theme]
 	// ls_colors on; nil otherwise, and always without colour (see restyle).
 	ls *lsColors
@@ -180,6 +188,14 @@ func newStyles(p palette, plain bool) styles {
 	s.secondary = s.secondary.Foreground(p.Subtle)
 	s.note = s.note.Foreground(p.Warning).Bold(true)
 	s.input = inputStyles(s.inputPrompt)
+
+	for state, c := range map[jobState]color.Color{jobQueued: p.Subtle, jobRunning: p.Info, jobPaused: p.Warning, jobDone: p.Success, jobFailed: p.Error, jobCancelled: p.Muted} {
+		s.jobStates[state] = lipgloss.NewStyle().Foreground(c)
+	}
+	s.jobStates[jobPaused] = s.jobStates[jobPaused].Bold(true)
+	s.jobStates[jobFailed] = s.jobStates[jobFailed].Bold(true)
+	s.barDone = s.barDone.Foreground(p.Accent)
+	s.barLeft = s.barLeft.Foreground(p.Muted)
 	return s
 }
 
@@ -219,6 +235,9 @@ func plainStyles() styles {
 	s.heading = s.heading.Bold(true).Underline(true)
 	s.note = s.note.Bold(true)
 	s.input = inputStyles(s.inputPrompt)
+	s.jobStates[jobPaused] = s.jobStates[jobPaused].Bold(true)
+	s.jobStates[jobFailed] = s.jobStates[jobFailed].Bold(true)
+	s.barDone = s.barDone.Bold(true)
 	return s
 }
 
@@ -244,6 +263,8 @@ func layoutStyles() styles {
 		conflictBox: n().Border(lipgloss.RoundedBorder()).Padding(0, 1),
 
 		panel: n().Border(lipgloss.RoundedBorder()).Padding(0, 1),
+
+		jobStrip: n().Padding(0, 1),
 	}
 }
 

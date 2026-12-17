@@ -1,0 +1,12 @@
+┌─ /home/user/projects ────────────────┐┌─ /home/user/backup ──────────────────┐
+│ ..                                   ││ ..                                   │
+│ docs                          -   2d ││ 2025                          -   2d │
+│ locked                        -   2d ││ notes.txt                    10   2d │
+│ src                           -   2d ││                                      │
+│ go.mod                       15   2d ││                                      │
+│ notes.txt                   153   2d ││                                      │
+│ Привет мир.md                 7   2d ││                                      │
+└──────────────────────────── 9 items ─┘└──────────────────────────── 2 items ─┘
+ ⟳ 3 jobs · 1 running, 1 paused, 1 queu…  ━━━━╸───   57%   42 MB/s  10s left
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Trash    9Palette  10Quit

@@ -421,6 +421,26 @@ func (jm *jobManager) cancel(id int) bool {
 	return true
 }
 
+// cancelWaiting cancels the job id only if it has no place yet (queued or held), which is
+// over at once without touching any file. It reports whether it cancelled it, and whether
+// the job is active at all: one that runs or is paused is left alone, for the caller to
+// ask first.
+func (jm *jobManager) cancelWaiting(id int) (cancelled, active bool) {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	j := jm.find(id)
+	if j == nil {
+		return false, false
+	}
+	if j.scheduled {
+		return false, true
+	}
+	j.cancel()
+	jm.end(j, jobCancelled) // Its command then reports it
+	jm.notify()
+	return true, true
+}
+
 // clearFinished forgets the jobs that are over.
 func (jm *jobManager) clearFinished() {
 	jm.mu.Lock()
@@ -938,54 +958,6 @@ func noTrashBody(files []file, why []*noTrashError) []string {
 		ask += fmt.Sprintf(" %d of them are folders: they go with everything in them.", folders)
 	}
 	return append(body, ask)
-}
-
-// jobsStatus sums up the active jobs for the status bar: the first one that runs, as
-// "copy 1/3 → usb 58% 42M/s 3s left" (files done of all, and the destination's name),
-// and how many others are not over. "" when none is.
-func jobsStatus(infos []jobInfo) string {
-	var first *jobInfo
-	active := 0
-	for i := range infos {
-		in := &infos[i]
-		if !in.state.active() {
-			continue
-		}
-		active++
-		if first == nil || (first.state == jobQueued && in.state != jobQueued) {
-			first = in
-		}
-	}
-	if first == nil {
-		return ""
-	}
-	others := active - 1
-	s := first.kind.String()
-	if first.totalFiles > 0 {
-		s += fmt.Sprintf(" %d/%d", max(first.files, 0), first.totalFiles)
-	}
-	if first.kind != jobDelete && first.kind != jobTrash && first.dest != "" {
-		s += " → " + filepath.Base(first.dest)
-	}
-	switch first.state {
-	case jobQueued:
-		s += " queued"
-	case jobPaused:
-		s += " paused"
-	}
-	if p := first.percent(); p >= 0 && first.state != jobQueued {
-		s += fmt.Sprintf(" %d%%", p)
-	}
-	if first.state == jobRunning && first.throughput > 0 {
-		s += " " + formatBytes(int64(first.throughput)) + "/s"
-	}
-	if first.etaKnown && first.state == jobRunning {
-		s += " " + first.eta.String() + " left"
-	}
-	if others > 0 {
-		s += fmt.Sprintf(" +%d", others)
-	}
-	return s
 }
 
 // quitQuestion is the question asked before quitting while jobs are not over: running

@@ -1,0 +1,24 @@
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│ 2 errors: Copy 3 items to /mnt/full  ││ ..                                   │
+│ b.txt: no space left on device       ││ 2025                          -   2d │
+│ c.txt: no space left on device       ││ notes.txt                    10   2d │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│ [↑/↓/PgUp/PgDn] Scroll  [Esc] Back   ││                                      │
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
+ ⟳ 5 jobs · 2 running, 1 paused, 1 held…  ━━━━╸───   57%   42 MB/s  10s left
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help     3View     5Copy     6Move     7MkDir    8Trash    9Palette  10Quit

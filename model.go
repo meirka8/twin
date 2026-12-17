@@ -101,11 +101,15 @@ func (c fileConflict) overwrite() transferItem {
 type terminalEnv struct {
 	nerdFont bool   // The terminal comes with Nerd Font symbols: see nerdFontTerminal
 	lsColors string // The LS_COLORS variable
+	// asciiOnly: the terminal's font has little beyond ASCII (the Linux console), so the
+	// job strip and the jobs panel draw their glyphs in ASCII; see jobGlyphsFor.
+	asciiOnly bool
 }
 
 // readTerminalEnv reads the terminal's environment through getenv.
 func readTerminalEnv(getenv func(string) string) terminalEnv {
-	return terminalEnv{nerdFont: nerdFontTerminal(getenv), lsColors: getenv("LS_COLORS")}
+	term := getenv("TERM")
+	return terminalEnv{nerdFont: nerdFontTerminal(getenv), lsColors: getenv("LS_COLORS"), asciiOnly: term == "linux" || term == "dumb"}
 }
 
 // logEntry is one line of the error log.
@@ -134,6 +138,7 @@ type model struct {
 	stateUnread   bool // The state file could not be read at start: the favorites are not its
 
 	width, height int    // Size of the terminal; see resize
+	laidBars      []int  // The bar heights the panes were last sized for; see relayout
 	home          string // The user's home, which pane headers write as "~"; "" in tests
 
 	// gitCache holds the git status of each repository the panes show (see pane_git.go);
@@ -178,6 +183,13 @@ type model struct {
 	jobs *jobManager // Copies, moves, deletes and trashes, queued and running; see jobs.go
 	// lastTrash is what the last trash job to finish put in the trash, for undo.
 	lastTrash []trashedItem
+	// What the job strip and the jobs panel show (see view_jobs.go): the jobs as Update last
+	// saw them, at jobsAt, and the finished jobs the strip shows for a moment (jobFlashes,
+	// by id). syncJobs sets them after every message, so that View draws what the layout
+	// was made for.
+	jobList    []jobInfo
+	jobsAt     time.Time
+	jobFlashes []int
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,

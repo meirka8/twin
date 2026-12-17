@@ -422,30 +422,6 @@ func TestSubscriptionStopsAndStartsAgain(t *testing.T) {
 	}
 }
 
-// Until the job strip, the status bar shows how the jobs go.
-func TestStatusBarShowsTheJobs(t *testing.T) {
-	dir := t.TempDir()
-	writeFiles(t, dir, "x", "a")
-	m := newTestModel(t, dir, dir)
-	b := newBlocker()
-	spec := b.spec("job", filepath.Join(dir, "x"))
-	spec.dest = "/mnt/usb"
-	j, cmd := m.jobs.add(spec)
-	done := startAsync(cmd)
-	expectStarted(t, b, "job")
-	j.start(100, 4)
-	j.addFiles(1)
-	j.addBytes(50)
-	if got := m.statusBarView(); !strings.Contains(got, "copy 1/4 → usb 50%") {
-		t.Fatalf("status bar %q", got)
-	}
-	close(b.release)
-	<-done
-	if got := m.statusBarView(); strings.Contains(got, "copy") {
-		t.Fatalf("status bar after the job %q", got)
-	}
-}
-
 // A failure deep inside a deleted folder is one line, naming the entry.
 func TestNestedDeleteFailureIsOneLine(t *testing.T) {
 	if os.Geteuid() == 0 {
