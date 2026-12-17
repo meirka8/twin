@@ -36,6 +36,8 @@ type config struct {
 	Panes panesConfig `toml:"panes"`
 	// Open are the [[open]] rules: which program opens which files; see open.go.
 	Open []openRule `toml:"open"`
+	// Menu are the [[menu]] entries: the commands of the user menu (F2); see menu.go.
+	Menu []menuEntry `toml:"menu"`
 	// History sets where the favorites' Recent section comes from; see history.go.
 	History historyConfig `toml:"history"`
 }
@@ -145,7 +147,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open)); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu)); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil

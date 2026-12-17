@@ -573,6 +573,48 @@ func TestGoldenLocal(t *testing.T) {
 		})
 	}
 
+	// The user menu: entries with keys and without, a title too long for the box, a name
+	// in two scripts; at three sizes, with nothing that applies, and with no entries.
+	menu := []menuEntry{
+		{Title: "Compress to .tar.gz", Key: "c", Command: "tar czf %f.tar.gz %s"},
+		{Title: "Extract here", Key: "x", Command: "tar xf %f", When: "*.tar.gz"},
+		{Title: "Show in the other pane's directory listing with every detail it has", Key: "日", Command: "ls -la %D"},
+		{Title: "Disk usage", Command: "du -sh %s", Confirm: true},
+		{Title: "Only for folders", Command: "ls %f", When: whenDir},
+	}
+	for _, tt := range []struct {
+		name          string
+		width, height int
+		menu          []menuEntry
+		keys          []tea.Msg
+	}{
+		{name: "user_menu_80", width: 80, height: 24, menu: menu, keys: []tea.Msg{press(tea.KeyDown)}},
+		{name: "user_menu_40", width: 40, height: 16, menu: menu},
+		{name: "user_menu_tiny", width: 20, height: 5, menu: menu},
+		{name: "user_menu_none_applies", width: 80, height: 24, menu: menu[4:]},
+		{name: "user_menu_empty", width: 80, height: 24},
+		{name: "user_menu_confirm", width: 80, height: 24, menu: menu, keys: []tea.Msg{press(tea.KeyEnd), press(tea.KeyEnter)}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := longTempDir(t)
+			mkdirs(t, base, "work")
+			writeFiles(t, filepath.Join(base, "work"), "x", "Annual report — Отчёт за 2026 год.pdf", "notes.txt")
+			fixLocal(t, base)
+			m := newTestModel(t, filepath.Join(base, "work"), filepath.Join(base, "work"))
+			m.home = filepath.Dir(base)
+			m.cfg.Menu = tt.menu
+			m = send(t, m, tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
+			m = send(t, m, press(tea.KeyDown))
+			for _, msg := range append([]tea.Msg{menuKey}, tt.keys...) {
+				m = send(t, m, msg)
+			}
+			if top(m) == nil {
+				t.Fatalf("no menu; log %v", m.errLog)
+			}
+			golden.RequireEqual(t, frame(m))
+		})
+	}
+
 	t.Run("mkdir_prompt", func(t *testing.T) {
 		base := longTempDir(t)
 		mkdirs(t, base, "work/sub")

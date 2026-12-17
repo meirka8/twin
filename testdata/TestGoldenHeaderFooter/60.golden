@@ -9,4 +9,4 @@
 │ שלום עולם.txt       M  12K ││                            │
 └─ 2 selected · 519 B ───────┘└─────────────────── 1 item ─┘
  run.sh | -rwsr-xr-x | user | 2.0K | 2026-03-15 16:09:26
-1Help  3View  4Edit  5Copy  6Move  7MkDir8Trash9Palet10Quit
+1Help 2Menu 3View 4Edit 5Copy 6Move 7MkDir8Trash9Palet10Quit
