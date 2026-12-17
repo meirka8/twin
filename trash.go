@@ -42,10 +42,13 @@ import (
 // .trashinfo is created in info/ and the item renamed into files/ relative to those
 // descriptors. So nothing swapped in after the checks is followed.
 //
-// Trashing is always one rename, never a copy: an item whose filesystem has no usable trash
-// (the top is not writable, a FAT stick mounted for another uid, a rename that crosses
-// devices after all) is refused with errNoTrashHere, so the UI can offer to delete it for
-// good instead. A read-only filesystem is refused with its own error: deleting would fail too.
+// Trashing is always one rename, never a copy. An item whose filesystem has no usable trash
+// for structural reasons (see noTrashReason: a rename that would cross devices, no trash
+// directory where none can be made, a trash directory that fails the checks) is refused
+// with a noTrashError, which is errNoTrashHere, so the UI can offer to delete it for good
+// instead. Any other failure (no space, quota, I/O, permission to write into a trash that is
+// there, a read-only filesystem) is a plain error: the trash is the right place, it only
+// failed this time, and deleting for good is no answer to it.
 //
 // How an item is trashed: a free name is found in files/ ("name", "name.2", "name.3"…),
 // info/<name>.trashinfo is created with O_EXCL (the next name if it is taken), written and
@@ -60,8 +63,66 @@ import (
 // are in the trash, each whole, and those not reached are where they were.
 
 // errNoTrashHere is the error of an item whose filesystem has no usable trash directory. It
-// is never trashed elsewhere: the UI may ask whether to delete it for good.
+// is never trashed elsewhere: the UI may ask whether to delete it for good. It is always a
+// noTrashError, which says which trash was tried and why it cannot be used.
 var errNoTrashHere = errors.New("no usable trash on its filesystem")
+
+// noTrashReason is why a trash directory cannot take an item, for good: only these make an
+// item one to offer for a permanent delete.
+type noTrashReason int
+
+const (
+	noTrashCrossDevice noTrashReason = iota // The rename into it would cross filesystems
+	noTrashNoDir                            // A filesystem's top has none, and none can be made
+	noTrashChecks                           // It fails the checks: owner, mode, a symlink
+	noTrashOutside                          // The item is not under the top of the trash
+)
+
+func (r noTrashReason) String() string {
+	return [...]string{
+		"it is on another filesystem than the item",
+		"it does not exist and cannot be made",
+		"it fails the safety checks",
+		"the item is outside its filesystem's top",
+	}[r]
+}
+
+// noTrashError is the error of an item that cannot go to the trash for good (see
+// noTrashReason). It is errNoTrashHere.
+type noTrashError struct {
+	trash  string // The trash directory tried
+	reason noTrashReason
+	err    error // What failed
+}
+
+func (e *noTrashError) Error() string        { return errNoTrashHere.Error() + ": " + e.err.Error() }
+func (e *noTrashError) Unwrap() error        { return e.err }
+func (e *noTrashError) Is(target error) bool { return target == errNoTrashHere }
+
+// checkError is a trash directory, or a directory in it, failing a check: its owner, its
+// mode, or a symlink or file where a directory should be.
+type checkError struct{ msg string }
+
+func (e checkError) Error() string { return e.msg }
+
+// noTrashOr returns err, which kept the trash directory trash from being used, as a
+// noTrashError if it is structural: a check that failed (see checkError), or, if made is
+// set (trash is a filesystem's own trash at its top, not the home trash nor a directory in
+// a trash), a trash that could not be made for want of permission. Any other error stays as it
+// is: see the top of this file.
+func noTrashOr(trash string, made bool, err error) error {
+	var ce checkError
+	var pe *fs.PathError
+	switch {
+	case err == nil || errors.Is(err, errNoTrashHere) || errors.Is(err, unix.EROFS):
+		return err
+	case errors.As(err, &ce):
+		return &noTrashError{trash: trash, reason: noTrashChecks, err: err}
+	case made && errors.As(err, &pe) && pe.Op == "mkdir" && (errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM)):
+		return &noTrashError{trash: trash, reason: noTrashNoDir, err: err}
+	}
+	return err
+}
 
 // errOriginGone is the error of a restore whose original folder no longer exists.
 var errOriginGone = errors.New("its folder is gone")
@@ -119,8 +180,10 @@ var (
 type trashResult struct {
 	trashed []trashedItem
 	// noTrash are the files whose filesystem has no usable trash: the UI may offer to delete
-	// them for good. noTrashErr says why, one line per file.
+	// them for good. noTrashWhy says, for each, which trash was tried and why it cannot be
+	// used; noTrashErr says it as an error, one line per file.
 	noTrash    []file
+	noTrashWhy []*noTrashError
 	noTrashErr error
 	err        error // One line per other file that was not trashed
 }
@@ -141,16 +204,19 @@ func trashFiles(ctx context.Context, src Source, files []file, prog progress) tr
 			continue // Never the parent through its ".." entry
 		}
 		if err := prog.wait(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("trash cancelled: %d of %d items not trashed", len(files)-i, len(files)))
+			errs = append(errs, cancelLine("trash cancelled: %d of %d items not trashed", len(files)-i, len(files)))
 			break
 		}
 		prog.current(f.Name)
 		it, err := trashFile(ctx, f)
 		switch {
 		case isCancel(err):
-			errs = append(errs, fmt.Errorf("trash cancelled: %d of %d items not trashed", len(files)-i, len(files)))
+			errs = append(errs, cancelLine("trash cancelled: %d of %d items not trashed", len(files)-i, len(files)))
 		case errors.Is(err, errNoTrashHere):
+			var why *noTrashError
+			errors.As(err, &why)
 			res.noTrash = append(res.noTrash, f)
+			res.noTrashWhy = append(res.noTrashWhy, why)
 			noTrash = append(noTrash, err)
 			continue
 		case err != nil:
@@ -230,7 +296,7 @@ func trashFile(ctx context.Context, f file) (trashedItem, error) {
 	if t.top != "" {
 		rel, err := filepath.Rel(t.top, path)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-			return trashedItem{}, fmt.Errorf("trash %s: %w: it is not under %s", f.Name, errNoTrashHere, t.top)
+			return trashedItem{}, fmt.Errorf("trash %s: %w", f.Name, &noTrashError{trash: t.dir, reason: noTrashOutside, err: fmt.Errorf("it is not under %s", t.top)})
 		}
 		original = rel
 	}
@@ -252,7 +318,7 @@ func trashFile(ctx context.Context, f file) (trashedItem, error) {
 			continue // Another item of that name, or one being trashed right now
 		}
 		if err != nil {
-			return trashedItem{}, fmt.Errorf("trash %s: %w", f.Name, noTrashUnlessReadOnly(err))
+			return trashedItem{}, fmt.Errorf("trash %s: %w", f.Name, err) // Not structural: a plain error
 		}
 		// dropInfo takes the .trashinfo back off when the item stays where it is.
 		dropInfo := func(err error) error {
@@ -277,7 +343,7 @@ func trashFile(ctx context.Context, f file) (trashedItem, error) {
 			}
 			continue
 		case errors.Is(err, unix.EXDEV):
-			return trashedItem{}, fmt.Errorf("trash %s: %w: %w", f.Name, errNoTrashHere, dropInfo(err))
+			return trashedItem{}, fmt.Errorf("trash %s: %w", f.Name, &noTrashError{trash: t.dir, reason: noTrashCrossDevice, err: dropInfo(err)})
 		case err != nil:
 			return trashedItem{}, fmt.Errorf("trash %s: %w", f.Name, dropInfo(err))
 		}
@@ -297,16 +363,19 @@ const trashDateLayout = "2006-01-02T15:04:05"
 func trashFor(dir string, dirDev uint64) (*openTrash, error) {
 	if home, err := homeTrashDir(); err == nil {
 		if dev, err := deviceOf(existingAncestor(home), true); err == nil && dev == dirDev {
+			// The home trash that cannot be made is a plain error: its permissions can be fixed
+			// (a ~/.local/share made by root through sudo), and the user's files are never
+			// offered for a permanent delete for that.
 			if err := os.MkdirAll(home, 0700); err != nil {
-				return nil, noTrashUnlessReadOnly(err)
+				return nil, noTrashOr(home, false, err)
 			}
 			d, err := openTrashDirAt(unix.AT_FDCWD, home, true, false)
 			if err != nil {
-				return nil, noTrashUnlessReadOnly(err)
+				return nil, noTrashOr(home, false, err)
 			}
 			defer d.Close()
 			if err := checkDir(d, trashUID(), false); err != nil {
-				return nil, fmt.Errorf("%w: %s %w", errNoTrashHere, home, err)
+				return nil, noTrashOr(home, false, fmt.Errorf("%s %w", home, err))
 			}
 			return trashSubdirs(d, home, "", true)
 		}
@@ -320,13 +389,29 @@ func trashFor(dir string, dirDev uint64) (*openTrash, error) {
 	return trashSubdirs(d, trash, top, true)
 }
 
-// noTrashUnlessReadOnly wraps err, which kept a trash directory from being used, as
-// errNoTrashHere, unless the filesystem is read-only: then deleting would fail as well.
-func noTrashUnlessReadOnly(err error) error {
-	if errors.Is(err, unix.EROFS) {
-		return err
+// trashPlaces names, without making or opening anything, where items of the directory dir
+// would be trashed: the trash directories trashFor may pick (the home trash, or both of a
+// filesystem's), for the job queue's overlap rule, and the top of dir's filesystem. It
+// reads the disk. On an error the home trash is all it names, and top is
+// dir.
+func trashPlaces(dir string) (dirs []string, top string) {
+	dir = resolvePath(dir)
+	home, homeErr := homeTrashDir()
+	dirDev, err := deviceOf(dir, true)
+	if err != nil {
+		if homeErr == nil {
+			dirs = append(dirs, home)
+		}
+		return dirs, dir
 	}
-	return fmt.Errorf("%w: %w", errNoTrashHere, err)
+	top = mountTop(dir, dirDev)
+	if homeErr == nil {
+		if dev, err := deviceOf(existingAncestor(home), true); err == nil && dev == dirDev {
+			return []string{home}, top
+		}
+	}
+	uid := strconv.Itoa(trashUID())
+	return []string{filepath.Join(top, ".Trash", uid), filepath.Join(top, ".Trash-"+uid)}, top
 }
 
 // homeTrashDir is the user's home trash: $XDG_DATA_HOME/Trash, or ~/.local/share/Trash when
@@ -408,9 +493,10 @@ func mountTop(dir string, dev uint64) string {
 // returns it with its path: $topdir/.Trash/$uid if it passes openSharedTrash's checks, else
 // $topdir/.Trash-$uid. If create, the one it uses is made when missing.
 func mountTrash(topdir string, uid int, create bool) (*os.File, string, error) {
+	own := filepath.Join(topdir, ".Trash-"+strconv.Itoa(uid)) // Tried last: named in errors
 	topFD, err := openTrashDirAt(unix.AT_FDCWD, topdir, true, false)
 	if err != nil {
-		return nil, "", noTrashUnlessReadOnly(err)
+		return nil, "", noTrashOr(own, false, err)
 	}
 	defer topFD.Close()
 	if d, rel, err := openSharedTrash(topFD, uid, create); err == nil {
@@ -418,7 +504,7 @@ func mountTrash(topdir string, uid int, create bool) (*os.File, string, error) {
 	}
 	d, rel, err := openOwnTrash(topFD, uid, create)
 	if err != nil {
-		return nil, "", noTrashUnlessReadOnly(err)
+		return nil, "", noTrashOr(own, true, err)
 	}
 	return d, filepath.Join(topdir, rel), nil
 }
@@ -437,7 +523,7 @@ func openSharedTrash(top *os.File, uid int, create bool) (*os.File, string, erro
 		return nil, "", err
 	}
 	if int64(st.Uid) != int64(trashAdminUID) || st.Mode&unix.S_ISVTX == 0 {
-		return nil, "", errors.New(".Trash is not owned by root with the sticky bit")
+		return nil, "", checkError{".Trash is not owned by root with the sticky bit"}
 	}
 	name := strconv.Itoa(uid)
 	d, err := openTrashDirAt(int(shared.Fd()), name, false, create)
@@ -486,7 +572,7 @@ func openTrashDirAt(dirfd int, name string, follow, create bool) (*os.File, erro
 		return err
 	})
 	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
-		return nil, fmt.Errorf("%s is a symlink or not a directory", name)
+		return nil, checkError{name + " is a symlink or not a directory"}
 	}
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
@@ -503,9 +589,9 @@ func checkDir(d *os.File, uid int, private bool) error {
 	}
 	switch {
 	case st.Mask&unix.STATX_UID == 0 || int64(st.Uid) != int64(uid):
-		return fmt.Errorf("is not owned by user %d", uid)
+		return checkError{fmt.Sprintf("is not owned by user %d", uid)}
 	case private && st.Mode&0077 != 0:
-		return fmt.Errorf("is open to other users (mode %04o)", st.Mode&07777)
+		return checkError{fmt.Sprintf("is open to other users (mode %04o)", st.Mode&07777)}
 	}
 	return nil
 }
@@ -529,7 +615,7 @@ func trashSubdirs(d *os.File, path, top string, create bool) (*openTrash, error)
 			if t.files != nil {
 				t.files.Close()
 			}
-			return nil, noTrashUnlessReadOnly(fmt.Errorf("%s: %w", path, err))
+			return nil, noTrashOr(path, false, fmt.Errorf("%s: %w", path, err))
 		}
 		*sub.f = s
 	}
@@ -691,8 +777,9 @@ func removeTrashInfo(infoFD int, name string, id fileID) error {
 
 // untrash puts it back at its original path by one rename that replaces nothing: it is
 // refused if something is there now, if the item in the trash is no longer the one trashed,
-// if its folder is gone (errOriginGone), if it is on another filesystem (it is never
-// copied), or, from a filesystem's trash, if the path leads outside that filesystem's top.
+// if its folder is gone (errOriginGone) or inside the trash, if it is on another filesystem
+// (it is never copied), or, from a filesystem's trash, if the path leads outside that
+// filesystem's top.
 // Then its .trashinfo is removed.
 func untrash(it trashedItem) error {
 	if !filepath.IsAbs(it.originalPath) {
@@ -723,6 +810,10 @@ func untrash(it trashedItem) error {
 		return fmt.Errorf("restore %s: %w", it.originalPath, err)
 	}
 	defer t.close()
+	// Never back into the trash itself (a record saying it came from inside the trash).
+	if err := notInside(dir, t.files); err != nil {
+		return fmt.Errorf("restore %s: %w", it.originalPath, err)
+	}
 	filesFD := int(t.files.Fd())
 	if it.id.known() && !stillUnchanged(it.id, idAt(filesFD, it.name)) {
 		return fmt.Errorf("restore %s: it changed in the trash since it was trashed", it.originalPath)
@@ -745,6 +836,58 @@ func untrash(it trashedItem) error {
 		return fmt.Errorf("restore %s: restored, but its record %s is left: %w", it.originalPath, it.infoPath(), err)
 	}
 	return nil
+}
+
+// notInside returns an error if the open directory dir is the trash directory that holds the
+// open files/ directory files, or is inside it. It compares identities (device and inode),
+// walking up from dir through ".." one directory at a time, so neither a symlink nor
+// another name of the same directory (a bind mount) gets past it.
+func notInside(dir, files *os.File) error {
+	trashFD, err := openTrashDirAt(int(files.Fd()), "..", false, false)
+	if err != nil {
+		return err
+	}
+	defer trashFD.Close()
+	st, err := statxAt(int(trashFD.Fd()), "")
+	if err != nil {
+		return err
+	}
+	trash := statxID(st)
+	if !trash.known() {
+		return errors.New("cannot tell the trash directory's identity")
+	}
+	cur := dir
+	defer func() {
+		if cur != dir {
+			cur.Close()
+		}
+	}()
+	for range 4096 {
+		st, err := statxAt(int(cur.Fd()), "")
+		if err != nil {
+			return err
+		}
+		id := statxID(st)
+		if id.same(trash) {
+			return errors.New("its folder is inside the trash")
+		}
+		parent, err := openTrashDirAt(int(cur.Fd()), "..", false, false)
+		if err != nil {
+			return err
+		}
+		if cur != dir {
+			cur.Close()
+		}
+		cur = parent
+		pst, err := statxAt(int(parent.Fd()), "")
+		if err != nil {
+			return err
+		}
+		if statxID(pst).same(id) { // The root: its ".." is itself
+			return nil
+		}
+	}
+	return errors.New("its folder is too deep to tell whether it is inside the trash")
 }
 
 // fdPath is the path the open directory d is at now, as the kernel tells it.

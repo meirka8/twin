@@ -49,7 +49,8 @@ func defaultActions() []action {
 		{name: "copy", title: "Copy", help: "Copy to the other pane", group: groupFiles, keys: []string{"alt+c", "f5"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(false) }},
 		{name: "move", title: "Move", help: "Move to the other pane", group: groupFiles, keys: []string{"alt+m", "f6"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(true) }},
 		{name: "mkdir", title: "MkDir", help: "Create a folder in the active pane", group: groupFiles, keys: []string{"alt+n", "f7"}, run: (*model).newFolder},
-		{name: "delete", title: "Delete", help: "Delete (permanently)", group: groupFiles, keys: []string{"alt+d", "f8"}, enabled: hasTargets, needs: needsTargets, run: (*model).deleteTargets},
+		{name: "trash", title: "Trash", help: fmt.Sprintf("Move to the trash; asks first for more than %d items", trashAskAbove), group: groupFiles, keys: []string{"alt+d", "f8", "delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).trashTargets},
+		{name: "delete_permanently", title: "Delete", help: "Delete permanently, after asking", group: groupFiles, keys: []string{"shift+f8", "shift+delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).deleteTargets},
 		{name: "copy_path", title: "Copy Path", help: "Copy the full path to the clipboard", group: groupFiles, keys: []string{"alt+p"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).copyPath},
 		{name: "select", title: "Select", help: "Select or deselect the entry under the cursor, then move down", group: groupFiles, keys: []string{"insert"}, enabled: onEntry, needs: "an entry under the cursor", run: (*model).toggleSelection},
 		{name: "favorites", title: "Favorites", help: "Favorites and drives", group: groupPlaces, keys: []string{"alt+f"}, run: (*model).openFavorites},
@@ -73,7 +74,7 @@ const (
 // helpGroups are the groups the help screen lists actions under, in its order.
 var helpGroups = []string{groupFiles, groupPanes, groupPlaces, groupTwin}
 
-// needsTargets is what copy, move and delete need.
+// needsTargets is what copy, move, trash and delete need.
 const needsTargets = "selected files, or a file or folder under the cursor"
 
 // setActions gives m its actions, and the keymap that maps each of their keys to the action
@@ -137,10 +138,15 @@ func (m *model) keyRuns(key tea.KeyPressMsg, name string) bool {
 	return ok && a.name == name
 }
 
-// runKey runs the action bound to key, if it is enabled; ok is false when no action is.
+// searchKeys are keys that edit the quick search while it has text, as typing does, even
+// when an action has them: Delete trashes only while the search is empty.
+var searchKeys = []string{"delete"}
+
+// runKey runs the action bound to key, if it is enabled; ok is false when no action is, or
+// when the key goes to the quick search (see searchKeys).
 func (m *model) runKey(key tea.KeyPressMsg) (_ tea.Cmd, ok bool) {
 	a, ok := m.keymap[key.String()]
-	if !ok {
+	if !ok || (slices.Contains(searchKeys, key.String()) && m.activePane().search.Value() != "") {
 		return nil, false
 	}
 	return a.do(m), true
@@ -244,6 +250,33 @@ func (m *model) newFolder() tea.Cmd {
 	return nil
 }
 
+// trashAskAbove is the most items Trash moves to the trash without asking: a bigger batch
+// is more likely a selection the user forgot about, and longer to put back by hand.
+const trashAskAbove = 100
+
+// trashTargets moves the targets of the active pane to the trash, as a job, at once: it is
+// undone from the trash. Only a batch of more than trashAskAbove items asks first.
+func (m *model) trashTargets() tea.Cmd {
+	p := m.activePane()
+	if err := localOnly("Trash", p.source); err != nil {
+		return m.reportError(err)
+	}
+	if err := p.checkSelection("Trash"); err != nil {
+		return m.reportError(err)
+	}
+	src, dir, files := p.source, p.path, p.targets()
+	run := func(m *model) tea.Cmd {
+		m.activePane().selected = make(map[string]fileID) // Clear selection
+		return m.startJob(trashJob(src, dir, files))
+	}
+	if len(files) > trashAskAbove {
+		m.openModal(newConfirmModal(fmt.Sprintf("Move %d items to the trash?", len(files)), run))
+		return nil
+	}
+	return run(m)
+}
+
+// deleteTargets deletes the targets of the active pane for good, as a job, after asking.
 func (m *model) deleteTargets() tea.Cmd {
 	p := m.activePane()
 	if err := localOnly("Delete", p.source); err != nil {

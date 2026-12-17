@@ -33,7 +33,7 @@ findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs 
 how to test anything that goes through the modal flow. A model from `newModel` has no config
 or state path, so tests never touch the real ones; tests of `initialModel` point `HOME` and
 `XDG_*` at temporary directories (see `startIn` in `state_test.go`). Tests stub `lookupUser` (owner names) and `diskFree` (free space) so a header or status line
-is the same on every machine. `docs_test.go` checks that the
+is the same on every machine. `TestMain` (`trash_ui_test.go`) points `XDG_DATA_HOME` at a temporary directory for the whole test binary, so no test trashes into the real home trash: keep it that way. `docs_test.go` checks that the
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `go test -run TestDocumentationShortcutTable -update` rewrites it.
 
@@ -140,7 +140,7 @@ responsibility rather than by feature:
   `update`. A dialog that refuses a key's request must `arm` again, so keys typed on do not
   answer what it shows next. Times come from `m.keyClock` (`time.Now`; tests set it). A modal that keeps something sized for the pane
   implements the optional `resizer`, which `relayout` calls. One file per dialog: `modal_confirm.go` and `modal_input.go` (generic y/n
-  question and text prompt, each taking a callback), `modal_conflict.go` (the conflict dialog:
+  question and text prompt, each taking a callback), `modal_async_confirm.go` (`asyncConfirm`, the question a result asks, here "Delete for good?": it embeds `keyGuard`, is opened with `openBelow`, and only Shift+Delete or Shift+F8 confirms; Esc, Enter and n dismiss it, every other key is ignored), `modal_conflict.go` (the conflict dialog:
   source and destination side by side; Overwrite/Merge, Skip, Rename, Overwrite if older, and an
   "apply to all" box on Tab; it runs the copy/move batch. A decided item is a `transferItem`
   with the new destination name when renamed and the `ifOlder` flag; `batchPlan.taken` holds
@@ -184,7 +184,7 @@ responsibility rather than by feature:
   within 2 s on `looseFS` types: vfat, exfat, FUSE, from `fsType`). `freeBytes` backs the
   free-space check, `ignoringEINTR` wraps syscalls that signals interrupt. A move or
   copy never walks into a mount point inside a source tree (`onMount`, `mount.go`).
-- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`)
+- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`)
   and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
   command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]
   concurrency`, `setLimit`) and for every earlier unfinished job whose paths overlap, runs the
@@ -197,6 +197,13 @@ responsibility rather than by feature:
   the text of the question Quit asks while `counts` is not zero. `stop(timeout)` cancels all
   and waits; `main`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
   `ctx` is cancelled by SIGHUP/SIGTERM (5 s).
+  `jobSpec.morePaths` adds paths that take reading the disk to know: a trash job reports the
+  trash directories it may use (`trashPlaces`), so a delete of a trash, or of a folder holding
+  one, waits for it, and trash jobs into one trash run one after another. `trashJob` reports
+  `trashDoneMsg`: `trashed` (kept in `m.lastTrash` for undo), and for items whose filesystem has
+  no usable trash `noTrash` / `noTrashWhy` (`*noTrashError`s) / `noTrashErr`. `apply` opens the
+  `asyncConfirm` "Delete for good?" for those, never for an ordinary error: only an
+  `errNoTrashHere` (`errors.As` to `*noTrashError`) counts as no trash. Kept items are selected again.
 - `jobpaths.go` — `resolveJobPaths` turns a job's paths into `jobPath`s: the real path with the
   directories' symlinks resolved, plus an identity chain (device and inode of the path or its
   nearest existing directory, and of each directory above it), so a bind mount, a hard link or
@@ -225,7 +232,7 @@ responsibility rather than by feature:
   on the key that opened it, and `m.keyOf(name)` names an action's key in a message.
 - `config.go` — `config.toml` (sections `[keys]` and `[theme]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. `config.actions()` applies its
-  `[keys]` to `defaultActions()`: a named action gets exactly the listed keys, and other actions
+  `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
   could match: names come from `keyNames`, built from Bubble Tea's own. Keys in `paneKeys`
   (a test checks it against `pane.update`) and keys that type (`typesText`) stay with the
@@ -295,10 +302,10 @@ responsibility rather than by feature:
   LS_COLORS style, except for a selected entry; on the cursor `lsOnCursor` keeps its colour at
   `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
   ANSI golden per theme.
-- `trash.go` — the freedesktop trash (data layer; F8 is wired to it after the job engine):
+- `trash.go` — the freedesktop trash (F8, Alt+D and Delete reach it through `trashTargets` and `trashJob`; Delete stays with the quick search while it has text, `searchKeys`; a batch over `trashAskAbove` asks first):
   `trashFiles(ctx, src, files, prog)` moves items into the home trash or a filesystem's
   private `.Trash-$uid` (a shared `.Trash/$uid` only when `.Trash` is root-owned and sticky),
-  always by rename, never a copy (`errNoTrashHere` means: offer to delete for good).
+  always by rename, never a copy (`errNoTrashHere` means: offer to delete for good). A `*noTrashError` (`trash`, `reason`: `noTrashCrossDevice`, `noTrashNoDir` or `noTrashChecks`) is that error for an item whose filesystem genuinely has no usable trash; permissions, a full disk, quota and I/O errors are ordinary errors and never become one. `trashPlaces(dir)` lists the trash directories a trash of `dir` may touch; `notInside` checks a path against them.
   Everything below the top is opened with `O_NOFOLLOW` and checked on its fd; the
   `.trashinfo` is written, fsynced and its directory fsynced before the rename. `untrash`
   restores relative to the original folder's fd with RENAME_NOREPLACE, never outside the

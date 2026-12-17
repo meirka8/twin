@@ -175,7 +175,9 @@ type model struct {
 	statePath   string    // Where the state is saved; "" when it is not (tests)
 	startErr    error     // From reading the config and the state; Init reports it
 
-	jobs *jobManager // Copies, moves and deletes, queued and running; see jobs.go
+	jobs *jobManager // Copies, moves, deletes and trashes, queued and running; see jobs.go
+	// lastTrash is what the last trash job to finish put in the trash, for undo.
+	lastTrash []trashedItem
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,

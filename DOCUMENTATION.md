@@ -63,7 +63,7 @@ it was in when Twin last quit, or in the current directory if that one is gone (
   go from the active pane into the other pane's directory.
 - **Status bar.** Shows the entry under the cursor as
   `name | permissions | owner | size | yyyy-mm-dd hh:mm:ss | → link target`, the quick-search
-  query, the questions Twin asks (overwrite? delete? unmount?) and, in
+  query, the questions Twin asks (overwrite? delete? unmount? move to the trash?) and, in
   red, the latest error.
 - **Status line.** The size is left out for a folder and for a link, and the link target only
   shows for a link. A long name is cut in the middle. The owner is the user's name, or the uid
@@ -158,7 +158,8 @@ action as in the last column.
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
 | `Alt+N` | `F7` | Create a folder in the active pane | `mkdir` |
-| `Alt+D` | `F8` | Delete (permanently) | `delete` |
+| `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
+| `Shift+F8` `Shift+Delete` | | Delete permanently, after asking | `delete_permanently` |
 | `Alt+P` | | Copy the full path to the clipboard | `copy_path` |
 | `Insert` | | Select or deselect the entry under the cursor, then move down | `select` |
 | `Alt+F` | | Favorites and drives | `favorites` |
@@ -234,9 +235,9 @@ limit to raise. Panes then refresh only on Ctrl+R and after Twin's own operation
 
 ### Which files an operation acts on
 
-Copy, Move, Delete and Copy Path act on the selected entries of the active pane, or on the entry
+Copy, Move, Trash, Delete permanently and Copy Path act on the selected entries of the active pane, or on the entry
 under the cursor when nothing is selected. Select with Insert. The `..` entry cannot be selected
-and is never copied, moved or deleted. Starting a copy or move, or confirming a delete, clears
+and is never copied, moved or deleted. Starting a copy or move, or confirming a delete or a trash, clears
 the selection.
 
 The selection is dropped when the pane goes to another directory, and when its directory can no
@@ -245,14 +246,14 @@ permissions changed. A selected file that another program replaced (deleted and 
 under the same name) or removed is deselected, and the error log says how many.
 
 If a reload leaves none of the selected files as they were (every one changed on disk or is
-gone), Copy, Move and Delete refuse with `the selection changed on disk; select again`, rather
+gone), Copy, Move, Trash and Delete refuse with `the selection changed on disk; select again`, rather
 than act on the entry under the cursor. Moving the cursor to another entry (quick search included), Insert, or opening another directory ends the refusal.
 
 If the directory a pane shows is replaced (deleted and created again, swapped for a symlink to
 elsewhere, or mounted over), the next reload treats it as a new directory: the cursor goes to the
 top, the selection is dropped and the error log says `PATH is now a different directory`.
 
-Each file is checked again right before Copy, Move or Delete acts on it. One that changed since
+Each file is checked again right before Copy, Move, Trash or Delete acts on it. One that changed since
 the pane listed it is refused with `NAME changed since it was listed; reload (or re-enter the
 directory) and try again`, and the rest of the batch goes ahead. On a filesystem that keeps no
 creation time, a file that was only written to or had its permissions changed counts as
@@ -375,12 +376,34 @@ Known limits of the copy engine:
 - If a hung device does not answer within the 5 seconds Twin waits on quit, a `.twin-copy-*`
   temporary file may stay at the destination. Twin says so on stderr.
 
-### Delete
+### Trash
 
-Alt+D (F8) asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. For a folder it asks `Delete
-folder NAME and everything in it?`, and for several items it says how many are folders. A
-symbolic link to a folder counts as a link: only the link is deleted. `y` deletes; `n` or Esc
-cancels. **Deleting is permanent**: there is no trash and no undo yet. Directories are deleted
+F8, Alt+D and Delete move the selected entries, or the one under the cursor, to the freedesktop
+trash at once, without asking, as a [job](#jobs). While the quick search has text, Delete edits
+the search instead. Only a batch of more than 100 items asks first: `Move N items to the trash?
+(y/n)`. Nothing is copied: an item goes by rename into the home trash
+(`$XDG_DATA_HOME/Trash`) when it is on the home filesystem, and otherwise into the trash of its
+own filesystem, `.Trash-$uid` at the top of the mount. A symbolic link is trashed itself, never
+what it points to. A trash that cannot be created because of permissions, a full disk, a quota or
+an I/O error is a plain error in the error log; nothing is then offered for deletion.
+
+Items on a filesystem that has no usable trash are listed, with the trash Twin tried and why it
+cannot be used, in a panel `Delete for good?`. That happens only when the move to the home trash
+would cross filesystems, no trash exists at the top of the filesystem and none can be made
+there, or the trash fails the safety checks (for example a symlink in its path). Shift+Delete
+(or Shift+F8) deletes them permanently; Esc, Enter or `n` keeps them, and the kept items are
+selected again. Because the panel comes up by itself, a key counts only after 0.5 s without any
+keystroke, and then only 0.2 s after the one before, so typing or a held key never answers it.
+
+Trash jobs into the same trash run one after another, and wait behind any job that touches that
+trash. Undo is not there yet.
+
+### Delete permanently
+
+Shift+Delete (Shift+F8) always asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. For a
+folder it asks `Delete folder NAME and everything in it?`, and for several items it says how
+many are folders. A symbolic link to a folder counts as a link: only the link is deleted. `y`
+deletes; `n` or Esc cancels. **This is permanent.** Directories are deleted
 with everything in them. A delete is a [job](#jobs), cancelled between entries. A symbolic link
 is removed itself, never what it points to, and a mount point is never entered: `NAME is a mount
 point; not deleted`, and what is mounted there stays. Each file that cannot be deleted is its own
@@ -389,9 +412,12 @@ cancelled or failed delete says `deleted in part` only when something was remove
 a delete the cursor goes to the nearest entry that is still there, the one below first. A pane
 inside a deleted directory goes up to the nearest one that is left.
 
+Shift+F8 needs a terminal that reports Shift with a function key. The Linux console and rxvt
+send F20 for it, which Twin cannot tell from F20. Shift+Delete works everywhere.
+
 ### Jobs
 
-Copy, move and delete run as background jobs, so Twin stays usable while they work.
+Copy, move, trash and delete run as background jobs, so Twin stays usable while they work.
 
 - **Progress.** The status bar shows the first job that is not over, for example
   `copy 3/10 → dir 58% 42 MB/s`: the kind, files done of the total, the destination's name, the
@@ -473,7 +499,7 @@ it every two seconds and applies a change right away, without a restart.
 ```toml
 [keys]
 copy = ["f5", "ctrl+k"]          # Copy on F5 and Ctrl+K, no longer on Alt+C
-delete = []                      # No key deletes
+delete_permanently = []          # No key deletes permanently
 switch_pane = ["tab", "ctrl+w"]
 
 [view]
@@ -483,13 +509,15 @@ icons = "none"                   # Names without icons
 watch = false                    # Panes refresh only on Ctrl+R
 
 [jobs]
-concurrency = 4                  # Run up to 4 copies, moves and deletes at once
+concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
 ```
 
 - Each line names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
   that run it. They replace the action's default keys, and an empty list leaves it with none.
   An action the file does not name keeps its default keys, except any the file gives to another
   action.
+- The action `delete` is now `trash` and `delete_permanently`. A config that still names `delete`
+  is an error that says so, and changes nothing.
 - Keys are written as in the tables, in any case: `Alt+C`, `ctrl+shift+f5`, `F10`. The
   modifiers are ctrl, alt, shift, meta, hyper and super, in any order. A capital letter with a
   modifier is written with Shift: Alt+Shift+C is `alt+shift+c`.
@@ -677,7 +705,7 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
-- Delete is permanent; there is no trash and no undo.
+- There is no undo and no trash browser yet: a trashed file is restored by hand from `Trash/files`, with its `.trashinfo` in `Trash/info`.
 - Jobs show one line of progress in the status bar; they cannot be paused or cancelled except by
   quitting until the jobs panel arrives.
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
@@ -735,6 +763,7 @@ the list showing.
 | `copy.go` | The copy engine: copying and moving a planned batch, placing files, free space, cleanup |
 | `jobs.go`, `jobpaths.go` | The job manager: queue, progress, cancel; which paths two jobs share |
 | `delete.go`, `mount.go` | The delete engine; telling mount points apart |
+| `trash.go` | The freedesktop trash: finding the right trash, moving items into it |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
 | `state.go` | Saving and reading the state: favorites and the right pane's directory |
