@@ -228,7 +228,7 @@ func TestCopyGoesUnderTheQuickView(t *testing.T) {
 	}
 }
 
-// Quick view says what a file it does not show is, and shows an empty file and a large one.
+// Quick view shows a binary file in hex, an empty file and a large one.
 func TestQuickViewOfFilesThatAreNotText(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "bin"), []byte{0x7f, 'E', 'L', 'F', 0, 1, 2}, 0o644); err != nil {
@@ -244,7 +244,7 @@ func TestQuickViewOfFilesThatAreNotText(t *testing.T) {
 	}
 	m := newTestModel(t, dir, dir)
 	for name, want := range map[string]string{
-		"bin":    "Binary file, application/x-elf, 7 B",
+		"bin":    "00000000: 7f45 4c46  .ELF",
 		"empty":  "(empty file)",
 		"big":    "--- The first 100 KB of 100K ---",
 		"broken": "Broken link → gone",

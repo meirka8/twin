@@ -36,8 +36,8 @@ import (
 //     code → text highlighting (5.2); image/png, image/jpeg, image/gif, image/webp,
 //     image/bmp, image/tiff → image (5.6); application/pdf → pdf (5.8); audio/*, video/* →
 //     media (5.8); the archive types and extensions (zip, tar, gz, bz2, xz, zst, 7z) →
-//     archive (5.9); the binary fallback (binaryKind, registered in this file's init) →
-//     hex (5.3), which takes that registration's place.
+//     archive (5.9); the binary fallback (binaryKind) → hex (5.3, preview_hex.go), which
+//     also shows any file when the user asks for hex (previewOptions.hex).
 //   - Lines are safe to draw when they leave a previewer: plain text goes through
 //     safePreview or safeText. A rich renderer (chroma, glamour) gets the file's text
 //     through stripControls first, so that nothing in the file reaches the terminal as a
@@ -56,7 +56,12 @@ import (
 //     slot's context, and a result for another seq than the consumer's is dropped.
 //   - A previewer may answer at once with a cheap stage and a next func for a rich one; the
 //     runner sends both, and only the last is cached. A first stage that fails falls back
-//     to text/binary and the error is told (previewDoneMsg.kept).
+//     to text/binary and the error is told (previewDoneMsg.kept); one that fails with a
+//     document (a kind set) keeps that document instead, told and not cached, as does a
+//     failing previewer whose fallback would be itself.
+//   - The user's toggles (previewOptions) are applied in produce, after detectKind: hex
+//     sends any file but an empty one to the hex view; diff, when on, wins over hex, as it
+//     shows a change rather than the bytes.
 //   - A long document can page: previewDoc.pager gives its lines a range at a time
 //     (previewRunner.fetch, the viewer only; quick view shows doc.lines). A pager holds no
 //     open file: each fetch opens what it reads.
@@ -89,6 +94,7 @@ type previewOptions struct {
 	sort  sortSpec // A folder's order, the pane's; the zero value for a file
 	icons bool     // A folder's entries with their icons (the pane draws icons); false for a file
 	ascii bool     // A folder's tree and bars in ASCII (terminalEnv.asciiOnly); false for a file
+	hex   bool     // A file in hex (preview_hex.go), whatever it is
 }
 
 // previewRequest is what a previewer makes a document of.
@@ -141,16 +147,39 @@ func (f *checkedFile) Close() error {
 		return nil
 	}
 	f.closed = true
+	if of, ok := f.rc.(*os.File); ok {
+		if st, err := fstatx(of); err == nil {
+			f.req.check.saw(statxID(st))
+		}
+	}
 	f.req.check.closed(readMatchesListing(f.req.source, f.rc, f.req.file))
 	return f.rc.Close()
 }
 
 // readCheck gathers what the reads of one request found: whether every file opened was
-// closed, and was still the one listed.
+// closed, and was still the one listed, and the identity of the local file read last.
 type readCheck struct {
 	mu    sync.Mutex
 	open  int
 	stale bool
+	seen  fileID
+}
+
+// saw records the identity of a local file read, when it is closed.
+func (c *readCheck) saw(id fileID) {
+	c.mu.Lock()
+	c.seen = id
+	c.mu.Unlock()
+}
+
+// read is the identity of the local file req.open read last; unknown if none was.
+func (c *readCheck) read() fileID {
+	if c == nil {
+		return fileID{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seen
 }
 
 func (c *readCheck) opened() {
@@ -178,8 +207,9 @@ func (c *readCheck) fresh() bool {
 type previewDoc struct {
 	lines   []string
 	kind    previewKind
-	note    string // What part of the file the lines are, with partial ("the first 100 KB"); for binaryKind, its MIME type
+	note    string // What part of the file the lines are, with partial ("the first 100 KB")
 	partial bool   // The file goes on past what the lines show
+	sized   bool   // Made for the text area's size (a bySize previewer's); set by the runner
 	pager   previewPager
 	image   previewImage
 }
@@ -279,7 +309,6 @@ func registerMIMEs(kind previewKind, types ...string) {
 
 func init() {
 	registerPreviewer(textKind, textPreviewer{})
-	registerPreviewer(binaryKind, binaryPreviewer{})
 	registerPreviewer(emptyKind, emptyPreviewer{})
 	registerPreviewer(brokenLinkKind, brokenLinkPreviewer{})
 }
@@ -323,11 +352,9 @@ func textOrBinary(head []byte) previewKind {
 func docLines(s string) []string { return strings.Split(s, "\n") }
 
 // viewerLines are the lines the viewer shows of doc, made for f: the document, under a note
-// of the part shown, or a line on a binary file.
+// of the part shown.
 func viewerLines(doc previewDoc, f file) []string {
 	switch {
-	case doc.kind == binaryKind:
-		return docLines(safePreview(fmt.Sprintf("--- Binary file: %s ---", filepath.Base(f.Path))))
 	case doc.partial && doc.note != "":
 		head := docLines(safePreview(fmt.Sprintf("--- File too large for preview (%s), showing %s ---", filepath.Base(f.Path), doc.note)))
 		return append(head, doc.lines...)
@@ -336,11 +363,9 @@ func viewerLines(doc previewDoc, f file) []string {
 }
 
 // quickLines are the lines quick view shows of doc, made for f: the document, under a note
-// of the part shown, or a line on a binary or an empty file.
+// of the part shown, or a line on an empty file.
 func quickLines(doc previewDoc, f file) []string {
 	switch {
-	case doc.kind == binaryKind:
-		return []string{safeText(fmt.Sprintf("Binary file, %s, %s", doc.note, formatBytes(f.Size)))}
 	case doc.kind == emptyKind:
 		return []string{"(empty file)"}
 	case doc.partial && doc.note != "":
@@ -362,15 +387,6 @@ func (textPreviewer) preview(req previewRequest) (previewStage, error) {
 		doc.note = fmt.Sprintf("the first %d KB", previewLimit/1024)
 	}
 	return previewStage{doc: doc}, nil
-}
-
-// binaryPreviewer says what a file it does not show is: its MIME type, in the note.
-type binaryPreviewer struct{}
-
-func (binaryPreviewer) traits() previewTraits { return previewTraits{} }
-
-func (binaryPreviewer) preview(req previewRequest) (previewStage, error) {
-	return previewStage{doc: previewDoc{kind: binaryKind, note: mimetype.Detect(req.head).String()}}, nil
 }
 
 // emptyPreviewer shows an empty file: no lines.
@@ -482,7 +498,7 @@ type produced struct {
 	p     previewer
 	stage previewStage
 	err   error
-	kept  bool // err is the previewer's; stage is the text/binary fallback
+	kept  bool // err is the previewer's; stage is the text/binary fallback, or its own document
 }
 
 // produce reads the head of req.file (not of a folder), detects its kind and runs its
@@ -513,6 +529,9 @@ func (r *previewRunner) produce(req previewRequest) produced {
 		if p, ok := previewers[req.kind]; !ok || p.traits().localOnly && !readsLocally(req.source) {
 			req.kind = textOrBinary(req.head)
 		}
+		if req.opts.hex && req.kind != emptyKind {
+			req.kind = binaryKind // Its previewer is the hex view's
+		}
 		if limit != previewLimit && !previewers[req.kind].traits().wholeFile && req.more {
 			if req.head, req.more, err = readPreviewHead(req, previewLimit); err != nil { // A fallback shows text
 				return produced{req: req, err: err}
@@ -525,6 +544,9 @@ func (r *previewRunner) produce(req previewRequest) produced {
 	stage, err := p.preview(req)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		failed := fmt.Errorf("%s preview of %s: %w", req.kind, f.Path, err)
+		if stage.doc.kind != "" || textOrBinary(req.head) == req.kind { // Its own document, or none better
+			return produced{req: req, p: p, stage: previewStage{doc: stage.doc}, err: failed, kept: true}
+		}
 		req.kind = textOrBinary(req.head)
 		p = previewers[req.kind]
 		stage, _ = p.preview(req)
@@ -541,6 +563,7 @@ func (r *previewRunner) finish(slot previewSlot, seq int, pr produced) previewDo
 	msg := previewDoneMsg{slot: slot, seq: seq, file: req.file, err: pr.err, kept: pr.kept}
 	msg.doc = pr.stage.doc
 	msg.doc.lines = sgrLines(pr.stage.doc.lines)
+	msg.doc.sized = pr.p != nil && pr.p.traits().bySize
 	if pr.err != nil || pr.stage.next == nil {
 		if t := pr.p; pr.err == nil && t != nil && !t.traits().noCache && req.check.fresh() && req.ctx.Err() == nil {
 			r.store(req, msg.doc, t.traits().bySize)

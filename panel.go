@@ -55,12 +55,26 @@ type panelKey struct {
 	mod    int64 // Modification time, in nanoseconds
 	size   int64
 	ok     bool // There is an entry under the cursor
+	hex    bool // Quick view in hex (sidePanel.hex)
+	// Quick view's text area, compared only while the document shown was made for its size
+	// (sidePanel.sized; see sameAs): then a new size reads it again.
+	width, height int
+}
+
+// sameAs reports whether k and o are the same request, their sizes compared only if sized.
+func (k panelKey) sameAs(o panelKey, sized bool) bool {
+	if !sized {
+		k.width, k.height, o.width, o.height = 0, 0, 0, 0
+	}
+	return k == o
 }
 
 // sidePanel is the state of the panel. Like the model, a value.
 type sidePanel struct {
 	mode    panelMode
 	focused bool     // Tab gave it the keyboard: it scrolls; see panelKeyPress
+	hex     bool     // Quick view shows files in hex (h while focused; see viewerKeys)
+	sized   bool     // The document shown was made for the text area's size (previewDoc.sized)
 	want    panelKey // What the cursor is on, as syncPanel last saw it
 	seq     int      // Number of the last read asked for; see panelReadMsg
 	key     panelKey // What the content shown is of; the zero value before the first read
@@ -99,7 +113,11 @@ func (m *model) panelWant() panelKey {
 	if !ok {
 		return panelKey{mode: m.panel.mode, source: p.source}
 	}
-	return panelKey{mode: m.panel.mode, source: p.source, path: f.Path, id: f.ID, mod: f.ModTime.UnixNano(), size: f.Size, ok: true}
+	k := panelKey{mode: m.panel.mode, source: p.source, path: f.Path, id: f.ID, mod: f.ModTime.UnixNano(), size: f.Size, ok: true}
+	if m.panel.mode == panelQuick {
+		k.hex, k.width, k.height = m.panel.hex, m.panelTextWidth(), m.inactivePane().height
+	}
+	return k
 }
 
 // syncPanel runs after every message (see Update): when the cursor is on something else
@@ -115,13 +133,13 @@ func (m *model) syncPanel() tea.Cmd {
 	// A new size or a new text may leave the scroll past the end.
 	pn.scrollY = max(min(pn.scrollY, len(m.panelLines(pn.wrapWidth))-m.inactivePane().height), 0)
 	want := m.panelWant()
-	if want == pn.want {
+	if want.sameAs(pn.want, pn.sized) {
 		return nil
 	}
 	pn.want = want
 	pn.seq++ // A read under way is for an entry the cursor left
 	m.previews.cancel(slotPanel)
-	if want == pn.key {
+	if want.sameAs(pn.key, pn.sized) {
 		return nil // Back on the entry shown
 	}
 	if want.mode == panelQuick && want.ok {
@@ -175,6 +193,7 @@ func (m *model) quickRequest(f file) previewRequest {
 	st := m.styles
 	req := previewRequest{source: p.source, file: f, width: m.panelTextWidth(), height: m.inactivePane().height,
 		styles: &st, styleGen: m.styleGen}
+	req.opts.hex = m.panel.hex
 	return m.folderOptions(p, req)
 }
 
@@ -209,6 +228,7 @@ func (m *model) folderOptions(p *pane, req previewRequest) previewRequest {
 // showQuick shows doc, quick view's document of f, the entry the panel wants (quickLines).
 func (m *model) showQuick(f file, doc previewDoc) {
 	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(quickLines(doc, f), "\n")})
+	m.panel.sized = doc.sized
 }
 
 // applyPanel shows quick view's document, if it is still the one the panel asked for last
@@ -260,10 +280,10 @@ func (msg panelReadMsg) apply(m *model) tea.Cmd {
 // showRead shows what msg holds, read for what the panel wants.
 func (m *model) showRead(msg panelReadMsg) {
 	pn := &m.panel
-	if msg.key.path != pn.key.path || msg.key.source != pn.key.source || msg.key.mode != pn.key.mode {
+	if msg.key.path != pn.key.path || msg.key.source != pn.key.source || msg.key.mode != pn.key.mode || msg.key.hex != pn.key.hex {
 		pn.scrollY = 0
 	}
-	pn.key, pn.file, pn.quick, pn.info, pn.lines = msg.key, msg.file, msg.quick, msg.info, nil
+	pn.key, pn.file, pn.quick, pn.info, pn.lines, pn.sized = msg.key, msg.file, msg.quick, msg.info, nil, false
 	*pn = pn.wrapped(m.panelTextWidth())
 }
 
@@ -280,7 +300,8 @@ func panelReadCmd(seq int, k panelKey, f file) tea.Cmd {
 }
 
 // panelKeyPress handles a key while the panel has the keyboard: the keys that scroll it
-// (arrows, PgUp, PgDn, Home, End), and Esc, which gives the keyboard back. Any other key
+// (arrows, PgUp, PgDn, Home, End), Esc, which gives the keyboard back, and in quick view the
+// viewer's keys (viewerKeys) but F4, which stays Edit. Any other key
 // runs its action, if it has one, and otherwise does nothing: the other keys of the pane
 // (Enter, Backspace, Left, Right, Shift+Up/Down) and typing are for a pane not in view.
 func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
@@ -303,6 +324,13 @@ func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 		pn.scrollY = 0
 	case "end":
 		pn.scrollY = maxScroll
+	case "h":
+		if pn.mode != panelQuick {
+			cmd, _ := m.runKey(msg)
+			return cmd
+		}
+		pn.hex = !pn.hex // syncPanel, after this message, reads it again
+		return nil
 	default:
 		cmd, _ := m.runKey(msg)
 		return cmd

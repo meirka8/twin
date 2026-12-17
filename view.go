@@ -194,8 +194,15 @@ func (m model) panesView() string {
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 }
 
+// A hinter is a modal whose status-bar line is only a hint of its keys: unlike a
+// statusView, an error toast or a notice shows over it.
+type hinter interface {
+	hintLine(m *model) string
+}
+
 // statusBarView shows the line of the modal on top, if it has one: a question from a modal
-// lower down is not shown, since its keys would not reach it.
+// lower down is not shown, since its keys would not reach it. Then a toast or a notice, then
+// the top modal's hint (hinter), and last the entry under the cursor.
 func (m model) statusBarView() string {
 	if n := len(m.modals); n > 0 {
 		if s := m.modals[n-1].statusView(&m); s != "" {
@@ -210,6 +217,13 @@ func (m model) statusBarView() string {
 	if m.notice != "" {
 		width := max(m.width-m.styles.infoToast.GetHorizontalFrameSize(), 0)
 		return m.styles.infoToast.Render(ansi.Truncate(safeText(m.notice), width, "…"))
+	}
+	if n := len(m.modals); n > 0 {
+		if h, ok := m.modals[n-1].(hinter); ok {
+			if s := h.hintLine(&m); s != "" {
+				return s
+			}
+		}
 	}
 
 	activePane := m.activePane()

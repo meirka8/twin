@@ -6,22 +6,29 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // previewModal, the viewer (F3), shows a file in place of the active pane, wrapped to its
-// width: the document of the preview pipeline's viewer slot (preview.go). A paged document
-// (previewDoc.pager) is not wrapped: its lines are fetched a page at a time as the view
-// reaches them, and a line not fetched yet is drawn empty.
+// width: the document of the preview pipeline's viewer slot (preview.go). A document made
+// for a width (fixedWidth: hex) is cut rather than wrapped, and asked for again when the
+// width changes (refitViewers). A paged document (previewDoc.pager) is not wrapped either:
+// its lines are fetched a page at a time as the view reaches them, and a line not fetched
+// yet is drawn empty. The viewer's own keys are in viewerKeys.
 type previewModal struct {
 	source  Source
 	path    string   // File shown, of source
+	file    file     // It, as listed
+	hex     bool     // Shown in hex (h, F4; see viewerKeys)
 	seq     int      // Its request (model.viewSeq); a previewDoneMsg of another is stale
 	content []string // The document's lines as the viewer shows them (viewerLines); nil until it comes
 	scrollY int      // First line shown
 	// lines is content wrapped to wrapWidth, kept so that a key does not wrap the whole
 	// file again (up to previewLimit); see wrapped.
-	lines     []string
-	wrapWidth int
+	lines      []string
+	wrapWidth  int
+	fixedWidth bool // The document's lines are made for a width (hex): cut, never wrapped
+	docWidth   int  // The text width the document was asked for
 	// A paged document: its pager, its length, the pages fetched by number (a new map at
 	// every change, as the modal is a value) and the page asked for last, -1 for none.
 	pager  previewPager
@@ -30,14 +37,51 @@ type previewModal struct {
 	asking int
 }
 
+// viewerKey is a key of the viewer (F3) and of quick view while it has the keyboard: local
+// to them, not an action, handled by one case each in previewModal.update and
+// panelKeyPress. viewerKeys is the one list of them: the help screen's section "In the
+// viewer and quick view" and the viewer's hint line (viewerHint) are made from it.
+type viewerKey struct {
+	keys  string // As the help screen shows them, the hint's key first: "h F4"
+	short string // In the hint line, after the first key: "Hex"
+	help  string // On the help screen
+	// applies says whether the hint shows the key for the viewer p; nil means always.
+	applies func(p previewModal) bool
+}
+
+var viewerKeys = []viewerKey{
+	{keys: "h F4", short: "Hex", help: "Hex view of the file, text too, and back (F4 in the viewer only)",
+		applies: func(p previewModal) bool { return !p.file.IsDir }},
+}
+
+// viewerHint is the hint line of the viewer p: the keys that apply to it, then Esc.
+func viewerHint(p previewModal) string {
+	var b strings.Builder
+	for _, k := range viewerKeys {
+		if k.applies != nil && !k.applies(p) {
+			continue
+		}
+		first, _, _ := strings.Cut(k.keys, " ")
+		fmt.Fprintf(&b, "[%s] %s  ", first, k.short)
+	}
+	return b.String() + "[Esc] Close"
+}
+
 // pageLines is how many lines of a paged document the viewer fetches at a time.
 const pageLines = 512
 
-// wrapped returns p with its content wrapped to width, wrapping it only if it is not
-// already. Wrapping happens where the modal's state changes (a key, the content arriving,
-// a resize), never in paneView, which cannot keep the result.
+// wrapped returns p with its content wrapped to width (cut, when fixedWidth), only if it is
+// not already. Wrapping happens where the modal's state changes (a key, the content
+// arriving, a resize), never in paneView, which cannot keep the result.
 func (p previewModal) wrapped(width int) previewModal {
-	if p.pager == nil && (p.lines == nil || p.wrapWidth != width) {
+	switch {
+	case p.pager != nil || p.lines != nil && p.wrapWidth == width:
+	case p.fixedWidth:
+		p.lines, p.wrapWidth = make([]string, len(p.content)), width
+		for i, l := range p.content {
+			p.lines[i] = ansi.Truncate(l, width, "")
+		}
+	default:
 		p.lines, p.wrapWidth = calculateWrappedLines(strings.Join(p.content, "\n"), width), width
 	}
 	return p
@@ -136,6 +180,11 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 		p.scrollY = 0
 	case "end", "G":
 		p.scrollY = maxScroll
+	case "h", "f4":
+		if !p.file.IsDir {
+			p.hex = !p.hex
+			return p.reread(m)
+		}
 	}
 	p.scrollY = max(min(p.scrollY, maxScroll), 0)
 	return p.fetchShown(m, height)
@@ -147,36 +196,93 @@ func (p previewModal) paneView(m *model, width, height int) string {
 	p = p.wrapped(textWidth)
 	start := max(min(p.scrollY, p.lineCount()-textHeight), 0) // The pane may have grown since
 	end := min(start+textHeight, p.lineCount())
-	return m.styles.preview.Width(width).Height(height).Render(strings.Join(p.shown(start, end), "\n"))
+	shown := p.shown(start, end)
+	if p.pager != nil { // Fetched for a width the pane may no longer have (shown makes a new slice)
+		for i, l := range shown {
+			shown[i] = ansi.Truncate(l, textWidth, "")
+		}
+	}
+	return m.styles.preview.Width(width).Height(height).Render(strings.Join(shown, "\n"))
 }
 
 func (p previewModal) statusView(*model) string { return "" }
 
+// hintLine is the viewer's hint (viewerHint), which the status bar shows unless an error or
+// a notice is up (see statusBarView).
+func (p previewModal) hintLine(m *model) string {
+	if !p.hasKeys() {
+		return "" // The entry under the cursor, as with no viewer
+	}
+	return m.styles.statusBar.Render(ansi.Truncate(viewerHint(p), max(m.width-m.styles.statusBar.GetHorizontalFrameSize(), 0), "…"))
+}
+
+// hasKeys reports whether any viewer key applies to p.
+func (p previewModal) hasKeys() bool {
+	for _, k := range viewerKeys {
+		if k.applies == nil || k.applies(p) {
+			return true
+		}
+	}
+	return false
+}
+
 // viewFile opens the viewer on f, listed in the active pane, and reads it. A document the
 // preview cache has fills it at once, as a first stage: the read, always made, replaces it.
 func (m *model) viewFile(f file) tea.Cmd {
-	p := m.activePane()
+	pv, cmd := previewModal{source: m.activePane().source, path: f.Path, file: f, asking: -1}.reread(m)
+	m.openModal(pv)
+	return cmd
+}
+
+// reread is p asking for its file again, with the options its toggles say (p.hex) and for
+// the pane's size now: a new request, its content empty until it comes, or filled at once
+// from the cache. The scroll stays, within the new length (withDoc).
+func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 	m.viewSeq++
 	width, height := previewArea(m)
 	st := m.styles
-	req := m.folderOptions(p, previewRequest{source: p.source, file: f, width: width, height: height, styles: &st, styleGen: m.styleGen})
-	pv := previewModal{source: p.source, path: f.Path, seq: m.viewSeq, asking: -1}
+	req := previewRequest{source: p.source, file: p.file, width: width, height: height, styles: &st, styleGen: m.styleGen}
+	req.opts.hex = p.hex
+	req = m.folderOptions(m.activePane(), req)
+	p = p.reset()
+	p.seq, p.docWidth = m.viewSeq, width
 	cmd := m.previews.start(slotViewer, m.viewSeq, req) // Cancels the one before
 	if doc, ok := m.previews.lookup(req); ok {
 		var fetch tea.Cmd
-		pv, fetch = pv.withDoc(m, doc, f)
-		m.openModal(pv)
-		return tea.Batch(fetch, cmd)
+		p, fetch = p.withDoc(m, doc, p.file)
+		return p, tea.Batch(fetch, cmd)
 	}
-	m.openModal(pv)
-	return cmd
+	return p, cmd
+}
+
+// reset is p without its document: what a new request (a toggle, a new size) clears. The
+// file, the toggles and the scroll stay.
+func (p previewModal) reset() previewModal {
+	p.content, p.lines, p.wrapWidth, p.fixedWidth = nil, nil, 0, false
+	p.pager, p.total, p.pages, p.asking = nil, 0, nil, -1
+	return p
+}
+
+// refitViewers asks again for the document of every viewer whose document was made for
+// another text width (fixedWidth), after the terminal's size changed.
+func (m *model) refitViewers() tea.Cmd {
+	var cmds []tea.Cmd
+	for i, md := range m.modals {
+		if p, ok := md.(previewModal); ok && p.fixedWidth && p.docWidth != previewTextWidth(m) {
+			p, cmd := p.reread(m)
+			m.setModal(i, p)
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 // withDoc is p showing doc, made for f: wrapped, or for a paged document, its first page
 // asked for. The scroll stays, within the new length.
 func (p previewModal) withDoc(m *model, doc previewDoc, f file) (previewModal, tea.Cmd) {
 	width, height := previewArea(m)
-	p.content, p.lines, p.pager, p.total, p.pages, p.asking = viewerLines(doc, f), nil, nil, 0, nil, -1
+	p = p.reset()
+	p.content, p.fixedWidth = viewerLines(doc, f), doc.kind == hexKind
 	if doc.pager != nil {
 		p.pager, p.total, p.pages = doc.pager, doc.pager.lines(), map[int][]string{}
 	}
