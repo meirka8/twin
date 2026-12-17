@@ -1,0 +1,24 @@
+┌─ /home/user/projects ────────────────┐┌─ Info: שלום עולם.txt ────────────────┐
+│ ..                                   ││ Name     שלום עולם.txt               │
+│ docs                          -   2d ││ Path     /home/user/projects/שלום    │
+│ locked                        -   2d ││          עולם.txt                    │
+│ src                           -   2d ││ Type     file                        │
+│ go.mod                       15   2d ││ Size     6 B                         │
+│ notes.txt                   153   2d ││ Mode     -rw-r--r-- 0644             │
+│ Привет мир.md                 7   2d ││ Owner    user                        │
+│ שלום עולם.txt                 6   2d ││ Modified 2026-03-14 15:09:26.000     │
+│ 日本語のファイル.txt          8   2d ││ MIME     text/plain; charset=utf-8   │
+│ 🎉 party plan.md              5   2d ││ Note     more details on the local   │
+│                                      ││          filesystem only             │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 9 items ─┘└─ → /home/user/backup ────────────────┘
+ שלום עולם.txt | -rw-r--r-- | user | 6 B | 2026-03-14 15:09:26
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit

@@ -166,7 +166,7 @@ action as in the last column.
 | `Alt+Q` `Ctrl+C` | `F10` | Quit; asks first while jobs run | `quit` |
 | | `F1` | Show every key | `help` |
 | `Ctrl+P` | `F9` | Command palette: find any action by name and run it | `palette` |
-| `Tab` | | Switch the active pane | `switch_pane` |
+| `Tab` | | Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back | `switch_pane` |
 | `Alt+V` | `F3` | View the file under the cursor | `preview` |
 | `Alt+E` | `F4` | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
@@ -201,6 +201,8 @@ action as in the last column.
 | `Ctrl+W` | | Close the active pane's tab and show the next one; the last tab stays | `close_tab` |
 | `Ctrl+Tab` `Alt+PgDn` | | Show the active pane's next tab (Ctrl+Tab needs the Kitty keyboard protocol; elsewhere it is Tab) | `next_tab` |
 | `Ctrl+Shift+Tab` `Alt+PgUp` | | Show the active pane's previous tab (Ctrl+Shift+Tab needs the Kitty keyboard protocol) | `previous_tab` |
+| `Ctrl+Q` | | Show in place of the other pane the start of the file under the cursor, or what a folder holds, as the cursor moves; again to show the pane | `quick_view` |
+| `Ctrl+L` | | Show in place of the other pane the details of the entry under the cursor: size, mode, owner, times, filesystem, type; again to show the pane | `info` |
 | `Alt+J` | | Jobs panel: progress; pause, resume or cancel a job, read its errors | `jobs` |
 | `Alt+L` | | Error log | `error_log` |
 | `Alt+T` | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
@@ -891,6 +893,34 @@ not previewed.
 | `Home` or `g`, `End` or `G` | Top or bottom |
 | `Esc` or `q` | Close |
 
+### Quick view and info
+
+Ctrl+Q (Quick View) and Ctrl+L (Info) show a panel in place of the inactive pane. It follows the
+active pane's cursor: move the cursor and the panel shows the new entry, a moment after the
+cursor stops, so holding a key down reads only where it ends. The same key again shows the pane
+again; the other key switches the panel to the other mode.
+
+Quick view shows the start of the file under the cursor, read through the same rules as the
+[file preview](#file-preview): only the first 100 KB are read, and a larger file starts with a
+line saying so. A file that is not text shows its MIME type and size, an empty file says so, and
+a folder shows how many folders and files it holds, the size of its files, and then its names in
+the pane's order, folders ending in `/`. FIFOs, sockets and device files are never opened.
+
+Info shows the name, path, type, size (with the exact bytes), mode (as `ls` writes it and in
+octal), owner and group with their ids, the modified, accessed, changed and born times, the
+device, inode and link count, the target of a symlink (or why it could not be read), the mount
+point and filesystem type, the MIME type of a file and its git status. A folder's size is the one
+[Space](#folder-sizes) counted, and says how to count it until then. For a trashed item it shows
+where it came from and when it was deleted. On a source other than the local filesystem it shows
+only what the listing has.
+
+Tab moves the keyboard to the panel, so that the arrows, PgUp, PgDn, Home and End scroll it;
+Esc or Tab gives it back. Any other key runs its action on the active pane as usual. Copy and
+Move still go to the directory of the hidden pane, which the panel's bottom border shows as
+`→ dir`. The hidden pane stays as it was and stays live: it is watched and reloaded, and its
+tabs and selection are kept. If a read hangs on a stuck mount, it holds a background goroutine,
+but Twin stays responsive.
+
 ### Directory history
 
 Each pane remembers the directories it has been in. Alt+Left or Alt+Y goes back to the one
@@ -1308,7 +1338,8 @@ the list showing.
 | `pane_view.go` | Drawing a pane: Full and Brief rows, columns, name truncation |
 | `pane_header.go`, `pane_git.go` | The header and footer in the pane's border; the git status of a pane and its column |
 | `git.go` | Reading `git status` safely, cached per repository |
-| `owner.go` | The owner's name for the status line |
+| `owner.go` | The owner's and group's names for the status line and the info panel |
+| `panel.go`, `panel_info.go`, `panel_view.go` | Quick view and info: the panel in place of the inactive pane, what it reads and how it is drawn |
 | `source.go` | Where a pane's entries come from, and the local filesystem |
 | `update.go` | `Update`: results of commands, then keys to the modal on top, the actions or the pane |
 | `modal.go` | The modal stack |

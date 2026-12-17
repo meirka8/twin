@@ -1,0 +1,10 @@
+┌─ /home/user/projects ────────────────┐┌─ Quick view: notes.txt ────── 2-7/8 ─┐
+│ ..                                   ││                                      │
+│ docs                          -   2d ││ Copy goes from the active pane to    │
+│ locked                        -   2d ││ the other one.                       │
+│ src                           -   2d ││ A long line that the preview has to  │
+│ go.mod                       15   2d ││ wrap, because it is wider than the   │
+│ notes.txt                   153   2d ││ pane it is shown in.                 │
+└──────────────────────────── 9 items ─┘└─ → /home/user/backup ────────────────┘
+ notes.txt | -rw-r--r-- | user | 153 B | 2026-03-14 15:09:26
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit

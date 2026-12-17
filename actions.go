@@ -45,7 +45,7 @@ func defaultActions() []action {
 		{name: "quit", title: "Quit", help: "Quit; asks first while jobs run", group: groupTwin, keys: []string{"alt+q", "f10", "ctrl+c"}, run: (*model).quit},
 		{name: "help", title: "Help", help: "Show every key", group: groupTwin, keys: []string{"f1"}, run: opens(helpModal{})},
 		{name: "palette", title: "Palette", help: "Command palette: find any action by name and run it", group: groupTwin, keys: []string{"ctrl+p", "f9"}, run: (*model).openPalette},
-		{name: "switch_pane", title: "Switch Pane", help: "Switch the active pane", group: groupPanes, keys: []string{"tab"}, run: (*model).switchPane},
+		{name: "switch_pane", title: "Switch Pane", help: "Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back", group: groupPanes, keys: []string{"tab"}, run: (*model).switchPane},
 		{name: "preview", title: "View", help: "View the file under the cursor", group: groupFiles, keys: []string{"alt+v", "f3"}, enabled: onFile, needs: "a file under the cursor", run: (*model).preview},
 		{name: "edit", title: "Edit", help: "Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after", group: groupFiles, keys: []string{"alt+e", "f4"}, enabled: onFile, needs: "a file under the cursor", run: (*model).edit},
 		{name: "copy", title: "Copy", help: "Copy to the other pane", group: groupFiles, keys: []string{"alt+c", "f5"}, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.transfer(false) }},
@@ -80,6 +80,8 @@ func defaultActions() []action {
 		{name: "close_tab", title: "Close Tab", help: "Close the active pane's tab and show the next one; the last tab stays", group: groupPanes, keys: []string{"ctrl+w"}, enabled: hasTabs, needs: "two or more tabs in the active pane", run: (*model).closeTab},
 		{name: "next_tab", title: "Next Tab", help: "Show the active pane's next tab (Ctrl+Tab needs the Kitty keyboard protocol; elsewhere it is Tab)", group: groupPanes, keys: []string{"ctrl+tab", "alt+pgdown"}, enabled: hasTabs, needs: "two or more tabs in the active pane", run: func(m *model) tea.Cmd { return m.cycleTab(1) }},
 		{name: "previous_tab", title: "Previous Tab", help: "Show the active pane's previous tab (Ctrl+Shift+Tab needs the Kitty keyboard protocol)", group: groupPanes, keys: []string{"ctrl+shift+tab", "alt+pgup"}, enabled: hasTabs, needs: "two or more tabs in the active pane", run: func(m *model) tea.Cmd { return m.cycleTab(-1) }},
+		{name: "quick_view", title: "Quick View", help: "Show in place of the other pane the start of the file under the cursor, or what a folder holds, as the cursor moves; again to show the pane", group: groupPanes, keys: []string{"ctrl+q"}, run: func(m *model) tea.Cmd { return m.togglePanel(panelQuick) }},
+		{name: "info", title: "Info", help: "Show in place of the other pane the details of the entry under the cursor: size, mode, owner, times, filesystem, type; again to show the pane", group: groupPanes, keys: []string{"ctrl+l"}, run: func(m *model) tea.Cmd { return m.togglePanel(panelInfo) }},
 		{name: "jobs", title: "Jobs", help: "Jobs panel: progress; pause, resume or cancel a job, read its errors", group: groupTwin, keys: []string{"alt+j"}, run: opens(jobsModal{})},
 		{name: "error_log", title: "Log", help: "Error log", group: groupTwin, keys: []string{"alt+l"}, run: opens(logModal{})},
 		{name: "listing_mode", title: "Brief/Full", help: "Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns)", group: groupPanes, keys: []string{"alt+t"}, run: (*model).toggleListingMode},
@@ -247,7 +249,13 @@ func (m *model) reread() tea.Cmd {
 	return m.activePane().refreshCmd("")
 }
 
+// switchPane makes the other pane the active one; with the quick view or the info panel on,
+// it gives the keyboard to the panel, to scroll it, and back (see panel.go).
 func (m *model) switchPane() tea.Cmd {
+	if m.panelOn() {
+		m.panel.focused = !m.panel.focused
+		return nil
+	}
 	m.leftPane.active = !m.leftPane.active
 	m.rightPane.active = !m.rightPane.active
 	return nil

@@ -121,6 +121,11 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	}
 	screen("wide panes", wide)
 	screen("status bar on a hostile link target", cursorTo(t, m, link))
+	screen("info of a hostile link target", send(t, cursorTo(t, m, link), ctrlL))
+	// Quick view lists a folder's hostile names; the panel's footer names the hostile path.
+	up := newTestModel(t, base, dst)
+	screen("quick view of a folder of hostile names", send(t, cursorTo(t, up, "src"), ctrlQ))
+	screen("info of a folder with a hostile path", send(t, cursorTo(t, up, "src"), ctrlL))
 	selected := m
 	for range hostileNames {
 		selected = send(t, selected, press(tea.KeyInsert))
@@ -145,6 +150,8 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		screen("status bar on "+name, m)
 		screen("brief, on "+name, send(t, m, alt('t')))
 		screen("preview of "+name, send(t, m, alt('v')))
+		screen("quick view of "+name, send(t, m, ctrlQ))
+		screen("info of "+name, send(t, m, ctrlL))
 		screen("delete prompt for "+name, send(t, m, delKey))
 		screen("conflict prompt for "+name, send(t, m, alt('c')))
 		mod := m

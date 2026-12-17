@@ -199,6 +199,8 @@ type model struct {
 	// the ones shown. lastPaneID is the highest id a pane was given. See tabs.go.
 	tabs       [2]tabSet
 	lastPaneID int
+	// panel is the quick view or the info shown in place of the inactive pane; see panel.go.
+	panel sidePanel
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,

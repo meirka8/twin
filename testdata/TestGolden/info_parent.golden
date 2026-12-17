@@ -1,0 +1,24 @@
+┌─ /home/user/projects ────────────────┐┌─ Info: .. ───────────────────────────┐
+│ ..                                   ││ Name     user (..)                   │
+│ docs                          -   2d ││ Path     /home/user                  │
+│ locked                        -   2d ││ Type     folder                      │
+│ src                           -   2d ││ Size     not counted                 │
+│ go.mod                       15   2d ││ Mode     drwxr-xr-x 0755             │
+│ notes.txt                   153   2d ││ Modified 2026-03-14 15:09:26.000     │
+│ Привет мир.md                 7   2d ││ Note     more details on the local   │
+│ שלום עולם.txt                 6   2d ││          filesystem only             │
+│ 日本語のファイル.txt          8   2d ││                                      │
+│ 🎉 party plan.md              5   2d ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 9 items ─┘└─ → /home/user/backup ────────────────┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit

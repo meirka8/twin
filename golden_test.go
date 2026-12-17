@@ -308,6 +308,29 @@ func TestGolden(t *testing.T) {
 		{name: "preview", width: 80, height: 24, setup: func(t *testing.T, m model) model {
 			return send(t, cursorTo(t, m, "notes.txt"), alt('v'))
 		}},
+		// Quick view and info in place of the inactive pane (see panel.go).
+		{name: "quick_view", width: 80, height: 24, setup: func(t *testing.T, m model) model {
+			return send(t, cursorTo(t, m, "notes.txt"), ctrlQ)
+		}},
+		{name: "quick_view_folder", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyDown), ctrlQ}},
+		{name: "quick_view_focused", width: 80, height: 10, setup: func(t *testing.T, m model) model {
+			m = send(t, cursorTo(t, m, "notes.txt"), ctrlQ)
+			return send(t, send(t, m, press(tea.KeyTab)), press(tea.KeyDown))
+		}},
+		{name: "quick_view_right_active", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyTab), press(tea.KeyEnd), ctrlQ}},
+		{name: "quick_view_narrow", width: 40, height: 12, setup: func(t *testing.T, m model) model {
+			return send(t, cursorTo(t, m, "notes.txt"), ctrlQ)
+		}},
+		{name: "quick_view_tiny_20x5", width: 20, height: 5, setup: func(t *testing.T, m model) model {
+			return send(t, cursorTo(t, m, "notes.txt"), ctrlQ)
+		}},
+		{name: "info", width: 80, height: 24, setup: func(t *testing.T, m model) model {
+			return send(t, cursorTo(t, m, "שלום עולם.txt"), ctrlL)
+		}},
+		{name: "info_narrow", width: 40, height: 16, setup: func(t *testing.T, m model) model {
+			return send(t, cursorTo(t, m, "日本語のファイル.txt"), ctrlL)
+		}},
+		{name: "info_parent", width: 80, height: 24, keys: []tea.Msg{ctrlL}},
 		{name: "unicode_names", width: 80, height: 24, setup: func(t *testing.T, m model) model {
 			return cursorTo(t, m, "שלום עולם.txt")
 		}},
@@ -532,6 +555,8 @@ func TestRenderFitsTheTerminal(t *testing.T) {
 		"help":      {press(tea.KeyF1), press(tea.KeyEnd)},
 		"brief":     {alt('t'), press(tea.KeyEnd)},
 		"jobs":      {alt('j')},
+		"quick":     {press(tea.KeyEnd), ctrlQ},
+		"info":      {press(tea.KeyEnd), ctrlL, press(tea.KeyTab), press(tea.KeyEnd)},
 	}
 	for _, size := range [][2]int{{80, 24}, {85, 24}, {40, 12}, {20, 5}, {20, 4}, {20, 3}, {1, 1}} {
 		for name, keys := range states {

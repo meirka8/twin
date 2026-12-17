@@ -146,11 +146,24 @@ func (m model) render() string {
 
 // panesView renders the two panes side by side. The topmost modal with a pane view takes
 // the active pane's place, cut to the pane's box so that it never pushes the other pane
-// aside.
+// aside; the quick view or the info panel takes the inactive pane's.
 func (m model) panesView() string {
 	l, r := m.listing(), m.listing()
 	l.tabs, r.tabs = m.tabStrip(sideLeft), m.tabStrip(sideRight)
-	left, right := m.leftPane.view(&m.styles, l), m.rightPane.view(&m.styles, r)
+	lp, rp := m.leftPane, m.rightPane
+	if m.panel.focused { // The keyboard is the panel's: the pane looks inactive
+		lp.active, rp.active = false, false
+	}
+	left, right := lp.view(&m.styles, l), rp.view(&m.styles, r)
+	if m.panelOn() { // In place of the inactive pane; see panel.go
+		w, h := m.inactivePane().boxSize()
+		s := lipgloss.NewStyle().MaxWidth(w).MaxHeight(h).Render(m.panelView(w, h))
+		if m.leftPane.active {
+			right = s
+		} else {
+			left = s
+		}
+	}
 	width, height := m.activePane().boxSize()
 	for _, md := range slices.Backward(m.modals) {
 		if s := md.paneView(&m, width, height); s != "" {

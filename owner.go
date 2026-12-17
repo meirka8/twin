@@ -50,3 +50,32 @@ func ownerOf(info fs.FileInfo) string {
 	}
 	return ""
 }
+
+// lookupGroup returns the name of the group with the gid given. Tests replace it, as they
+// do lookupUser.
+var lookupGroup = func(gid string) (string, error) {
+	g, err := user.LookupGroupId(gid)
+	if err != nil {
+		return "", err
+	}
+	return g.Name, nil
+}
+
+// groupNames caches groupName as ownerNames caches ownerName: gid → name.
+var groupNames sync.Map
+
+// groupName is the name of the group with gid, or the gid itself when it has none. Like
+// ownerName, it does I/O the first time it sees a gid, so it runs in a command (the info
+// panel's read), never in View.
+func groupName(gid uint32) string {
+	if name, ok := groupNames.Load(gid); ok {
+		return name.(string)
+	}
+	id := strconv.FormatUint(uint64(gid), 10)
+	name, err := lookupGroup(id)
+	if err != nil || name == "" {
+		return id
+	}
+	groupNames.Store(gid, name)
+	return name
+}

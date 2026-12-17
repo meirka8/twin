@@ -1,0 +1,24 @@
+┌─ /home/user/projects ────────────────┐┌─ Quick view: docs ───────────────────┐
+│ ..                                   ││ 0 folders, 1 file of 7 B             │
+│ docs                          -   2d ││                                      │
+│ locked                        -   2d ││ readme.md                            │
+│ src                           -   2d ││                                      │
+│ go.mod                       15   2d ││                                      │
+│ notes.txt                   153   2d ││                                      │
+│ Привет мир.md                 7   2d ││                                      │
+│ שלום עולם.txt                 6   2d ││                                      │
+│ 日本語のファイル.txt          8   2d ││                                      │
+│ 🎉 party plan.md              5   2d ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 9 items ─┘└─ → /home/user/backup ────────────────┘
+ docs | drwxr-xr-x | user | 2026-03-14 15:09:26
+1Help    3View    4Edit    5Copy    6Move    7MkDir   8Trash   9Palette10Quit
