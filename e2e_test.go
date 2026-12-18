@@ -179,3 +179,28 @@ func TestE2EQuitKeyEndsTheProgram(t *testing.T) {
 	}
 	golden.RequireEqual(t, frame(final))
 }
+
+// ":" opens the command line; a plain cd moves the pane, in the program, with no shell.
+func TestE2ECommandLineCd(t *testing.T) {
+	base := longTempDir(t)
+	mkdirs(t, base, "work", "work/sub")
+	work := filepath.Join(base, "work")
+	writeFiles(t, filepath.Join(work, "sub"), "x", "inside")
+	fixLocal(t, base)
+	m := newModel(work, work)
+	m.now = goldenNow
+	m.home = filepath.Dir(base) // The headers start at "~", wherever the temporary directory is
+	tm, states := startProgram(t, m, 84, 28)
+	const right = " | right work#0 [.. sub] on .., 0 selected"
+	waitState(t, states, "left work#0 [.. sub] on .., 0 selected"+right+" | modals 0")
+
+	tm.Send(key(':'))
+	for _, r := range "cd sub" {
+		tm.Send(key(r))
+	}
+	waitState(t, states, "left work#0 [.. sub] on .., 0 selected"+right+" | modals 1")
+	tm.Send(press(tea.KeyEnter))
+	waitState(t, states, "left sub#1 [.. inside] on .., 0 selected"+right+" | modals 0")
+
+	golden.RequireEqual(t, finalFrame(t, tm))
+}

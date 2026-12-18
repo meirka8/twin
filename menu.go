@@ -321,9 +321,13 @@ func menuName(name string) string {
 }
 
 // menuEnv is the environment a menu command runs in: Twin's without CDPATH, so that "cd
-// %f" goes to the folder in the pane and nowhere else.
+// %f" goes to the folder in the pane and nowhere else, and without the variables of a
+// command line's command (cmdVars), which a Twin started from one would pass on.
 func menuEnv() []string {
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "CDPATH=") })
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return name == "CDPATH" || slices.Contains(cmdVars, name)
+	})
 }
 
 // usesPlaceholder reports whether the parsed command has any of the placeholders whose

@@ -257,6 +257,8 @@ action as in the last column.
 | | `F2` | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
 | `Ctrl+O` | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
 | | | Run your shell in a new tmux or zellij pane beside Twin, in the active pane's folder; Twin keeps running and rereads the panes as files change | `shell_split` |
+| `:` `Alt+X` | | Command line: type a line for your shell and run it in the active pane's folder (a plain cd moves the pane); Ctrl+Up and Ctrl+Down go through the history, Esc keeps the line for later. ":" opens it while the quick search is empty | `command_line` |
+| | | The command line's history, newest first: Enter puts a line on the command line to edit or run | `command_history` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
@@ -313,7 +315,7 @@ Terminal opens its own help); the command palette lists Help too.
 | `Home` `End` | First or last entry |
 | `Enter` | Enter a directory, or open a file with the first matching [`[[open]]` rule](#opening-and-editing-files), else `xdg-open`. On `..`, go up with the cursor on the directory you came from |
 | `Shift+↑` `Shift+↓` | Select a range: each press selects the entry under the cursor and moves on. If that entry is already selected, the range deselects instead. `..` is skipped; any other key ends the range |
-| any letter, digit or symbol, in any script | Quick search. `+` `-` `*` (the keypad ones too) are commands while the quick search is empty: see [Selecting](#selecting) |
+| any letter, digit or symbol, in any script | Quick search. `+` `-` `*` (the keypad ones too) are commands while the quick search is empty: see [Selecting](#selecting); so is `:`, the [command line](#command-line) |
 | `Esc` | Clear the quick search |
 
 ### Quick search
@@ -1124,6 +1126,86 @@ Twin is in a multiplexer's pane, and run in Twin's terminal as before when it is
 - zellij's default keys take Ctrl+O (its session mode), so Ctrl+O never reaches Twin in
   zellij: use **Shell Split** from the palette, or give `shell` another key in `[keys]`.
 
+### Command line
+
+`:` (while the quick search is empty; once it has text, `:` types into it) or Alt+X (always)
+opens a command line in the status bar, after a prompt with the active pane's folder
+(`~/src/twin ❯`, or `>` on the Linux console). Type a line for your shell and press Enter: it
+runs in the active pane's folder, in Twin's terminal, as Ctrl+O's shell does, and both panes are
+read again after it.
+
+| Key | Does |
+| --- | --- |
+| Enter | run the line; with nothing typed, close |
+| Esc | close, keeping the line: the next `:` finds it as you left it |
+| Ctrl+U | delete what is before the cursor, as in bash |
+| Ctrl+Up, Ctrl+Down | the previous and next line of the history; past the newest is the line you were typing |
+| Tab | switch the active pane (the prompt follows); nothing while quick view or info is on |
+| Left, Right, Home, End, Ctrl+A, Ctrl+E, Alt+Left, Alt+Right, Ctrl+Left, Ctrl+Right | move the cursor |
+| Backspace, Delete, Ctrl+H, Ctrl+D, Ctrl+W, Alt+Backspace, Ctrl+K | delete |
+
+Any other key does nothing while the line is open: no F-key or other key of an action reaches
+the panes behind it. A paste goes into the line, as it is or not at all: a paste of more than
+one line, or with a tab, a control character or bytes that are not text (which the line could
+not hold as they are), is refused, and the line says so. An error or a notice that comes while
+the line is open waits for it to close.
+
+- The line runs in the shell Ctrl+O runs (`[shell] program`, else `$SHELL`, else `/bin/sh`),
+  with `-i` (and `+m` but for fish), through a short fixed script: the line and the folder are in
+  the environment (`TWIN_LINE`, `TWIN_DIR`), never in the shell's own command text, and `eval`
+  reads the line as the shell would read it typed. `-i` makes the shell read its startup file
+  (`~/.bashrc`, `~/.zshrc`, fish's `config.fish`), so your aliases and functions work. If the
+  startup file changes folder, the script goes back to the pane's folder with the shell's
+  builtin `cd` (never a `cd` function or alias of yours, such as zoxide's), and runs the line
+  only if that is still the folder Twin checked; otherwise it prints `twin: ... is not the
+  folder Twin checked; nothing was run` and exits with status 125. `TWIN_LINE` and `TWIN_DIR`
+  are taken out of the environment before the line runs, so the commands it starts do not see
+  them. `+m` keeps zsh and sh from job control, so a command stays with Twin (Ctrl+Z then
+  suspends Twin with it, and `fg` in the shell Twin was started from brings both back). A
+  shell Twin does not know (other than sh, dash, ash, ksh, mksh, bash, zsh and fish) runs
+  `SHELL -c LINE` alone, without your startup file.
+- `!` is not history expansion here, even under `-i`: bash and zsh expand history only in lines
+  they read at their own prompt, never in a `-c` line, so `echo hi!` prints `hi!`. History is
+  Twin's (Ctrl+Up), not the shell's. Your startup file runs for every line: it can tell Twin's
+  commands by `TWIN_COMMAND=1` in the environment and skip what only a prompt needs, such as a
+  greeting or a slow prompt theme.
+- After the command Twin waits for Enter ("Press Enter to return to Twin", with the exit status
+  when it failed), so you can read the output; Ctrl+C stops the command, not the wait.
+  `[shell] pause = false` comes back at once, and a failing exit status shows in the status bar.
+- The environment is Ctrl+O's (no `CDPATH`, `PWD` the folder, `TWIN_SHELL_LEVEL` one more) with
+  `TWIN_COMMAND=1`. A Twin started from such a command does not pass `TWIN_COMMAND`, `TWIN_LINE`
+  or `TWIN_DIR` on to its Ctrl+O shell or its menu commands.
+- It runs in the folder the line was typed for. If the active pane shows another folder by the
+  time you press Enter (a reload went up to the parent because the folder was removed, or it
+  was replaced), Enter does not run the line: it closes, the status bar says why, and the line
+  is kept, so the next `:` shows it with the prompt of the folder it would now run in. The folder must also still be the one the pane
+  lists when the command starts (a folder replaced since is refused, and the line is kept for
+  the next `:`; Ctrl+R reads it again); the shell starts in the folder Twin checked, through
+  an open handle, not by its path again.
+- On the trash or on search results, which are not folders on disk, the line runs in the local
+  folder the pane came from, and the status bar says so when Twin returns. On another source it
+  is refused and kept.
+- Keys pressed while a command runs (or while you read its output) are dropped when it ends,
+  so they never act on the panes; the same holds for Ctrl+O, the editor and the user menu.
+  `Ctrl+\` stops a command (SIGQUIT) without stopping Twin.
+- A plain `cd` cannot change Twin's folder from inside a shell, so Twin moves the pane instead:
+  `cd` and `cd ~` go home, `cd ~/dir` below it, `cd -` goes Back (Alt+Left), and `cd PATH` to an
+  absolute path or one relative to the pane (quoted, or with backslashes, as a shell reads them).
+  `CDPATH` is never used. A `cd` with anything more (`$`, `;`, `&&`, a glob, `~user`, an option, a
+  second word, `+N`, `-N`, a quoted or escaped `~` such as `'~'` or `~"/a"`, a quoted or
+  escaped `cd` or `--`) runs in the shell as typed, and so changes nothing in Twin. On the
+  trash or search results only an absolute path or `~` works.
+
+The lines you run go into the history: `$XDG_STATE_HOME/twin/history` (or
+`~/.local/state/twin/history`), one per line, readable by you alone. `[shell] history_size` lines
+are kept (1000 by default; 0 keeps no file, and the session's lines are still there to go back
+to). A line that starts with a space is run but never kept, and one equal to the line before it
+is kept once. Two Twins add to the same file without losing each other's lines. A file Twin
+cannot read, or that is not a history file (a symlink, another owner), is left alone: Twin says
+so once and keeps the session's lines in memory only. The palette's Command History lists the
+lines, newest first, for a terminal that does not send Ctrl+Up: Enter puts one on the command
+line, to edit or run, and the line you had typed is still there past the newest (Ctrl+Down).
+
 ### User menu
 
 F2 opens a menu of shell commands from the `[[menu]]` entries of the config (see
@@ -1521,8 +1603,9 @@ images = "none"                  # Pictures show a line, not the picture
 zoxide = true                    # Recent also draws on zoxide's directories
 
 [shell]
-program = "/usr/bin/fish"        # Ctrl+O runs fish rather than $SHELL
+program = "/usr/bin/fish"        # Ctrl+O and the command line run fish rather than $SHELL
 split = "auto"                   # Ctrl+O and F4 open a tmux or zellij pane when Twin is in one
+pause = false                    # Come back from a command at once, without "Press Enter"
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -1603,7 +1686,11 @@ verify = false                   # Read each copied file back and compare its sh
 - `[shell] program` is the shell Ctrl+O runs: an absolute path, or a name looked up in `PATH`
   when it runs. It is one program, without arguments. Left out, it is `$SHELL`, else `/bin/sh`.
   An empty value, a relative path such as `bin/sh` or a name with blanks is an error. See
-  [Shell](#shell).
+  [Shell](#shell). The [command line](#command-line) runs its lines in the same shell.
+- `[shell] pause` is `true` (the default) or `false`. When true, Twin waits for Enter after a
+  command of the [command line](#command-line); when false, it comes back at once.
+- `[shell] history_size` is how many lines the command line's history file keeps, from 0 to
+  100000; the default is 1000. 0 keeps no file. A number outside that is an error.
 - `[shell] split` is `"off"` (the default) or `"auto"`. With `auto`, Ctrl+O, F4 and Shift+F4
   run the shell or the editor in a new pane of the tmux or zellij Twin runs in, and in Twin's
   terminal when there is none. Any other value is an error. See
@@ -1846,6 +1933,10 @@ of the first saved left tab, a new first tab opens on the working directory and 
 follow it, so the left side shows the working directory as before. If no tab of the right side
 can be restored, the right side opens on `right_dir`, else on the working directory. Between two
 Twins the last one to quit wins for the tabs.
+
+The command line's history is not in `state.json`, since a command may hold a secret: it has a
+file of its own, `history` beside it (see [Command line](#command-line)), with a
+`history.lock` beside that.
 
 A save changes only what changed. So two Twins running at once keep each other's changes, and
 if both change the favorites, the later change wins; visits from several Twins add up. Twin

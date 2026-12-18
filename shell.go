@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"golang.org/x/sys/unix"
 )
 
 // Shell (Ctrl+O) runs the user's shell in Twin's terminal, in the active pane's folder:
@@ -17,8 +19,8 @@ import (
 //
 // - The program is [shell] program, else $SHELL, else /bin/sh. It is one program, an
 //   absolute path or a name looked up in PATH when it runs, never a command line: the
-//   command line of later steps runs "program -ic line", and a relative path with a slash
-//   would be found from the pane's folder, which may hold anything.
+//   command line runs its lines in it too (cmdArgv in cmdline.go), and a relative path
+//   with a slash would be found from the pane's folder, which may hold anything.
 // - The shell starts in the folder the pane lists, and only while it is still that folder
 //   (dirID, checked in the command right before it runs, as the user menu does). A pane on
 //   the trash or on search results has no folder of its own on disk: the shell starts in
@@ -55,6 +57,9 @@ type shellConfig struct {
 	// Split is "off" (the default) or "auto": Ctrl+O, F4 and Shift+F4 run their program in
 	// a new pane of the tmux or zellij Twin runs in, when there is one (multiplexer.go).
 	Split *string `toml:"split"`
+	// Pause: after a command run from the command line, wait for Enter before Twin comes
+	// back; nil is true.
+	Pause *bool `toml:"pause"`
 }
 
 // splitAuto says whether [shell] split is "auto".
@@ -69,6 +74,9 @@ func (c shellConfig) checkSplit() error {
 	}
 	return fmt.Errorf("shell.split: %q is neither \"off\" nor \"auto\"", *c.Split)
 }
+
+// pauses reports whether a command of the command line waits for Enter after it.
+func (c shellConfig) pauses() bool { return c.Pause == nil || *c.Pause }
 
 // check reports a [shell] setting Twin cannot use.
 func (c shellConfig) check() error {
@@ -179,22 +187,43 @@ func (m *model) shellWith(split splitPlan) tea.Cmd {
 // shown when Twin returns, or when the split started.
 func shellCmd(argv []string, dir string, dirID fileID, level int, note string, split splitPlan) tea.Cmd {
 	return func() tea.Msg {
-		if err := checkAbsolute(shellAction, dir); err != nil {
+		f, err := openRunDir(shellAction, dir, dirID)
+		if err != nil {
 			return programExitedMsg{err: err}
 		}
-		if dirID.known() && !dirID.same(localID(dir, true)) {
-			return programExitedMsg{err: fmt.Errorf("%s: the folder %s changed since it was listed; reload it and try again", shellAction, dir)}
-		}
-		if info, err := os.Stat(dir); err != nil {
-			return programExitedMsg{err: fmt.Errorf("%s: %w", shellAction, err)}
-		} else if !info.IsDir() {
-			return programExitedMsg{err: fmt.Errorf("%s: %s is not a folder", shellAction, dir)}
-		}
 		if msg, ok := split.start(shellAction, shellAction, argv, dir, note); ok {
+			closeDir(f) // Checked: the split starts in dir by its path
 			return msg
 		}
-		return runWith(shellAction, argv, dir, noPane, "", runOptions{env: shellEnv(dir, level), shown: true, note: note})
+		return runWith(shellAction, argv, dir, noPane, "", runOptions{env: shellEnv(dir, level), shown: true, note: note, dirFile: f})
 	}
+}
+
+// openRunDir opens dir, where a program of what is to start, and returns it if it is a
+// folder reached by an absolute path and, if dirID is known, still that folder. The program
+// then starts in the folder opened (runOptions.dirFile), not in whatever dir leads to by
+// then. Called in the command, right before the program runs.
+func openRunDir(what, dir string, dirID fileID) (*os.File, error) {
+	if err := checkAbsolute(what, dir); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOTDIR) {
+			return nil, fmt.Errorf("%s: %s is not a folder", what, dir)
+		}
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	st, err := fstatx(f)
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	if dirID.known() && !dirID.same(statxID(st)) {
+		f.Close()
+		return nil, fmt.Errorf("%s: the folder %s changed since it was listed; reload it and try again", what, dir)
+	}
+	return f, nil
 }
 
 // shellNestedMsg says, once at the start, that this Twin runs inside a Twin shell.

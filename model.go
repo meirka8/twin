@@ -243,6 +243,16 @@ type model struct {
 	// kitty is the pictures sent to the terminal and its cell size; see preview_kitty.go.
 	kitty kittyState
 
+	// cmdHistory is the command line's history (cmdline_history.go), shared between the
+	// model's copies; cmdDraft the line typed while the command line is closed;
+	// historyWarned says a failure of the history file was reported already. See cmdline.go.
+	cmdHistory    *cmdHistory
+	cmdDraft      cmdDraft
+	historyWarned bool
+	// toastHeld, noticeHeld: the toast's or the notice's time ran out while the command line
+	// hid it; it starts again when the line closes (see releaseToasts).
+	toastHeld, noticeHeld bool
+
 	// searches are the finds under way (see search_source.go), cancelled when Twin quits;
 	// findSpec is the last one started, which the find dialog offers again.
 	searches []*searchSource
@@ -296,7 +306,10 @@ func initialModel() model {
 	if st.Tabs != nil { // After the config, whose order and hidden files the tabs start from
 		m.restoreTabs(st.Tabs, cwd, startDir(st.RightDir, cwd), isDirectory)
 	}
-	m.frecency.zoxided = m.cfg.History.Zoxide // Init asks zoxide
+	m.frecency.zoxided = m.cfg.History.Zoxide   // Init asks zoxide
+	if path, err := historyPath(); err == nil { // Else statePath has said why already
+		m.cmdHistory = newCmdHistory(path, m.cfg.Shell.historySize()) // Init loads it
+	}
 	m.startErr = errors.Join(errs...)
 	return m
 }
@@ -314,6 +327,8 @@ func newModel(left, right string) model {
 		previews:  newPreviewRunner(),
 		jobs:      newJobManager(defaultJobConcurrency),
 		watchTick: tea.Tick,
+		// No file: a test never touches the real history.
+		cmdHistory: newCmdHistory("", 0),
 	}
 	m.leftPane.active = true
 	m.setActions(defaultActions())
@@ -369,6 +384,10 @@ type noticeExpiredMsg struct {
 
 func (msg noticeExpiredMsg) apply(m *model) tea.Cmd {
 	if msg.id == m.noticeID {
+		if m.cmdlineOnTop() { // Hidden by the command line: its time starts when it closes
+			m.noticeHeld = true
+			return nil
+		}
 		m.notice = ""
 	}
 	return nil
@@ -398,6 +417,9 @@ func (m model) Init() tea.Cmd {
 	}
 	if m.cfg.History.Zoxide {
 		cmds = append(cmds, zoxideCmd())
+	}
+	if m.cmdHistory.path != "" {
+		cmds = append(cmds, loadHistoryCmd(m.cmdHistory))
 	}
 	if m.newWatcher != nil && m.cfg.View.watchOn() {
 		cmds = append(cmds, startWatchCmd(m.watchGen, m.newWatcher))

@@ -578,4 +578,6 @@ var (
 	_ scroller = syncModal{}
 	_ clicker  = menuModal{}
 	_ scroller = menuModal{}
+	_ clicker  = cmdHistoryModal{}
+	_ scroller = cmdHistoryModal{}
 )

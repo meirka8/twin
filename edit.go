@@ -26,9 +26,11 @@ const (
 	newFileAction = "New File"
 )
 
-// execProcess runs a program in Twin's terminal while Twin is suspended. Tests replace it,
-// so that they never take over the terminal.
-var execProcess = tea.ExecProcess
+// execProcess runs a program in Twin's terminal while Twin is suspended (see
+// flushingExec). Tests replace it, so that they never take over the terminal.
+var execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+	return tea.Exec(&flushingExec{Cmd: c}, fn)
+}
 
 // noPane is the paneID of a program run for no pane in particular.
 const noPane = -1
@@ -187,6 +189,12 @@ type runOptions struct {
 	tooBig string
 	// note is what the status bar says when Twin returns from a program that ran.
 	note string
+	// dirFile, if set, is dir opened (openRunDir): the program starts in that folder, through
+	// its descriptor, whatever dir's path leads to by then. runWith closes it.
+	dirFile *os.File
+	// passDir also gives the program dirFile as its fd 3, for the command line's check
+	// that the folder it changes to is still that one (cmdArgv).
+	passDir bool
 }
 
 // runWith is runInTerminal with opts.
@@ -194,10 +202,22 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Dir = dir
 	c.Env = opts.env
+	if f := opts.dirFile; f != nil {
+		// The child changes to it after the fork, where it still has the descriptor.
+		c.Dir = fmt.Sprintf("/proc/self/fd/%d", f.Fd())
+		if opts.passDir {
+			c.ExtraFiles = []*os.File{f} // fd 3
+		}
+	}
+	// What the program inherits is what exec gives it, plus Bubble Tea's own: its input
+	// reader (cancelreader) opens an epoll descriptor without O_CLOEXEC, which every program
+	// run here inherits. That is Bubble Tea's to fix, not something a program can use.
 	if c.Err != nil { // Not found: nothing to suspend Twin for
+		closeDir(opts.dirFile)
 		return programExitedMsg{err: fmt.Errorf("%s: %w", what, c.Err), paneID: paneID}
 	}
 	return execProcess(c, func(err error) tea.Msg {
+		closeDir(opts.dirFile) // The program has run: the folder is not needed any more
 		switch {
 		case errors.Is(err, syscall.E2BIG) && opts.tooBig != "":
 			err = fmt.Errorf("%s: %s (%w)", what, opts.tooBig, err)
@@ -206,6 +226,13 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 		}
 		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus, shown: opts.shown, note: opts.note}
 	})()
+}
+
+// closeDir closes the folder a program was to start in, if there is one.
+func closeDir(f *os.File) {
+	if f != nil {
+		_ = f.Close()
+	}
 }
 
 // checkAbsolute refuses a path that is not absolute. The file goes to the editor or the

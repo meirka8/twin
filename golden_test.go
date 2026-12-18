@@ -290,6 +290,14 @@ func TestGoldenStartupANSI(t *testing.T) {
 	golden.RequireEqual(t, m.render()+"\n")
 }
 
+// The command line's prompt and text in colour.
+func TestGoldenCmdlineANSI(t *testing.T) {
+	m := goldenModel(t, 80, 24, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	m = send(t, m, key(':'))
+	m = send(t, m, tea.PasteMsg{Content: "ls -la | less"})
+	golden.RequireEqual(t, m.render()+"\n")
+}
+
 // columnKeys select a file and leave the cursor on another one; briefKeys do the same in
 // Brief mode, with the cursor in the second column.
 var (
@@ -349,6 +357,22 @@ func TestGolden(t *testing.T) {
 		{name: "cursor_on_file", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyEnd)}},
 		{name: "right_pane_active", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyTab), press(tea.KeyDown)}},
 		{name: "quick_search", width: 80, height: 24, keys: []tea.Msg{key('g'), key('o')}},
+		// The command line: a line in the status bar after the active pane's folder; a line
+		// wider than the bar scrolls; a paste of two lines is refused with a note.
+		{name: "cmdline", width: 80, height: 24, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "make -j8 && ./twin 'Привет мир.md' 日本語"}}},
+		{name: "cmdline_long", width: 80, height: 24, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "for f in *.txt; do printf '%s\\n' \"$f\"; wc -l -- \"$f\"; done | sort -n | tail -3 # end"}}},
+		{name: "cmdline_narrow", width: 30, height: 8, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "git status --short"}}},
+		{name: "cmdline_tiny_20x5", width: 20, height: 5, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "ls -la"}}},
+		{name: "cmdline_paste_refused", width: 80, height: 24, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "echo a\necho b"}}},
+		{name: "cmdline_right_pane", width: 80, height: 24, keys: []tea.Msg{alt('x'), press(tea.KeyTab), key('l'), key('s')}},
+		{name: "cmdline_history", width: 80, height: 24, setup: func(t *testing.T, m model) model {
+			for _, line := range []string{"go test ./...", "make -j8", "echo 'שלום עולם'"} {
+				if _, err := m.cmdHistory.record(line); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return runAction(t, m, "command_history")
+		}},
 		{name: "favorites", width: 80, height: 24, keys: []tea.Msg{alt('f')}, setup: func(t *testing.T, m model) model {
 			fakeMounts(t, `/run/media/user/USB\040STICK`) // As /proc/mounts escapes a space
 			m.favorites = []string{"/home/user", projects, "/home/user/Downloads"}
