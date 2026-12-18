@@ -9,14 +9,14 @@
 │ Undo                          Ctrl+Z ││                                      │
 │ Close Tab                     Ctrl+W ││                                      │
 │ Command History                      ││                                      │
+│ Insert Other Folder                  ││                                      │
+│ Insert Folder                        ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
 │ Previous Tab Ctrl+Shift+Tab Alt+PgUp ││                                      │
 │ Edit                        Alt+E F4 ││                                      │
+│ Insert Paths                         ││                                      │
 │ Brief/Full                     Alt+T ││                                      │
 │ Next Tab           Ctrl+Tab Alt+PgDn ││                                      │
-│ Symlink                              ││                                      │
-│ Size All Folders                     ││                                      │
-│ Info                          Ctrl+L ││                                      │
 │ Delete needs selected files, or a    ││                                      │
 │ file or folder under the cursor.     ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

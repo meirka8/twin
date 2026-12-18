@@ -298,6 +298,13 @@ func TestGoldenCmdlineANSI(t *testing.T) {
 	golden.RequireEqual(t, m.render()+"\n")
 }
 
+// The insert menu's letters in colour.
+func TestGoldenInsertMenuANSI(t *testing.T) {
+	m := goldenModel(t, 80, 24, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	m = send(t, m, ctrl('x'))
+	golden.RequireEqual(t, m.render()+"\n")
+}
+
 // columnKeys select a file and leave the cursor on another one; briefKeys do the same in
 // Brief mode, with the cursor in the second column.
 var (
@@ -365,6 +372,12 @@ func TestGolden(t *testing.T) {
 		{name: "cmdline_tiny_20x5", width: 20, height: 5, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "ls -la"}}},
 		{name: "cmdline_paste_refused", width: 80, height: 24, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "echo a\necho b"}}},
 		{name: "cmdline_right_pane", width: 80, height: 24, keys: []tea.Msg{alt('x'), press(tea.KeyTab), key('l'), key('s')}},
+		// The insert menu (Ctrl+X) in the command line's place; cut to a narrow bar.
+		{name: "insert_menu", width: 80, height: 24, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "cp -t "}, ctrl('x')}},
+		// An insertion refused inside a quote: the line makes room for the note.
+		{name: "cmdline_insert_refused", width: 80, height: 24, keys: []tea.Msg{key(':'), tea.PasteMsg{Content: "for f in *.txt; do printf '%s\\n' \"$f\"; done; echo 'abc"}, tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}}},
+		{name: "insert_menu_tiny_20x5", width: 20, height: 5, keys: []tea.Msg{ctrl('x')}},
+		{name: "insert_menu_narrow", width: 30, height: 8, keys: []tea.Msg{ctrl('x')}},
 		{name: "cmdline_history", width: 80, height: 24, setup: func(t *testing.T, m model) model {
 			for _, line := range []string{"go test ./...", "make -j8", "echo 'שלום עולם'"} {
 				if _, err := m.cmdHistory.record(line); err != nil {

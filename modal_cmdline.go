@@ -18,6 +18,8 @@ import (
 //     one by then, Enter closes the line, keeps it as the draft and says so.
 //   - Ctrl+Up and Ctrl+Down go through the history, from a snapshot taken at the first press;
 //     past the newest entry is the line that was being typed.
+//   - Alt+Enter types the names of the active pane's targets at the cursor, quoted for the
+//     shell, and Ctrl+X opens the insert menu (cmdline_insert.go, modal_insert_menu.go).
 //   - Tab right after a word completes it as a path (cmdline_complete.go). Elsewhere it
 //     switches the active pane (the prompt follows), and does nothing while the quick view or
 //     the info panel is on, since the hidden pane could not be seen.
@@ -126,16 +128,29 @@ func (m *model) cmdPrompt() string {
 // prompt, the note and the cursor.
 func (c cmdlineModal) fieldWidth(m *model) int {
 	w := m.width - m.styles.inputPrompt.GetHorizontalFrameSize() - ansi.StringWidth(m.cmdPrompt()) - 1
-	if c.note != "" {
-		w -= ansi.StringWidth(c.note) + 2
+	if note := c.shownNote(m); note != "" {
+		w -= ansi.StringWidth(note) + 2
 	}
 	return max(w, 1)
+}
+
+// shownNote is the note as drawn: made safe, and cut to the cells the prompt and the text
+// typed leave, but never to less than half the line, so that the text typed stays in sight
+// beside it however long the note.
+func (c cmdlineModal) shownNote(m *model) string {
+	if c.note == "" {
+		return ""
+	}
+	free := m.width - m.styles.inputPrompt.GetHorizontalFrameSize() - ansi.StringWidth(m.cmdPrompt()) -
+		ansi.StringWidth(safeText(c.input.Value())) - 3 // The cursor and the 2 cells before the note
+	return ansi.Truncate(safeText(c.note), max(free, m.width/2, 1), "…")
 }
 
 // fit sizes the field for the screen and the prompt, so that it scrolls rather than runs
 // off the line.
 func (c *cmdlineModal) fit(m *model) {
 	c.input.SetWidth(c.fieldWidth(m))
+	c.input.SetCursor(c.input.Position()) // Scrolls the text to the new width: SetWidth alone does not
 }
 
 func (c cmdlineModal) resized(m *model) modal {
@@ -227,6 +242,11 @@ func (c cmdlineModal) key(m *model, msg tea.KeyPressMsg) (modal, tea.Cmd) {
 	if keybind.Matches(msg, cmdlineEditKeys(c.input.KeyMap)...) || (typed(msg) && sanitized(msg.Text) == msg.Text) {
 		return c.edit(msg)
 	}
+	// Alt+Enter, Ctrl+X (cmdline_insert.go): after the line's own keys, which a key the
+	// config gives an insert action never takes from it.
+	if next, cmd, ok := c.insertKey(m, msg); ok {
+		return next, cmd
+	}
 	return c, nil // Any other key: nothing, and never an action
 }
 
@@ -291,8 +311,8 @@ func (c cmdlineModal) statusView(m *model) string {
 		c.input.SetCursor(pos)
 	}
 	line := m.styles.cmdPrompt.Render(m.cmdPrompt()) + c.input.View()
-	if c.note != "" {
-		line += m.styles.input.Focused.Text.Render("  ") + m.styles.cmdNote.Render(safeText(c.note))
+	if note := c.shownNote(m); note != "" {
+		line += m.styles.input.Focused.Text.Render("  ") + m.styles.cmdNote.Render(note)
 	}
 	width := max(m.width-m.styles.inputPrompt.GetHorizontalFrameSize(), 0)
 	return m.styles.inputPrompt.Render(ansi.Truncate(line, width, ""))

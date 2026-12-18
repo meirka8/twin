@@ -48,7 +48,10 @@ package main
 // $'...' of it), inside backquotes, and, for a POSIX or unknown shell, after a $' anywhere,
 // which dash and bash-as-sh read differently. It says whether a space goes before the word
 // (not at the start of the line or after a blank) and after it (when text follows that is not
-// a blank: `'x''rest'` would be one word, and a quote in zsh's RC_QUOTES).
+// a blank: `'x''rest'` would be one word, and a quote in zsh's RC_QUOTES). It is refused
+// inside a word (a character of a word on both sides of the cursor), which it would split.
+// Right after an unquoted "=" or ":" no space goes before it: `X=` then a path assigns the
+// path, where `X= 'path'` would run it with X empty.
 //
 // Partial words (completion): quote's output is always a closed, complete word. A typed
 // character after it concatenates (`'Documents and 'x` is "Documents and x" in every
@@ -346,7 +349,16 @@ func (q shellQuoter) insertionAt(line string, cursor int) (before, after string,
 	case st.backquote:
 		return "", "", fmt.Errorf("%w: the cursor is inside backquotes", errNoInsertHere)
 	}
-	if afterBlank := st.wordStart == len(head) && head != "" && isBlank(head[len(head)-1]); head != "" && !afterBlank {
+	inWord := st.wordStart < len(head) // The last character belongs to a word
+	wordNext := cursor < len(rs) && (rs[cursor] > 0x7f || strings.IndexByte(wordBreaks, byte(rs[cursor])) < 0)
+	if inWord && wordNext {
+		return "", "", fmt.Errorf("%w: the cursor is inside a word", errNoInsertHere)
+	}
+	switch {
+	case head == "", isBlank(head[len(head)-1]) && !inWord:
+	case inWord && (head[len(head)-1] == '=' || head[len(head)-1] == ':'):
+		// X=, --opt=, PATH=a: : the quoted word joins on, as a value, never a word of its own
+	default:
 		before = " "
 	}
 	if cursor < len(rs) && (rs[cursor] > 0x7f || !isBlank(byte(rs[cursor]))) {

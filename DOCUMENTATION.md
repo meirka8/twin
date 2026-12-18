@@ -258,6 +258,11 @@ action as in the last column.
 | `Ctrl+O` | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
 | | | Run your shell in a new tmux or zellij pane beside Twin, in the active pane's folder; Twin keeps running and rereads the panes as files change | `shell_split` |
 | `:` `Alt+X` | | Command line: type a line for your shell and run it in the active pane's folder (a plain cd moves the pane); Ctrl+Up and Ctrl+Down go through the history, Esc keeps the line for later. ":" opens it while the quick search is empty | `command_line` |
+| `Alt+Enter` | | Type the names of the selected entries, or of the entry under the cursor, at the command line's cursor, quoted for your shell (full paths on the trash and search results); opens the command line | `insert_names` |
+| `Ctrl+X` | | On the command line, a menu of what to type at its cursor: p the active pane's folder, P (or Ctrl+P) the other pane's, t the names of the selection, T their full paths, n the name under the cursor; opens the command line | `insert_menu` |
+| | | Type the full paths of the selected entries, or of the entry under the cursor, at the command line's cursor, quoted for your shell | `insert_paths` |
+| | | Type the active pane's folder at the command line's cursor, quoted for your shell | `insert_dir` |
+| | | Type the other pane's folder at the command line's cursor, quoted for your shell | `insert_other_dir` |
 | | | The command line's history, newest first: Enter puts a line on the command line to edit or run | `command_history` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
@@ -1141,6 +1146,8 @@ read again after it.
 | Ctrl+U | delete what is before the cursor, as in bash |
 | Ctrl+Up, Ctrl+Down | the previous and next line of the history; past the newest is the line you were typing |
 | Tab | right after a word: complete it as a path (see below); elsewhere, switch the active pane (the prompt follows), which does nothing while quick view or info is on |
+| Alt+Enter | type the names of the selected entries, or of the entry under the cursor, at the cursor (see [Inserting names](#inserting-names)) |
+| Ctrl+X | the insert menu: `p` the active pane's folder, `P` (or Ctrl+P) the other pane's folder, `t` the names of the selection (as Alt+Enter), `T` their full paths, `n` the name under the cursor; Esc or Ctrl+X closes it |
 | Left, Right, Home, End, Ctrl+A, Ctrl+E, Alt+Left, Alt+Right, Ctrl+Left, Ctrl+Right | move the cursor |
 | Backspace, Delete, Ctrl+H, Ctrl+D, Ctrl+W, Alt+Backspace, Ctrl+K | delete |
 
@@ -1216,6 +1223,44 @@ the line is open waits for it to close.
   second word, `+N`, `-N`, a quoted or escaped `~` such as `'~'` or `~"/a"`, a quoted or
   escaped `cd` or `--`) runs in the shell as typed, and so changes nothing in Twin. On the
   trash or search results only an absolute path or `~` works.
+
+#### Inserting names
+
+Alt+Enter and the insert menu (Ctrl+X) type names and folders at the line's cursor, quoted for
+your shell, so the command gets each name exactly as it is, whatever it holds: spaces, quotes,
+`$(...)`, a newline, bytes that are not UTF-8. With the line closed, they open it first (on the
+line you left with Esc). The palette has Insert Paths, Insert Folder and Insert Other Folder too.
+
+- Every word is quoted, even a plain one (`'notes.txt'`): zsh can expand a global alias on any
+  bare word. Text goes in single quotes; for bash and zsh what cannot be shown as itself (a
+  newline, a control character, bytes that are not UTF-8) is written `$'\xNN'`, for fish
+  `\XNN`. sh, dash, ash and ksh have no such quoting, so a name that needs it is refused
+  there, and nothing is typed: run such a command from a [user menu](#user-menu) entry with
+  `%f`, which never goes through the command text. A shell Twin does not know gets plain single
+  quotes, and a name with a quote or a backslash is refused. A name that starts with `-` is
+  typed `./-name`, so the command does not take it for an option.
+- The names are those an operation would act on: the selection, in the pane's order, or the
+  entry under the cursor. `..` is never one: on it with nothing selected, nothing is typed and
+  the line says so. A selection that changed on disk is refused, as Copy refuses it, and
+  selected entries hidden by the filter or the hidden-files toggle are left out, and the line
+  says so.
+- A name is typed where the shell reads a new word only: not inside a quote you opened, right
+  after a `\` or a `$`, inside backquotes, or inside a word, which it would split (the line
+  says why). A space goes before it unless the cursor is at the start, after a space, or right
+  after an unquoted `=` or `:`, where the name joins on as a value: `X=` then Ctrl+X `T` gives
+  `X='/path/to/file'`, `--file=` an option's value. A space goes after it when text follows.
+  Several names are separated by spaces, and the cursor ends after what was typed.
+- A paste while the insert menu is open closes it and goes into the line. A key the line edits
+  with (Ctrl+U, Ctrl+W, Ctrl+A...) or uses (Enter, Esc, Tab, Ctrl+Up, Ctrl+Down) stays the
+  line's there, even when `[keys]` gives it to an insert action; outside the line that key
+  runs the action.
+- Names are relative to the active pane's folder, where the line runs. On the trash and on
+  search results, where the line runs in the folder the pane came from, the names are full
+  paths: a trashed file has another name in the trash, and a result's path is below the folder
+  searched. `p` and `P` there give the folder the pane came from. On any other source nothing
+  is typed.
+- Why nothing was typed shows after the line until the next key; a name the shell cannot be
+  given is also written to the log (Alt+L), in full.
 
 The lines you run go into the history: `$XDG_STATE_HOME/twin/history` (or
 `~/.local/state/twin/history`), one per line, readable by you alone. `[shell] history_size` lines
