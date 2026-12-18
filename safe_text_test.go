@@ -144,8 +144,8 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	for range 2 { // Nothing in common to add, then the list
 		listed = send(t, listed, press(tea.KeyTab))
 	}
-	if c := cmdline(t, listed); !strings.Contains(c.note, "osc52?]52;c;cHduZWQ=?.txt") {
-		t.Errorf("no list of the hostile names: %q", c.note)
+	if list, _ := cmdline(t, listed).shownNote(&listed); !strings.Contains(list, "osc52?]52;c;cHduZWQ=?.txt") {
+		t.Errorf("no list of the hostile names: %q", list)
 	}
 	screen("command line listing hostile names", listed)
 	// Multi-rename: the table of old and new names, and errors about a mask and a pattern.

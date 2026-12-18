@@ -396,6 +396,117 @@ var hostileWords = []string{
 	"\x1bP+q\x1b\\", "\xc2\xa0", "a\\", "x\\'", "*.go\nrm -rf ~", "a''b", "é\\", "表\\'",
 }
 
+func TestBareWord(t *testing.T) {
+	tests := []struct {
+		s      string
+		asName bool
+		fish   string // "" for quoted
+		bash   string // bash and POSIX shells: a "/" too
+	}{
+		{s: "./compress", fish: "./compress", bash: "./compress"},
+		{s: "compress_videos.py", fish: "compress_videos.py"},
+		{s: "compressed/", fish: "compressed/", bash: "compressed/"},
+		{s: "a+b@d:e-f", fish: "a+b@d:e-f"},
+		{s: "a/b+c@d:e-f", fish: "a/b+c@d:e-f", bash: "a/b+c@d:e-f"},
+		{s: "-rf", fish: "-rf"},
+		{s: "-rf", asName: true, fish: "./-rf", bash: "./-rf"},
+		{s: "../", fish: "../", bash: "../"},
+		{s: "2024.txt", fish: "2024.txt"},
+		{s: "./2024", fish: "./2024", bash: "./2024"},
+		{s: "2024"},   // A descriptor before a redirection
+		{s: "1"},      // A descriptor
+		{s: "ab,cd"},  // A fish brace before the word would split it
+		{s: "a/b,cd"}, // The same
+		{s: ""},
+		{s: "x=1"},      // An assignment
+		{s: "-a=b"},     // unquote reads no "="
+		{s: "=ls"},      // zsh's EQUALS
+		{s: "%1"},       // fish's job
+		{s: "~/x"},      // A tilde
+		{s: "a/~b"},     // A tilde, all the same
+		{s: "#x"},       // A comment
+		{s: "a/#b"},     // zsh's EXTENDED_GLOB
+		{s: "a/!b"},     // History
+		{s: "a/^b"},     // zsh's EXTENDED_GLOB
+		{s: "a/ b"},     // A blank
+		{s: "a/*"},      // A glob
+		{s: "a/?"},      // A glob
+		{s: "a/[a]"},    // A glob
+		{s: "a/{a,b}"},  // A brace
+		{s: "a/$x"},     // A parameter
+		{s: "a/it's"},   // A quote
+		{s: `a/a\b`},    // An escape
+		{s: "a/a;b"},    // An operator
+		{s: "a/a(b)"},   // ksh's @(...)
+		{s: "a/résumé"}, // Not ASCII
+		{s: "a/a\nb"},   // A control
+		{s: "a/a\x00b"}, // A NUL
+		{s: "a/\xffab"}, // Not UTF-8
+	}
+	for _, tt := range tests {
+		for k, want := range map[shellKind]string{shellFish: tt.fish, shellBash: tt.bash, shellPOSIX: tt.bash, shellUnknown: ""} {
+			got, ok := bareWord(k, tt.s, tt.asName)
+			if ok != (want != "") || got != want {
+				t.Errorf("%v %q (as name %v): %q, %v; want %q", k, tt.s, tt.asName, got, ok, want)
+			}
+		}
+	}
+	// What is bare reads back as itself, as the completion that wrote it reads it next.
+	for _, k := range allKinds {
+		for _, s := range append(append(hostileWords, randomWords(500)...), randomBareWords(500)...) {
+			if got, ok := bareWord(k, s, false); ok {
+				if back, unq := unquoteWord(k, got); !unq || back != s {
+					t.Errorf("%v %q: bare %q reads back as %q, %v", k, s, got, back, unq)
+				}
+				if sanitized(got) != got {
+					t.Errorf("%v %q: the field would change %q", k, s, got)
+				}
+			}
+		}
+	}
+}
+
+// bareAt: never zsh or an unknown shell, and only before what ends the word (for fish not
+// before "&").
+func TestBareAt(t *testing.T) {
+	tests := []struct {
+		line       string // The word ends before "|" ... or at the end: at is its end
+		at         int
+		bash, fish bool
+	}{
+		{line: "ls ab", at: 5, bash: true, fish: true},
+		{line: "ls ab x", at: 5, bash: true, fish: true},
+		{line: "ls ab\tx", at: 5, bash: true, fish: true},
+		{line: "ls ab;x", at: 5, bash: true, fish: true},
+		{line: "ls ab|x", at: 5, bash: true, fish: true},
+		{line: "(ls ab)", at: 6, bash: true, fish: true},
+		{line: "ls ab&x", at: 5, bash: true},     // fish: N&> and N&| redirect
+		{line: "cat 20&>out", at: 6, bash: true}, // bash: "&" ends the word
+		{line: "echo ab(x)", at: 7},              // extglob, ksh: ab@(x)
+		{line: "cat 1>out", at: 5},               // 12>out
+		{line: "cat ab<in", at: 6},               // A descriptor too
+		{line: "cat abx", at: 6},                 // Joins the word
+		{line: "cat ab'x'", at: 6},               // Joins the word
+		{line: "ab", at: 3},                      // Past the line
+	}
+	for _, tt := range tests {
+		for _, program := range []string{"bash", "dash", "mksh", "/bin/sh", "fish"} {
+			want := tt.bash
+			if program == "fish" {
+				want = tt.fish
+			}
+			if got := quoterFor(program).bareAt(tt.line, tt.at); got != want {
+				t.Errorf("%s %q at %d: %v", program, tt.line, tt.at, got)
+			}
+		}
+		for _, program := range []string{"zsh", "/usr/bin/zsh5.9", "-zsh", "nu", ""} {
+			if quoterFor(program).bareAt(tt.line, tt.at) {
+				t.Errorf("%s %q: bare allowed", program, tt.line)
+			}
+		}
+	}
+}
+
 func TestQuoteProperties(t *testing.T) {
 	for _, k := range allKinds {
 		for _, s := range append(hostileWords, randomWords(500)...) {
@@ -447,6 +558,28 @@ var realShells = []realShell{
 	{"fish", shellFish},
 }
 
+// bareWords are words bareWord takes, or is near taking, for the round trips.
+var bareWords = []string{
+	"./compress", "./compress_videos.py", "compressed/", "compression.log", "a+b,c@d:e", "x=1",
+	"-a=b", "./-rf", "v1.2.3", "a:b=c", "@x", "+x", ",x", ":x", "..", "../", "a==b", "a:=b",
+	"1a=b", "-", "--", "_", "a/b/c-d_e.f",
+}
+
+// randomBareWords makes words of the characters bareWord takes, the same on every run.
+func randomBareWords(n int) []string {
+	parts := []string{"a", "Z", "0", "_", ".", "/", "-", "+", ",", "@", ":", "="}
+	r := rand.New(rand.NewPCG(7, 4))
+	words := make([]string, n)
+	for i := range words {
+		var b strings.Builder
+		for range 1 + r.IntN(10) {
+			b.WriteString(parts[r.IntN(len(parts))])
+		}
+		words[i] = b.String()
+	}
+	return words
+}
+
 // requiredShells must be found when TWIN_SHELLS_REQUIRED is set (CI installs them).
 var requiredShells = []string{"sh", "dash", "bash", "zsh", "fish", "ksh", "mksh"}
 
@@ -474,7 +607,8 @@ func TestQuoteRoundTripRealShells(t *testing.T) {
 			}
 		}
 	}
-	words := append(append([]string{}, hostileWords...), randomWords(300)...)
+	words := append(append(append([]string{}, hostileWords...), randomWords(300)...), bareWords...)
+	words = append(words, randomBareWords(200)...)
 	found := 0
 	for _, sh := range realShells {
 		path, err := exec.LookPath(sh.name)
@@ -541,6 +675,24 @@ func shellRoundTrip(t *testing.T, name, path string, k shellKind, mode string, r
 				fmt.Fprintf(&script, "printf '%%s' x%s >%s\n", q, file)
 				cases = append(cases, sent{want, q, file})
 			}
+			// The bare word, at the start of a word of its own: "#", "~" and the like only
+			// mean something there. Its x is an argument before it, and a POSIX shell gets
+			// it through set --, so that no printf can take a "-" word for an option.
+			bare, ok := bareWord(k, w, asName)
+			if !ok || name == "zsh" { // zsh never gets one (bareAt)
+				continue
+			}
+			want := w
+			if asName && strings.HasPrefix(w, "-") {
+				want = "./" + w
+			}
+			file := fmt.Sprintf("out/%d-%v-bare", i, asName)
+			if k == shellFish {
+				fmt.Fprintf(&script, "printf '%%s%%s' x %s >%s\n", bare, file)
+			} else {
+				fmt.Fprintf(&script, "set -- x %s; printf '%%s%%s' \"$1\" \"$2\" >%s\n", bare, file)
+			}
+			cases = append(cases, sent{want, bare, file})
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

@@ -61,9 +61,11 @@ type styles struct {
 	searchChip  lipgloss.Style // The quick-search query in the status bar
 	inputPrompt lipgloss.Style // A text prompt in the status bar
 	// The command line (modal_cmdline.go): its prompt (the folder and the glyph), on
-	// inputPrompt, and the note of a key it did not take.
+	// inputPrompt, the note of a key it did not take (also the list of completions), and the
+	// completion in the line among that list.
 	cmdPrompt     lipgloss.Style
 	cmdNote       lipgloss.Style
+	cmdMatch      lipgloss.Style
 	input         textinput.Styles
 	confirmPrompt lipgloss.Style
 	conflict      lipgloss.Style // The overwrite question
@@ -200,6 +202,7 @@ func newStyles(p palette, plain bool) styles {
 	s.inputPrompt = s.inputPrompt.Background(p.Surface).Foreground(p.Fg)
 	s.cmdPrompt = s.cmdPrompt.Background(p.Surface).Foreground(p.Accent).Bold(true)
 	s.cmdNote = s.cmdNote.Background(p.Surface).Foreground(p.Warning)
+	s.cmdMatch = s.cmdMatch.Background(p.Accent).Foreground(p.Bg).Bold(true)
 	s.confirmPrompt = s.confirmPrompt.Background(p.Warning).Foreground(p.Bg)
 	s.conflict = s.conflict.Background(p.Warning).Foreground(p.Bg).Bold(true)
 	s.conflictBox = s.conflictBox.BorderForeground(p.Warning)
@@ -304,6 +307,7 @@ func plainStyles() styles {
 	s.confirmPrompt = s.confirmPrompt.Reverse(true)
 	s.cmdPrompt = s.cmdPrompt.Bold(true)
 	s.cmdNote = s.cmdNote.Underline(true)
+	s.cmdMatch = s.cmdMatch.Reverse(true).Bold(true)
 	s.conflict = s.conflict.Reverse(true).Bold(true)
 	s.conflictTitle = s.conflictTitle.Bold(true)
 	s.conflictBetter = s.conflictBetter.Bold(true)

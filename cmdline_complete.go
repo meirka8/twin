@@ -32,14 +32,25 @@ package main
 //     dropped.
 //   - Names the shell's quoter refuses (a POSIX shell and a name that needs escapes) are left
 //     out of the matches, and the line counts them.
-//   - One match: the whole word is replaced by the quoting of the full value, with "/" after a
-//     folder (inside the quoted word, so typing on adds to the name), and a space after a file
-//     when the cursor is at the end of the line. A word that is a name in the line's folder,
-//     typed without a "-", is quoted as a name: "-rf" becomes './-rf', never an option. The
-//     quoted word is always closed: what is typed after it joins it (see shell_quote.go).
-//     Several: the word becomes their longest common prefix (on character boundaries); with nothing to add, the line says how many
-//     there are, and a second Tab on the same line and cursor lists them after the line, cut to
-//     the width ("+N more"), drawn through safeText.
+//   - A completed word is written bare when the word typed was bare (unquote read it back as
+//     itself: no quote, backslash or "$" of the user's), bareAt allows a bare word where it
+//     ends (not zsh, what follows ends the word) and bareWord takes the value (a "/" in it
+//     but for fish; see shell_quote.go); otherwise it is the quoting of the value, always
+//     closed: what is typed after it joins it. A "~/" typed stays in front, unquoted.
+//   - One match: the whole word is replaced by the full value, with "/" after a folder
+//     (inside the quoted word, so typing on adds to the name), and a space after a file when
+//     the cursor is at the end of the line. A word that is a name in the line's folder, typed
+//     without a "-", is written as a name: "-rf" becomes ./-rf, never an option.
+//   - Several: the word becomes their longest common prefix (on character boundaries); with
+//     nothing to add, the line says how many there are, and a second Tab on the same line and
+//     cursor replaces the word with the first match (the full value, "/" after a folder, no
+//     space) and lists them after the line with that one highlighted (matchList: cut to the
+//     width, the window scrolled to keep it in sight, "+N more", drawn through safeText).
+//     That starts a cycle (compCycle): it keeps the request and its matches, and the line and
+//     cursor it made. Tab puts the next match in place of the word, Shift+Tab the previous one,
+//     round the ends, without reading the folder again, as long as the line and cursor are
+//     the ones the cycle made; otherwise Tab is a new completion. Any other key (or a paste)
+//     ends the cycle and leaves the match in the line; Enter runs it as usual.
 //   - A folder with more than completionMax entries is not completed from (a part of it
 //     could make a common prefix that is not one, or a match that is not the only one): the
 //     line says the folder is too large.
@@ -65,11 +76,21 @@ var completionMax = 2000
 const completionMinField = 12
 
 // completionState is what the command line keeps of completion: the number of the request
-// it waits for (0: none), and the line and cursor at which the last one had nothing to add,
-// where a second Tab lists the matches.
+// it waits for (0: none), the line and cursor at which the last one had nothing to add,
+// where a second Tab lists the matches, and the cycle through them that Tab started.
 type completionState struct {
 	asked int
 	stuck *completionAt
+	cycle *compCycle
+}
+
+// compCycle is Tab going through the matches of msg: at is the match in the line, shown the
+// line and cursor it made there.
+type compCycle struct {
+	msg   completionMsg
+	at    int
+	shown completionAt
+	first int // The first match the list showed, which keeps its window steady
 }
 
 // completionAt is a line and a cursor position (in runes).
@@ -80,17 +101,20 @@ type completionAt struct {
 
 // completion is what a Tab asks for: the word of line before cursor, from rune start, whose
 // value is dir (up to its last "/", as typed: "", "a/b/", "/abs/") and prefix, the start of a
-// name; tilde when the word starts with an unquoted "~/", which stays as it is.
+// name; tilde when the word starts with an unquoted "~/", which stays as it is; bare when the
+// word was typed with no quoting of its own; bareHere when a bare word may end at cursor.
 type completion struct {
-	seq    int
-	line   string
-	cursor int
-	start  int
-	tilde  bool
-	dir    string
-	prefix string
-	target cmdTarget
-	q      shellQuoter
+	seq      int
+	line     string
+	cursor   int
+	start    int
+	tilde    bool
+	bare     bool
+	bareHere bool
+	dir      string
+	prefix   string
+	target   cmdTarget
+	q        shellQuoter
 }
 
 // asName says whether the completed word is a name in the line's folder, typed with no
@@ -98,6 +122,33 @@ type completion struct {
 // quote-only word (two single quotes, or a double quote) never completes to an option.
 func (req completion) asName() bool {
 	return req.dir == "" && !strings.HasPrefix(req.prefix, "-")
+}
+
+// word is value written for the line (see the rules at the top): bare when it was typed
+// bare and bareWord allows it, else quoted, after the "~/" typed.
+func (req completion) word(value string) (string, error) {
+	word, ok := "", false
+	switch {
+	case !req.bare || !req.bareHere:
+	case req.tilde:
+		// After "~/" the word holds a "/" already, so it is never an alias: bareWord sees it
+		// as "./value", and the "./" goes again.
+		if word, ok = bareWord(req.q.kind, "./"+value, false); ok {
+			word = strings.TrimPrefix(word, "./")
+		}
+	default:
+		word, ok = bareWord(req.q.kind, value, req.asName())
+	}
+	if !ok {
+		var err error
+		if word, err = req.q.quote(value, req.asName()); err != nil {
+			return "", err
+		}
+	}
+	if req.tilde {
+		word = "~/" + word
+	}
+	return word, nil
 }
 
 // completionError is the note for a folder that could not be read: short, without the path,
@@ -167,6 +218,8 @@ func (c cmdlineModal) complete(m *model) (cmdlineModal, tea.Cmd, bool) {
 		c.note = "Tab cannot read this word for sure"
 		return c, nil, true
 	}
+	req.bare = value == rest // No quote, backslash or $'...' of the user's
+	req.bareHere = q.bareAt(line, cursor)
 	cut := strings.LastIndexByte(value, '/') + 1
 	req.dir, req.prefix = value[:cut], value[cut:]
 	folder, why := c.completionFolder(m, req)
@@ -326,26 +379,68 @@ func (c cmdlineModal) completed(m *model, msg completionMsg) cmdlineModal {
 		return c.replaceValue(msg, msg.dir+p, "")
 	}
 	if stuck != nil && *stuck == at {
-		c.note = matchList(msg.matches, msg.refused, msg.q.program, c.listWidth(m))
-		c.comp.stuck = &at
-		return c
+		return c.cycleTo(m, msg, 0, msg.cursor)
 	}
 	c.comp.stuck = &at
 	c.note = fmt.Sprintf("%d matches; Tab lists them", len(msg.matches))
 	return c
 }
 
-// replaceValue puts the quoting of value (and suffix) in place of the word of msg.
+// replaceValue puts value, written for the line, (and suffix) in place of the word of msg.
 func (c cmdlineModal) replaceValue(msg completionMsg, value, suffix string) cmdlineModal {
-	word, err := msg.q.quote(value, msg.asName())
+	word, err := msg.word(value)
 	if err != nil { // The names were checked; a refusal here is a bug, shown rather than typed
 		c.note = "Tab cannot complete: " + err.Error()
 		return c
 	}
-	if msg.tilde {
-		word = "~/" + word
-	}
 	return c.replaceWord(msg.start, msg.cursor, word+suffix)
+}
+
+// cycleTo puts match i of msg in place of the word, which starts at msg.start and ends at the
+// rune end, and makes that the cycle's place.
+func (c cmdlineModal) cycleTo(m *model, msg completionMsg, i, end int) cmdlineModal {
+	first := 0
+	if c.comp.cycle != nil {
+		first = c.comp.cycle.first
+	}
+	c.comp.cycle = nil
+	mt := msg.matches[i]
+	value := msg.dir + mt.name
+	if mt.dir {
+		value += "/"
+	}
+	word, err := msg.word(value)
+	if err != nil { // As in replaceValue
+		c.note = "Tab cannot complete: " + err.Error()
+		return c
+	}
+	c = c.replaceWord(msg.start, end, word)
+	c.comp.cycle = &compCycle{msg: msg, at: i, shown: completionAt{line: c.input.Value(), cursor: c.input.Position()}, first: first}
+	_, c.comp.cycle.first = c.cycleList(m)
+	return c
+}
+
+// cycleList is the list of the cycle's matches as drawn, and the first match it shows.
+func (c cmdlineModal) cycleList(m *model) (matchLine, int) {
+	cy := c.comp.cycle
+	return matchList(cy.msg.matches, cy.at, cy.first, cy.msg.refused, cy.msg.q.program, min(c.noteRoom(m), c.listWidth(m)))
+}
+
+// cycling is the cycle Tab and Shift+Tab go on with: the one the line and cursor are still
+// at, else nil.
+func (c cmdlineModal) cycling() *compCycle {
+	cy := c.comp.cycle
+	if cy == nil || c.input.Value() != cy.shown.line || c.input.Position() != cy.shown.cursor {
+		return nil
+	}
+	return cy
+}
+
+// step puts the match delta away from the current one (round the ends) in place of the
+// word: Tab and Shift+Tab in a cycle.
+func (cy *compCycle) step(m *model, c cmdlineModal, delta int) cmdlineModal {
+	n := len(cy.msg.matches)
+	return c.cycleTo(m, cy.msg, ((cy.at+delta)%n+n)%n, cy.shown.cursor)
 }
 
 // replaceWord replaces the runes from start to end of the line with word, and puts the
@@ -366,10 +461,40 @@ func (c cmdlineModal) listWidth(m *model) int {
 	return max(w, 0)
 }
 
-// matchList lists the matches in width cells, a folder with "/" after it, as many as fit,
-// then "+N more" and the count of names the shell cannot be given. Names are made safe to
-// draw here, and a name too wide is cut in its middle.
-func matchList(matches []compMatch, refused int, program string, width int) string {
+// matchLine is a list of matches as drawn: the text before the highlighted match, the
+// match, and the text after it.
+type matchLine struct {
+	before, current, after string
+}
+
+func (l matchLine) String() string { return l.before + l.current + l.after }
+
+// render draws the list with st: the current match highlighted, the rest as a note.
+func (l matchLine) render(st *styles) string {
+	out := ""
+	if l.before != "" {
+		out += st.cmdNote.Render(l.before)
+	}
+	if l.current != "" {
+		out += st.cmdMatch.Render(l.current)
+	}
+	if l.after != "" {
+		out += st.cmdNote.Render(l.after)
+	}
+	return out
+}
+
+// matchList lists the matches in width cells, a folder with "/" after it, with match sel
+// highlighted, and returns the first match shown. The window starts at hint (the first one
+// shown before) while sel fits in it from there, else it ends at sel and takes as many before
+// it as fit; then it takes as many after as fit. A "…" stands for the matches before the
+// window, "+N more" for those after, and the count of names the shell cannot be given ends
+// it. Names are made safe to draw here, and a name too wide is cut in its middle.
+func matchList(matches []compMatch, sel, hint, refused int, program string, width int) (matchLine, int) {
+	if len(matches) == 0 || width <= 0 {
+		return matchLine{}, 0
+	}
+	sel = clampIndex(sel, len(matches))
 	items := make([]string, len(matches))
 	for i, mt := range matches {
 		items[i] = safeText(mt.name)
@@ -383,29 +508,64 @@ func matchList(matches []compMatch, refused int, program string, width int) stri
 			parts = append(parts, fmt.Sprintf("+%d more", left))
 		}
 		if refused > 0 {
-			parts = append(parts, fmt.Sprintf("%d cannot be typed for %s", refused, program))
+			parts = append(parts, fmt.Sprintf("%d cannot be typed for %s", refused, safeText(program)))
 		}
 		return strings.Join(parts, ", ")
 	}
-	joined := func(shown []string, left int) string {
-		if t := tail(left); t != "" {
-			return strings.Join(append(slices.Clip(shown), t), "  ")
+	// parts are the pieces of the window from first to last: "…", the items, the tail.
+	parts := func(first, last int) []string {
+		var ps []string
+		if first > 0 {
+			ps = append(ps, "…")
 		}
-		return strings.Join(shown, "  ")
-	}
-	var shown []string
-	for i, it := range items {
-		next := append(slices.Clip(shown), it)
-		if ansi.StringWidth(joined(next, len(items)-i-1)) > width {
-			if len(shown) == 0 { // Not even one: the first, cut to what is left
-				room := width - ansi.StringWidth(joined([]string{""}, len(items)-1)) // The tail and the gap
-				if room >= 4 {
-					return joined([]string{truncateMiddle(it, room)}, len(items)-1)
-				}
-			}
-			break
+		ps = append(ps, items[first:last]...)
+		if t := tail(len(items) - last); t != "" {
+			ps = append(ps, t)
 		}
-		shown = next
+		return ps
 	}
-	return ansi.Truncate(joined(shown, len(items)-len(shown)), width, "…")
+	fits := func(first, last int) bool {
+		return ansi.StringWidth(strings.Join(parts(first, last), "  ")) <= width
+	}
+	first, last := hint, sel+1
+	if hint < 0 || hint > sel || !fits(hint, sel+1) { // Moved off the window: it ends at sel
+		first = sel
+		for first > 0 && fits(first-1, last) {
+			first--
+		}
+	}
+	for last < len(items) && fits(first, last+1) {
+		last++
+	}
+	if !fits(first, last) { // sel alone is too wide: cut it to what the rest leaves
+		without := strings.Join(parts(first, last), "  ")
+		room := width - (ansi.StringWidth(without) - ansi.StringWidth(items[sel]))
+		if room >= 4 {
+			items[sel] = truncateMiddle(items[sel], room)
+		}
+	}
+	var line matchLine
+	lead := ""
+	if first > 0 {
+		lead = "…  "
+	}
+	line.before = lead + strings.Join(items[first:sel], "  ")
+	if sel > first {
+		line.before += "  "
+	}
+	line.current = items[sel]
+	rest := items[sel+1 : last]
+	if t := tail(len(items) - last); t != "" {
+		rest = append(slices.Clip(rest), t)
+	}
+	if len(rest) > 0 {
+		line.after = "  " + strings.Join(rest, "  ")
+	}
+	// Cut to the width, whatever is left: the pieces in turn.
+	line.before = ansi.Truncate(line.before, width, "…")
+	left := width - ansi.StringWidth(line.before)
+	line.current = ansi.Truncate(line.current, max(left, 0), "…")
+	left -= ansi.StringWidth(line.current)
+	line.after = ansi.Truncate(line.after, max(left, 0), "…")
+	return line, first
 }

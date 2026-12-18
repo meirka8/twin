@@ -1146,6 +1146,7 @@ read again after it.
 | Ctrl+U | delete what is before the cursor, as in bash |
 | Ctrl+Up, Ctrl+Down | the previous and next line of the history; past the newest is the line you were typing |
 | Tab | right after a word: complete it as a path (see below); elsewhere, switch the active pane (the prompt follows), which does nothing while quick view or info is on |
+| Shift+Tab | while Tab goes through the matches of a completion: the previous match |
 | Alt+Enter | type the names of the selected entries, or of the entry under the cursor, at the cursor (see [Inserting names](#inserting-names)) |
 | Ctrl+X | the insert menu: `p` the active pane's folder, `P` (or Ctrl+P) the other pane's folder, `t` the names of the selection (as Alt+Enter), `T` their full paths, `n` the name under the cursor; Esc or Ctrl+X closes it |
 | Left, Right, Home, End, Ctrl+A, Ctrl+E, Alt+Left, Alt+Right, Ctrl+Left, Ctrl+Right | move the cursor |
@@ -1206,12 +1207,25 @@ the line is open waits for it to close.
   home after an unquoted `~/` (a lone `~` becomes `~/`; `~user` is not completed). The path is
   read as the system reads it, as your command will: `link/../` is the parent of the folder
   the link points to, unlike a plain `cd`, which Twin cleans as text. With one match, the whole
-  word is replaced by the name quoted for your shell, with `/` after a folder (or a link to
-  one), and a space after a file when the cursor is at the end of the line; what you type next
-  adds to the word. A name that starts with `-` completes as `./-name` unless you typed the
-  `-` yourself, so an empty word (`''`) never becomes an option. With several, the word grows to what they have in common; when there is
-  nothing to add, the line says how many match, and a second Tab lists them after the line
-  (`+N more` when they do not all fit). Hidden names match only when what you typed of the name
+  word is replaced by the name, with `/` after a folder (or a link to one), and a space after a
+  file when the cursor is at the end of the line; what you type next adds to the word. With
+  bash, fish or a POSIX shell, a word you typed without quotes stays without them when the
+  word holds only ASCII letters, digits and `_ . / - + @ :`, which these shells read as
+  themselves, is not digits alone (`2024>out` would be a redirection), and ends at the end of
+  the line or before a blank, `;`, `&`, `|` or `)` (with fish not `&`). With bash and POSIX
+  shells it must also hold a `/`, since an alias could take a bare word without one: `./comp`
+  becomes `./compress_videos.py` and `~/no` becomes `~/notes.txt`, while `comp` becomes
+  `'compress_videos.py'`. Any other name, a word you typed with quotes or a backslash, and
+  every word for zsh (whose global aliases can take any word) or a shell Twin does not know,
+  is quoted for your shell (`'it'\''s'`). A name
+  that starts with `-` completes as `./-name` unless you typed the `-` yourself, so an empty
+  word (`''`) never becomes an option. With several, the word grows to what they have in
+  common; when there is nothing to add, the line says how many match, and a second Tab puts
+  the first of them in the line and lists them after it, the one in the line highlighted
+  (`+N more` when they do not all fit, `…` before when the list has moved on). Each further
+  Tab puts the next match in the line, Shift+Tab the previous one, round the ends; any other
+  key leaves the match in the line and stops going through them (Enter runs the line). Hidden
+  names match only when what you typed of the name
   starts with a `.`. Names your shell cannot be given on a command line (a name with a newline
   or a byte that is not text, for `sh`, `dash` or `ksh`) are left out, and the list counts
   them. Twin reads at most 2000 entries of a folder: a larger one is not completed from, and
