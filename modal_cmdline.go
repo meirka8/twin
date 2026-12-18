@@ -20,9 +20,10 @@ import (
 //     past the newest entry is the line that was being typed.
 //   - Alt+Enter types the names of the active pane's targets at the cursor, quoted for the
 //     shell, and Ctrl+X opens the insert menu (cmdline_insert.go, modal_insert_menu.go).
-//   - Tab right after a word completes it as a path (cmdline_complete.go). Elsewhere it
-//     switches the active pane (the prompt follows), and does nothing while the quick view or
-//     the info panel is on, since the hidden pane could not be seen.
+//   - Tab right after a word completes it as a path (cmdline_complete.go); once it lists the
+//     matches, Tab and Shift+Tab go through them. Elsewhere Tab switches the active pane (the
+//     prompt follows), and does nothing while the quick view or the info panel is on, since
+//     the hidden pane could not be seen. Shift+Tab out of a cycle does nothing.
 //   - The editing keys of cmdlineKeyMap (Ctrl+U deletes before the cursor, as in bash). Any
 //     other key does nothing: no action runs while the line is open, so F8 or Delete never act
 //     on the panes behind it.
@@ -44,7 +45,7 @@ type cmdlineModal struct {
 	// target is the folder the line is typed for: the active pane's when the line opened,
 	// or when Tab changed it.
 	target cmdTarget
-	comp   completionState // Path completion's request and second Tab (cmdline_complete.go)
+	comp   completionState // Path completion's request, second Tab and cycle (cmdline_complete.go)
 }
 
 // cmdlineKeyMap is textinput's keys without those that mean something else in a shell's
@@ -128,22 +129,35 @@ func (m *model) cmdPrompt() string {
 // prompt, the note and the cursor.
 func (c cmdlineModal) fieldWidth(m *model) int {
 	w := m.width - m.styles.inputPrompt.GetHorizontalFrameSize() - ansi.StringWidth(m.cmdPrompt()) - 1
-	if note := c.shownNote(m); note != "" {
+	if note, _ := c.shownNote(m); note != "" {
 		w -= ansi.StringWidth(note) + 2
 	}
 	return max(w, 1)
 }
 
-// shownNote is the note as drawn: made safe, and cut to the cells the prompt and the text
-// typed leave, but never to less than half the line, so that the text typed stays in sight
-// beside it however long the note.
-func (c cmdlineModal) shownNote(m *model) string {
-	if c.note == "" {
-		return ""
+// shownNote is the note as drawn, plain and styled: made safe, and cut to the cells the
+// prompt and the text typed leave, but never to less than half the line, so that the text
+// typed stays in sight beside it however long the note. With no note, it is the list of a
+// completion cycle, with the match in the line highlighted, fitted to that room and to what
+// the field's least width leaves.
+func (c cmdlineModal) shownNote(m *model) (string, string) {
+	if c.note != "" {
+		note := ansi.Truncate(safeText(c.note), c.noteRoom(m), "…")
+		return note, m.styles.cmdNote.Render(note)
 	}
+	if c.cycling() != nil {
+		list, _ := c.cycleList(m)
+		return list.String(), list.render(&m.styles)
+	}
+	return "", ""
+}
+
+// noteRoom is the cells a note gets: what the prompt and the text typed leave, but never
+// less than half the line.
+func (c cmdlineModal) noteRoom(m *model) int {
 	free := m.width - m.styles.inputPrompt.GetHorizontalFrameSize() - ansi.StringWidth(m.cmdPrompt()) -
 		ansi.StringWidth(safeText(c.input.Value())) - 3 // The cursor and the 2 cells before the note
-	return ansi.Truncate(safeText(c.note), max(free, m.width/2, 1), "…")
+	return max(free, m.width/2, 1)
 }
 
 // fit sizes the field for the screen and the prompt, so that it scrolls rather than runs
@@ -172,6 +186,9 @@ func (c cmdlineModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		c.note = ""
+		if k := msg.String(); k != "tab" && k != "shift+tab" {
+			c.comp.cycle = nil // Any other key ends the cycle, and the match stays
+		}
 		next, cmd := c.key(m, msg)
 		if next, ok := next.(cmdlineModal); ok {
 			next.fit(m)
@@ -180,6 +197,7 @@ func (c cmdlineModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 		return next, cmd
 	case tea.PasteMsg:
 		c.note = ""
+		c.comp.cycle = nil
 		paste := oneLinePaste(msg)
 		switch {
 		case containsLineBreak(paste.Content):
@@ -238,6 +256,12 @@ func (c cmdlineModal) key(m *model, msg tea.KeyPressMsg) (modal, tea.Cmd) {
 		return c.step(m, 1), nil
 	case "tab":
 		return c.tab(m)
+	case "shift+tab":
+		if cy := c.cycling(); cy != nil {
+			return cy.step(m, c, -1), nil
+		}
+		c.comp.cycle = nil
+		return c, nil // Out of a cycle: nothing, as any key the line does not take
 	}
 	if keybind.Matches(msg, cmdlineEditKeys(c.input.KeyMap)...) || (typed(msg) && sanitized(msg.Text) == msg.Text) {
 		return c.edit(msg)
@@ -259,6 +283,10 @@ func typed(msg tea.KeyPressMsg) bool {
 // tab completes the word before the cursor; with none, it switches the active pane, unless
 // the quick view or the info panel is on.
 func (c cmdlineModal) tab(m *model) (modal, tea.Cmd) {
+	if cy := c.cycling(); cy != nil {
+		return cy.step(m, c, 1), nil
+	}
+	c.comp.cycle = nil
 	if c, cmd, ok := c.complete(m); ok {
 		return c, cmd
 	}
@@ -311,8 +339,8 @@ func (c cmdlineModal) statusView(m *model) string {
 		c.input.SetCursor(pos)
 	}
 	line := m.styles.cmdPrompt.Render(m.cmdPrompt()) + c.input.View()
-	if note := c.shownNote(m); note != "" {
-		line += m.styles.input.Focused.Text.Render("  ") + m.styles.cmdNote.Render(note)
+	if note, styled := c.shownNote(m); note != "" {
+		line += m.styles.input.Focused.Text.Render("  ") + styled
 	}
 	width := max(m.width-m.styles.inputPrompt.GetHorizontalFrameSize(), 0)
 	return m.styles.inputPrompt.Render(ansi.Truncate(line, width, ""))

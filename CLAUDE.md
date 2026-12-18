@@ -365,7 +365,10 @@ responsibility rather than by feature:
   fish, unknown); `quote` / `quoteWords(words, asName)` always quote (zsh global aliases) and write
   what must not appear as itself as `$'\xNN'` or fish `\XNN`, or refuse it (`errShellEscapes` for POSIX,
   `errShellUnknown`). Every output survives `textinput`'s sanitizing unchanged, so never set the
-  field's `CharLimit`. `insertionAt` says where a word may go and whether a space goes either side;
+  field's `CharLimit`. `bareWord(k, s, asName)` and `bareAt(line, end)` let path completion write a
+  word bare (never zsh or an unknown shell; ASCII `_ . / - + @ :` only, not digits alone; for bash
+  and POSIX shells only with a `/`; only before a blank, `;`, `&` (not for fish), `|` or `)`, or at
+  the end of the line). `insertionAt` says where a word may go and whether a space goes either side;
   `wordAt`, `unquote` and `commonPrefix` serve completion.
 - `cmdline_history.go` — `cmdHistory`, the command line's history file (`history` beside
   `state.json`, 0600, its own `history.lock`; the header comment has the rules): `record` in Update
@@ -392,8 +395,10 @@ responsibility rather than by feature:
 - `cmdline_complete.go` — Tab path completion (the header comment has the rules): `complete`
   reads the word with `wordAt` and `unquote`, `completionCmd` / `readCompletions` list the folder in a
   command (at most `completionMax`, opened `O_NONBLOCK|O_DIRECTORY`), and `completionMsg` is matched
-  to the open line by request number, line, cursor and target, else dropped. A second Tab lists
-  the matches (`matchList`).
+  to the open line by request number, line, cursor and target, else dropped. A second Tab puts
+  the first match in the line and lists them (`matchList`, the window kept by `compCycle.first`),
+  starting a cycle (`compCycle`): Tab and Shift+Tab step while the line and cursor are the ones it
+  made (`cycling`); any other key ends it.
 - `cmdline_insert.go` — `insert_names` (Alt+Enter), `insert_menu` (Ctrl+X), `insert_dir`,
   `insert_other_dir`, `insert_paths`; with the line closed they open it first. `insertWords` takes
   `pane.targets()` after `checkSelection`, full paths on the trash and search results (`insertFull`,

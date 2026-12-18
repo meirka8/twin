@@ -20,5 +20,5 @@
 │                                      ││                                      │
 │                                      ││                                      │
 └──────────────────────────── 9 items ─┘└──────────────────────────── 2 items ─┘
- /home/user/projects ❯ less ~/'report'         report?new  report?[2Jx  +5 more
+ /home/user/projects ❯ /'report'$'\x0a''new'   report?new  report?[2Jx  +5 more
 1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

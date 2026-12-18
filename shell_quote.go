@@ -12,12 +12,36 @@ package main
 //     quotes only, and a word that needs anything more is refused (errShellUnknown). ksh93
 //     and mksh have $'...', but whether \xNN gives a byte or a character in a UTF-8 locale
 //     differs between them and their versions, so they are POSIX: refused rather than guessed.
-//   - A word is always quoted, never left bare, even when every character is harmless: zsh
-//     expands a global alias (alias -g) on any unquoted word, "foo.txt" or "a/b" included,
+//   - quote always quotes, never leaves a word bare, even when every character is harmless:
+//     zsh expands a global alias (alias -g) on any unquoted word, "foo.txt" or "a/b" included,
 //     and an alias or a reserved word applies to a bare word in command position. A quoted
 //     word is never an alias, a glob, a tilde, a parameter, a comment, an "=cmd" (zsh's
 //     EQUALS), a brace or a history expansion ("!" is quoted by single quotes in bash and zsh
-//     even where history expansion is on).
+//     even where history expansion is on). The insert keys use quote alone.
+//   - bareWord and bareAt are the one exception, for path completion of a word the user
+//     typed bare, as bash and fish complete it themselves. A word goes bare only when all of
+//     these hold, else it is quoted:
+//       - The shell is bash, fish or a POSIX one. Never zsh: a global alias (alias -g) expands
+//         any unquoted word, its name may hold "/" ("a/b") and ".", and a common one makes
+//         "..." mean "../..", so no test of the word can tell it is safe. Never an unknown
+//         shell.
+//       - Every byte is an ASCII letter or digit or one of _ . / - + @ : (bareSafe), which
+//         each of these shells reads as itself in an unquoted word. No "=" (EQUALS, NAME=...
+//         assignments, and unquote does not read one back), no "," (a fish brace open before
+//         the word would split there), none of "%" (fish), "~", "#", "!", "^", globs, braces,
+//         quotes, "$" or blanks. No non-ASCII text: in a multibyte locale other than UTF-8 a
+//         shell can join its last byte to the next character.
+//       - Not digits alone: before a redirection they name a descriptor ("2024>out", and
+//         fish's "2024&>out").
+//       - For bash and POSIX shells, the word holds a "/". An alias or a reserved word applies
+//         to a bare word in command position, and telling command position from the line is
+//         not reliable ("time -p", "sudo" with an alias ending in a blank, quotes read
+//         differently); no alias name holds a "/". fish has no aliases of words (its
+//         abbreviations do not expand in -c), so it has no such limit.
+//       - What follows the word is the end of the line, a blank, ";", "&", "|" or ")" (for
+//         fish not "&", where "N&>" and "N&|" are redirections). Before "(" the word joins it
+//         (bash's extglob and ksh read "ab@(x)" as a pattern), before "<" or ">" digits make a
+//         descriptor, and anything else joins the word.
 //   - Printable text goes in single quotes. A "'" is written \' outside the quotes, and so is a
 //     "\" for fish (\\), whose single quotes read both: nothing in a fish quote is ever an
 //     escape, so a multibyte locale (GBK, Big5, where fish 3 decodes with mbrtowc and "\" can
@@ -53,18 +77,18 @@ package main
 // Right after an unquoted "=" or ":" no space goes before it: `X=` then a path assigns the
 // path, where `X= 'path'` would run it with X empty.
 //
-// Partial words (completion): quote's output is always a closed, complete word. A typed
-// character after it concatenates (`'Documents and 'x` is "Documents and x" in every
+// Partial words (completion): quote's output (and bareWord's) is always a closed, complete
+// word. A typed character after it concatenates (`'Documents and 'x` is "Documents and x" in every
 // family), so the line stays valid whatever the user types next and a completion never
 // leaves a quote open for Enter to fail on. To complete, the caller finds the word before the
 // cursor with wordAt (the same reading of quotes as insertionAt), reads it back with unquote,
 // takes the longest common prefix of the matches on rune boundaries (commonPrefix: a
 // character is never split into escaped bytes) and replaces the whole word by the quoting of
-// that prefix, rather than appending to it. unquote takes what quote writes and what a user
-// commonly types (a backslash, single or double quotes, $'...' in bash-like shells, a quote
-// left open at the end) and reports false for anything it cannot read for sure (an expansion,
-// a glob, a "~", '' inside a quote, which zsh's RC_QUOTES reads as a quote): the caller then
-// completes nothing.
+// that prefix (bare where bareAt and bareWord allow it), rather than appending to it.
+// unquote takes what quote writes and what a user commonly types (a backslash, single or
+// double quotes, $'...' in bash-like shells, a quote left open at the end) and reports false
+// for anything it cannot read for sure (an expansion, a glob, a "~", '' inside a quote, which
+// zsh's RC_QUOTES reads as a quote): the caller then completes nothing.
 
 import (
 	"errors"
@@ -156,6 +180,58 @@ func (q shellQuoter) quote(s string, asName bool) (string, error) {
 		return "", fmt.Errorf("cannot be typed for %s: %w", q.program, err)
 	}
 	return out, nil
+}
+
+// bareSafe are the bytes besides ASCII letters and digits that a bare word may hold.
+const bareSafe = "_./-+@:"
+
+// bareWord is s as a bare word for family k, and false when it must be quoted (see the
+// header comment). asName: a leading "-" gets "./", as quote does. zsh never calls it: see
+// bareAt.
+func bareWord(k shellKind, s string, asName bool) (string, bool) {
+	if k == shellUnknown {
+		return "", false
+	}
+	if asName && strings.HasPrefix(s, "-") {
+		s = "./" + s
+	}
+	digits := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !isAlnum(c) && strings.IndexByte(bareSafe, c) < 0 {
+			return "", false
+		}
+		digits = digits && c >= '0' && c <= '9'
+	}
+	if s == "" || digits {
+		return "", false // A descriptor before a redirection
+	}
+	if k != shellFish && !strings.Contains(s, "/") {
+		return "", false // An alias or a reserved word could take it
+	}
+	return s, true
+}
+
+// isZsh reports whether the quoter's program is zsh, which never gets a bare word.
+func (q shellQuoter) isZsh() bool {
+	return strings.TrimRight(strings.TrimLeft(q.program, "-"), "0123456789.-") == "zsh"
+}
+
+// bareAt says whether a bare word may end at rune end of line, for bareWord: the shell is
+// one that gets bare words, and what follows ends the word (see the header comment).
+func (q shellQuoter) bareAt(line string, end int) bool {
+	rs := []rune(line)
+	if q.kind == shellUnknown || q.isZsh() || end < 0 || end > len(rs) {
+		return false
+	}
+	if end == len(rs) {
+		return true
+	}
+	ends := " \t;&|)"
+	if q.kind == shellFish {
+		ends = " \t;|)"
+	}
+	return strings.ContainsRune(ends, rs[end])
 }
 
 // quoteWords quotes each word and joins them with spaces, for inserting a selection. The
