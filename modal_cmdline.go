@@ -18,9 +18,9 @@ import (
 //     one by then, Enter closes the line, keeps it as the draft and says so.
 //   - Ctrl+Up and Ctrl+Down go through the history, from a snapshot taken at the first press;
 //     past the newest entry is the line that was being typed.
-//   - Tab switches the active pane (the prompt follows), and does nothing while the quick
-//     view or the info panel is on, since the hidden pane could not be seen. Path completion
-//     takes Tab after a word (see tab).
+//   - Tab right after a word completes it as a path (cmdline_complete.go). Elsewhere it
+//     switches the active pane (the prompt follows), and does nothing while the quick view or
+//     the info panel is on, since the hidden pane could not be seen.
 //   - The editing keys of cmdlineKeyMap (Ctrl+U deletes before the cursor, as in bash). Any
 //     other key does nothing: no action runs while the line is open, so F8 or Delete never act
 //     on the panes behind it.
@@ -42,6 +42,7 @@ type cmdlineModal struct {
 	// target is the folder the line is typed for: the active pane's when the line opened,
 	// or when Tab changed it.
 	target cmdTarget
+	comp   completionState // Path completion's request and second Tab (cmdline_complete.go)
 }
 
 // cmdlineKeyMap is textinput's keys without those that mean something else in a shell's
@@ -235,9 +236,12 @@ func typed(msg tea.KeyPressMsg) bool {
 	return msg.Text != "" && mods == 0
 }
 
-// tab switches the active pane, unless the quick view or the info panel is on. This is
-// where path completion goes, for Tab after a word.
+// tab completes the word before the cursor; with none, it switches the active pane, unless
+// the quick view or the info panel is on.
 func (c cmdlineModal) tab(m *model) (modal, tea.Cmd) {
+	if c, cmd, ok := c.complete(m); ok {
+		return c, cmd
+	}
 	if m.panelOn() {
 		return c, nil
 	}

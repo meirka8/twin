@@ -1140,7 +1140,7 @@ read again after it.
 | Esc | close, keeping the line: the next `:` finds it as you left it |
 | Ctrl+U | delete what is before the cursor, as in bash |
 | Ctrl+Up, Ctrl+Down | the previous and next line of the history; past the newest is the line you were typing |
-| Tab | switch the active pane (the prompt follows); nothing while quick view or info is on |
+| Tab | right after a word: complete it as a path (see below); elsewhere, switch the active pane (the prompt follows), which does nothing while quick view or info is on |
 | Left, Right, Home, End, Ctrl+A, Ctrl+E, Alt+Left, Alt+Right, Ctrl+Left, Ctrl+Right | move the cursor |
 | Backspace, Delete, Ctrl+H, Ctrl+D, Ctrl+W, Alt+Backspace, Ctrl+K | delete |
 
@@ -1188,6 +1188,27 @@ the line is open waits for it to close.
 - Keys pressed while a command runs (or while you read its output) are dropped when it ends,
   so they never act on the panes; the same holds for Ctrl+O, the editor and the user menu.
   `Ctrl+\` stops a command (SIGQUIT) without stopping Twin.
+- Tab right after a word completes it as a path, as bash does. Only a word that ends at the
+  cursor completes (the cursor at the end of the line, or before a blank or an operator such
+  as `;` or `|`); with the cursor inside a word, Tab does nothing and says so. A path is
+  relative to the folder the line runs in (on the trash or search results, the folder the pane
+  came from), never to where an earlier `cd` in the same line would go; or absolute; or below
+  home after an unquoted `~/` (a lone `~` becomes `~/`; `~user` is not completed). The path is
+  read as the system reads it, as your command will: `link/../` is the parent of the folder
+  the link points to, unlike a plain `cd`, which Twin cleans as text. With one match, the whole
+  word is replaced by the name quoted for your shell, with `/` after a folder (or a link to
+  one), and a space after a file when the cursor is at the end of the line; what you type next
+  adds to the word. A name that starts with `-` completes as `./-name` unless you typed the
+  `-` yourself, so an empty word (`''`) never becomes an option. With several, the word grows to what they have in common; when there is
+  nothing to add, the line says how many match, and a second Tab lists them after the line
+  (`+N more` when they do not all fit). Hidden names match only when what you typed of the name
+  starts with a `.`. Names your shell cannot be given on a command line (a name with a newline
+  or a byte that is not text, for `sh`, `dash` or `ksh`) are left out, and the list counts
+  them. Twin reads at most 2000 entries of a folder: a larger one is not completed from, and
+  the line says so. Inside backquotes, or after a word Twin cannot read for sure (an expansion such as
+  `$HOME`, a glob or `~user`), Tab completes nothing and switches nothing; the line says why. Only
+  local folders are read; the folder is read in the background, and a result that comes
+  after you typed on is dropped.
 - A plain `cd` cannot change Twin's folder from inside a shell, so Twin moves the pane instead:
   `cd` and `cd ~` go home, `cd ~/dir` below it, `cd -` goes Back (Alt+Left), and `cd PATH` to an
   absolute path or one relative to the pane (quoted, or with backslashes, as a shell reads them).
