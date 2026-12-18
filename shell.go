@@ -22,8 +22,8 @@ import (
 // - The shell starts in the folder the pane lists, and only while it is still that folder
 //   (dirID, checked in the command right before it runs, as the user menu does). A pane on
 //   the trash or on search results has no folder of its own on disk: the shell starts in
-//   pane.back, the local folder the pane came from, and says so when Twin returns. Any
-//   other source is refused (localOnly).
+//   pane.backDir(), the local folder the pane came from (else the home folder), and says
+//   so when Twin returns. Any other source is refused (localOnly).
 // - Its environment is Twin's, without CDPATH (menuEnv) or OLDPWD, with PWD set to its
 //   folder (a shell keeps the path the pane shows rather than the resolved one) and
 //   TWIN_SHELL_LEVEL one more than Twin's own. A Twin started with TWIN_SHELL_LEVEL set
@@ -52,11 +52,27 @@ type shellConfig struct {
 	// unset, defaultHistorySize. 0 keeps no history file: the session's lines are still
 	// there to go back to.
 	HistorySize *int `toml:"history_size"`
+	// Split is "off" (the default) or "auto": Ctrl+O, F4 and Shift+F4 run their program in
+	// a new pane of the tmux or zellij Twin runs in, when there is one (multiplexer.go).
+	Split *string `toml:"split"`
+}
+
+// splitAuto says whether [shell] split is "auto".
+func (c shellConfig) splitAuto() bool {
+	return c.Split != nil && *c.Split == "auto"
+}
+
+// checkSplit reports a [shell] split Twin does not know.
+func (c shellConfig) checkSplit() error {
+	if c.Split == nil || *c.Split == "off" || *c.Split == "auto" {
+		return nil
+	}
+	return fmt.Errorf("shell.split: %q is neither \"off\" nor \"auto\"", *c.Split)
 }
 
 // check reports a [shell] setting Twin cannot use.
 func (c shellConfig) check() error {
-	return joinFlat(c.checkProgram(), c.checkHistorySize())
+	return joinFlat(c.checkProgram(), c.checkHistorySize(), c.checkSplit())
 }
 
 // checkProgram reports a [shell] program Twin cannot run.
@@ -125,8 +141,15 @@ func shellEnv(dir string, level int) []string {
 }
 
 // runShell runs the shell in the active pane's folder (or, for the trash and search
-// results, in the folder the pane came from).
-func (m *model) runShell() tea.Cmd {
+// results, in the folder the pane came from): in a split with [shell] split = "auto" and a
+// multiplexer, else in Twin's terminal.
+func (m *model) runShell() tea.Cmd { return m.shellWith(m.splitPlan(false)) }
+
+// shellSplit runs the shell as runShell does, always in a new pane of the multiplexer.
+func (m *model) shellSplit() tea.Cmd { return m.shellWith(m.splitPlan(true)) }
+
+// shellWith runs the shell as split says.
+func (m *model) shellWith(split splitPlan) tea.Cmd {
 	p := m.activePane()
 	dir, dirID, note := p.path, p.dirID, ""
 	if err := localOnly(shellAction, p.source); err != nil {
@@ -135,24 +158,26 @@ func (m *model) runShell() tea.Cmd {
 		if !nested || !backed {
 			return m.reportError(err)
 		}
+		// The folder leaving the pane goes to (backDir): its identity is not known, only
+		// that it is a folder.
+		dir, dirID = p.backDir(), fileID{}
+		note = fmt.Sprintf("%s ran in %s, the folder the pane came from", shellAction, dir)
 		if p.back == "" {
-			return m.reportError(fmt.Errorf("%s: this pane was not opened from a local folder; go to one first", shellAction))
+			note = fmt.Sprintf("%s ran in %s: the pane was not opened from a local folder", shellAction, dir)
 		}
-		// The folder the pane came from: its identity is not known, only that it is a folder.
-		dir, dirID = p.back, fileID{}
-		note = fmt.Sprintf("%s ran in %s, the folder the pane came from", shellAction, p.back)
 	}
 	program, why := m.cfg.Shell.program(os.Getenv)
 	if why != "" {
 		m.logNotice(why) // The log draws it through safeText
 	}
 	argv := []string{program}
-	return shellCmd(argv, dir, dirID, m.shellLevel, note)
+	return shellCmd(argv, dir, dirID, m.shellLevel, note, split)
 }
 
 // shellCmd runs argv in dir, which must still be the folder dirID if that is known, and is
-// a folder in any case. note is shown when Twin returns.
-func shellCmd(argv []string, dir string, dirID fileID, level int, note string) tea.Cmd {
+// a folder in any case: in a split if split says so, else in Twin's terminal. note is
+// shown when Twin returns, or when the split started.
+func shellCmd(argv []string, dir string, dirID fileID, level int, note string, split splitPlan) tea.Cmd {
 	return func() tea.Msg {
 		if err := checkAbsolute(shellAction, dir); err != nil {
 			return programExitedMsg{err: err}
@@ -164,6 +189,9 @@ func shellCmd(argv []string, dir string, dirID fileID, level int, note string) t
 			return programExitedMsg{err: fmt.Errorf("%s: %w", shellAction, err)}
 		} else if !info.IsDir() {
 			return programExitedMsg{err: fmt.Errorf("%s: %s is not a folder", shellAction, dir)}
+		}
+		if msg, ok := split.start(shellAction, shellAction, argv, dir, note); ok {
+			return msg
 		}
 		return runWith(shellAction, argv, dir, noPane, "", runOptions{env: shellEnv(dir, level), shown: true, note: note})
 	}

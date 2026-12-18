@@ -175,6 +175,9 @@ type model struct {
 	// at every reload.
 	gitCache *gitCache
 	gitErrs  map[string]bool
+	// mux is the terminal multiplexer Twin runs in, found once (multiplexer.go); shared
+	// between copies of the model.
+	mux *muxCache
 	// now is the clock the ages in the panes count from: time.Now, fixed in tests so that
 	// a snapshot shows the same ages at every run.
 	now func() time.Time
@@ -307,6 +310,7 @@ func newModel(left, right string) model {
 		now:       time.Now,
 		keyClock:  time.Now,
 		gitCache:  newGitCache(),
+		mux:       newMuxCache(newMuxProbe()),
 		previews:  newPreviewRunner(),
 		jobs:      newJobManager(defaultJobConcurrency),
 		watchTick: tea.Tick,
