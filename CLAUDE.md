@@ -26,14 +26,21 @@ go test ./...         # run the tests
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push and must stay green: fix lint
 findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs so
-`TestMoveAcrossRealDevices` runs a real cross-filesystem move, and fails if that test skips.
+`TestMoveAcrossRealDevices` runs a real cross-filesystem move, and fails if that test skips. It installs zsh, fish, ksh, mksh and tmux, and sets `TWIN_SHELLS_REQUIRED=1`
+(`TestQuoteRoundTripRealShells` fails instead of skipping when sh, dash, bash, zsh, fish, ksh or mksh is
+missing) and `TWIN_TMUX_REQUIRED=1` (the real tmux tests fail without tmux 3.0 or GNU `env -C`). A last
+step fails the run unless `TestMoveAcrossRealDevices`, `TestTrashAcrossRealDevices`,
+`TestTrashKeyAcrossRealDevices`, `TestQuoteRoundTripRealShells`, `TestRealTmuxSplit`,
+`TestRealTmuxDetection` and `TestRealTmuxSplitFolderGone` passed in the log.
 
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`. `update_test.go` drives
 `Update` with key messages and runs the returned commands (see its `send` helper; `sendDropping` does the same but skips the messages a callback names), which is
 how to test anything that goes through the modal flow. A model from `newModel` has no config
 or state path, so tests never touch the real ones; tests of `initialModel` point `HOME` and
 `XDG_*` at temporary directories (see `startIn` in `state_test.go`). Tests stub `lookupUser` (owner names) and `diskFree` (free space) so a header or status line
-is the same on every machine. `TestMain` (`trash_ui_test.go`) points `XDG_DATA_HOME` at a temporary directory for the whole test binary, so no test trashes into the real home trash: keep it that way. `docs_test.go` checks that the
+is the same on every machine. `TestMain` (`trash_ui_test.go`) points `XDG_DATA_HOME` at a temporary directory for the whole test binary, so no test trashes into the real home trash: keep it that way. It also sets `newMuxProbe` to `noMuxProbe`
+(`multiplexer_test.go`), so no model finds the tmux or zellij the tests may run in, let alone splits it: a test
+of splits gives its model a probe of its own. `docs_test.go` checks that the
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `go test -run TestDocumentationShortcutTable -update` rewrites it.
 
@@ -336,9 +343,79 @@ responsibility rather than by feature:
   `new_file` creates the file with `O_EXCL`, so nothing is replaced. `editFileCmd(paneID, src, f)`
   takes the listed file and refuses one that is no longer it (`unchanged`; for a search result
   `searchSource.checkResult`).
-  `runWith(..., runOptions{env, shown, tooBig})` is `runInTerminal` with options for the user
-  menu (an environment, nil being Twin's; the E2BIG hint); `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
-  status is only logged, with no toast.
+  `runWith(..., runOptions{env, shown, tooBig, note, dirFile, passDir})` is `runInTerminal` with
+  options for the user menu, Ctrl+O and the command line (an environment, nil being Twin's; the E2BIG
+  hint; `note`, shown by `programExitedMsg` when Twin returns; `dirFile`, the folder opened by
+  `openRunDir`, which the program starts in through `/proc/self/fd/N`; `passDir`, which also gives
+  it as fd 3); `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
+  status is only logged, with no toast. `execProcess` runs a `flushingExec` (`terminal_exec.go`).
+- `terminal_exec.go` — `flushingExec`, the `tea.ExecCommand` of `execProcess`: after the program
+  exits it discards the terminal's unread input (`flushInput`, TCFLSH), so keys typed while a program
+  ran never reach Twin's panes.
+- `shell.go` — Ctrl+O (`shell`; the header comment has the rules) and the `[shell]` section,
+  `shellConfig`: `program` (else `$SHELL`, else `/bin/sh`; `checkShellProgram` wants one program),
+  `history_size`, `pause` (`pauses()`), `split` (`splitAuto()`). `runShell` / `shellSplit` call
+  `shellWith(m.splitPlan(...))`; `shellCmd` runs in a command: `openRunDir` (folder opened, checked
+  against `dirID`), then a split or `runWith` with `shellEnv` (menuEnv without `OLDPWD`, `PWD` the
+  folder, `TWIN_SHELL_LEVEL` + 1). `m.shellLevel` is `TWIN_SHELL_LEVEL` at start (`shellLevelOf`);
+  `shellNestedMsg` says once that Twin runs inside a Twin shell. On the trash or search results the
+  shell starts in `pane.backDir()`.
+- `shell_quote.go` — quoting for the user's shell, pure (the header comment has the rules).
+  `quoterFor(program)` gives a `shellQuoter` of a family (`shellFamily`: POSIX, bash-like for bash and zsh,
+  fish, unknown); `quote` / `quoteWords(words, asName)` always quote (zsh global aliases) and write
+  what must not appear as itself as `$'\xNN'` or fish `\XNN`, or refuse it (`errShellEscapes` for POSIX,
+  `errShellUnknown`). Every output survives `textinput`'s sanitizing unchanged, so never set the
+  field's `CharLimit`. `insertionAt` says where a word may go and whether a space goes either side;
+  `wordAt`, `unquote` and `commonPrefix` serve completion.
+- `cmdline_history.go` — `cmdHistory`, the command line's history file (`history` beside
+  `state.json`, 0600, its own `history.lock`; the header comment has the rules): `record` in Update
+  (memory only), `load` and `save` in commands (`cmdHistorySavedMsg`, `cmdHistoryLoadedMsg`), both
+  under `lockFile` (`state.go`) with a bounded wait; `seed` for lines that are never saved,
+  `setLimit` for `[shell] history_size`, `entries()` a snapshot to move through.
+- `cmdline.go` — the command line's logic (`:` and Alt+X, `command_line`; the header comment has
+  the rules). `cmdArgv` is `program -i +m -c script` (bash and zsh, POSIX family; fish `-i -c`; an
+  unknown shell `-c line`), the script a constant (`cmdBashScript`, `cmdPOSIXScript`,
+  `cmdFishScript`) that goes back to `TWIN_DIR`, checks it is still fd 3 (`-ef /dev/fd/3`) and evals
+  `TWIN_LINE`; `cmdEnv` adds `TWIN_COMMAND=1` (`cmdVars` are the three variables `shellEnv` and
+  `menuEnv` drop from what a command's children get). With `[shell] pause` the whole runs under
+  `cmdPauseScript`. `m.cmdDraft` keeps the text across Esc; `cmdTarget` is the folder the line was
+  typed for, and `runCmdline` refuses it if the active pane shows another. `cmdCd` / `cdTo` move the
+  pane for a plain `cd`. `recordCmd`, `historyFailed` (first failure a toast), `cmdRefusedMsg`.
+  `cmdlineOnTop` and `releaseToasts` hold an error or notice while the line covers the status bar
+  (`m.toastHeld`, `m.noticeHeld`).
+- `modal_cmdline.go` — `cmdlineModal`, a `statusView` dialog: a `textinput` with `cmdlineKeyMap`
+  (no key that Twin or a shell gives another meaning, no `CharLimit`), the prompt (`cmdPrompt`), history
+  snapshot, `note` (why the last key did nothing), `target`. Any key it does not know is ignored, so
+  no action runs behind it; pastes the field would change or of several lines are refused. Tab
+  completes or switches panes (`tab`). `modal_cmd_history.go` is `cmdHistoryModal`, the palette's
+  Command History.
+- `cmdline_complete.go` — Tab path completion (the header comment has the rules): `complete`
+  reads the word with `wordAt` and `unquote`, `completionCmd` / `readCompletions` list the folder in a
+  command (at most `completionMax`, opened `O_NONBLOCK|O_DIRECTORY`), and `completionMsg` is matched
+  to the open line by request number, line, cursor and target, else dropped. A second Tab lists
+  the matches (`matchList`).
+- `cmdline_insert.go` — `insert_names` (Alt+Enter), `insert_menu` (Ctrl+X), `insert_dir`,
+  `insert_other_dir`, `insert_paths`; with the line closed they open it first. `insertWords` takes
+  `pane.targets()` after `checkSelection`, full paths on the trash and search results (`insertFull`,
+  `shellBacked`), `insertWord` quotes as a name; `tryInsert` refuses a name the quoter refuses or a
+  place where the shell reads no new word, whole, with the reason in `cmdlineModal.note`.
+  `modal_insert_menu.go` is `insertMenu`, the one-key menu (`p P t T n`); a paste closes it
+  (`pasteBelow`).
+- `multiplexer.go` — splits in tmux and zellij (the header comment has the rules). `m.mux` is a
+  `muxCache` of one `muxProbe` (`newMuxProbe`, `realMuxProbe`; tests set `noMuxProbe`): Twin is in tmux
+  only if its `$TMUX_PANE`'s tty is its own, in zellij only if its session leader is a child of the
+  session's server; both need `env -C`. `splitPlan(always)` is the plan for Ctrl+O and F4 (`[shell]
+  split = "auto"`) or for `shell_split` and `edit_split`; `splitPlan.start` runs the program as
+  `env -C DIR ... argv` in a new pane, never through a shell, and refuses a tmux argument ending in `;`.
+  The real tmux tests re-execute the test binary in a pane (`reportMux`, `multiplexer_test.go`, handled first in `TestMain`).
+- `cwdfile.go` / `shell_init.go` — cd-on-exit. `main.go`'s `parseArgs` (std `flag`: `--cwd-file`,
+  `--shell-init`, `--version`, `--help`; `TWIN_CWD_FILE`, absolute, unset in Twin's own environment)
+  gives `cliOptions`. After `runTwin`, `writeExitDir` writes `exitDir(final)` (the active pane's folder,
+  `backDir()` on a `nestedSource`) into the file: new `O_EXCL` 0600, or an existing one only if empty,
+  regular, the user's and with one link, opened `O_PATH|O_NOFOLLOW` first. `shellInit(shell)` returns
+  the constant `tw` function for bash, zsh or fish, which reads the folder as data and never evals it.
+  `survivingQuit` (`main.go`) catches SIGQUIT while Twin runs, so Ctrl+\ meant for a command in its
+  process group does not kill Twin.
 - `mouse.go` — the mouse (`[view] mouse`, `viewConfig.mouseOn`; the header comment has the rules).
   `m.hitTest(x, y)` is pure: it says what is under a cell from the same numbers `View` draws by
   (`pane.boxSize`, `bars`, `borderText.placement`, `keyBarHints`); `updateMouse` acts on it.
@@ -604,7 +681,7 @@ responsibility rather than by feature:
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]` and `[preview]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]`, `[preview]` and `[shell]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
@@ -632,7 +709,7 @@ responsibility rather than by feature:
   gone. `mergeState` is `updateState` for a change that only adds to the file or takes out of
   it (visits, forgetting), so saves in any order lose none. Both take `lockState`, an `flock` on
   `state.json.lock` beside the file, around read → write, so two Twins never lose each other's
-  save; the lock file stays in place, empty.
+  save; the lock file stays in place, empty. `lockFile(path, wait)` is the same flock with a bounded wait, which the command line's history uses.
 - `history.go` — directory history and frecency. `dirHistory` is a pane's back/forward list (100
   entries, local directories only, each with the cursor's entry); `directoryLoadedMsg.apply`
   calls `recordVisit`, the one place every way of moving is recorded, and Back/Forward/the history

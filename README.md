@@ -10,6 +10,12 @@ F3 and quick view (Ctrl+Q) preview what is under the cursor: source highlighted,
 Markdown rendered, binaries as hex, folders as a tree with sizes, git diffs, images, PDF text,
 audio and video details and archive listings. See "Previews" in the documentation.
 
+The command line (`:` or Alt+X) runs a line of your shell in the active pane's folder, with
+history, path completion and Alt+Enter or Ctrl+X to type names into it. Ctrl+O drops to your
+shell and back. `eval "$(twin --shell-init bash)"` (also zsh and fish) gives a `tw` function
+that leaves your shell in the folder Twin ended in, and inside tmux or zellij the shell and the
+editor can open in a new pane. See "Command line" in the documentation.
+
 ## Running the Application
 
 Since the code is split into multiple files, you need to run the package, not just `main.go`.

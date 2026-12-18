@@ -225,7 +225,7 @@ action as in the last column.
 | `Tab` | | Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back | `switch_pane` |
 | `Alt+V` | `F3` | View the file or folder under the cursor | `preview` |
 | `Alt+E` | `F4` | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
-| | | Edit the file under the cursor in a new tmux or zellij pane beside Twin; Twin keeps running and rereads the panes as files change | `edit_split` |
+| | | Edit the file under the cursor in a new tmux or zellij pane; Twin keeps running and rereads the panes as files change | `edit_split` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
 | `Shift+F6` `Alt+R` | | Rename the entry under the cursor in place; with two or more selected, Multi-Rename | `rename` |
@@ -256,7 +256,7 @@ action as in the last column.
 | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
 | | `F2` | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
 | `Ctrl+O` | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
-| | | Run your shell in a new tmux or zellij pane beside Twin, in the active pane's folder; Twin keeps running and rereads the panes as files change | `shell_split` |
+| | | Run your shell in a new tmux or zellij pane, in the active pane's folder; Twin keeps running and rereads the panes as files change | `shell_split` |
 | `:` `Alt+X` | | Command line: type a line for your shell and run it in the active pane's folder (a plain cd moves the pane); Ctrl+Up and Ctrl+Down go through the history, Esc keeps the line for later. ":" opens it while the quick search is empty | `command_line` |
 | `Alt+Enter` | | Type the names of the selected entries, or of the entry under the cursor, at the command line's cursor, quoted for your shell (full paths on the trash and search results); opens the command line | `insert_names` |
 | `Ctrl+X` | | On the command line, a menu of what to type at its cursor: p the active pane's folder, P (or Ctrl+P) the other pane's, t the names of the selection, T their full paths, n the name under the cursor; opens the command line | `insert_menu` |
@@ -1100,7 +1100,7 @@ config, else `$SHELL`, else `/bin/sh`.
 
 When Twin runs in a pane of tmux (3.0 or later, the command parser Twin was checked against)
 or zellij, the shell and the editor can run in
-a new pane beside Twin rather than in its place: Twin keeps running. The command palette's
+a new pane of it rather than in Twin's place: Twin keeps running. The command palette's
 **Shell Split** (`shell_split`) and **Edit Split** (`edit_split`) always do this, and say why
 when they cannot. With `[shell] split = "auto"`, Ctrl+O, F4 and Shift+F4 do it too whenever
 Twin is in a multiplexer's pane, and run in Twin's terminal as before when it is not.
@@ -1118,7 +1118,7 @@ Twin is in a multiplexer's pane, and run in Twin's terminal as before when it is
   listed; on the trash or search results the shell starts in the folder the pane came from).
 - The program runs with its arguments as they are, never through a shell, with the
   multiplexer's own environment, `PWD` set to the folder and no `OLDPWD`, `CDPATH` or
-  `TWIN_SHELL_LEVEL`: a split is beside Twin, not a Twin shell below it.
+  `TWIN_SHELL_LEVEL`: a split is next to Twin, not a Twin shell below it.
 - tmux reads an argument that ends in `;` as the end of a command, so a folder or a file whose
   name ends in `;` cannot go to a tmux split: Edit Split and Shell Split refuse it, and with
   `auto` the program runs in Twin's terminal.
@@ -1167,8 +1167,10 @@ the line is open waits for it to close.
   only if that is still the folder Twin checked; otherwise it prints `twin: ... is not the
   folder Twin checked; nothing was run` and exits with status 125. `TWIN_LINE` and `TWIN_DIR`
   are taken out of the environment before the line runs, so the commands it starts do not see
-  them. `+m` keeps zsh and sh from job control, so a command stays with Twin (Ctrl+Z then
-  suspends Twin with it, and `fg` in the shell Twin was started from brings both back). A
+  them. `+m` keeps zsh and sh from job control, so a command stays in Twin's process group. Ctrl+Z
+  then depends on the shell: with bash the command alone is stopped and ends (status 148) and
+  Twin stays; with zsh and fish all of Twin is stopped, and `fg` in the shell Twin was
+  started from brings it back. A
   shell Twin does not know (other than sh, dash, ash, ksh, mksh, bash, zsh and fish) runs
   `SHELL -c LINE` alone, without your startup file.
 - `!` is not history expansion here, even under `-i`: bash and zsh expand history only in lines
@@ -1177,7 +1179,8 @@ the line is open waits for it to close.
   commands by `TWIN_COMMAND=1` in the environment and skip what only a prompt needs, such as a
   greeting or a slow prompt theme.
 - After the command Twin waits for Enter ("Press Enter to return to Twin", with the exit status
-  when it failed), so you can read the output; Ctrl+C stops the command, not the wait.
+  when it failed), so you can read the output; Ctrl+C stops the command, not the wait. The status shown for a
+  stopped command is the shell's own (often 130, but bash may report 1), not one Twin picks.
   `[shell] pause = false` comes back at once, and a failing exit status shows in the status bar.
 - The environment is Ctrl+O's (no `CDPATH`, `PWD` the folder, `TWIN_SHELL_LEVEL` one more) with
   `TWIN_COMMAND=1`. A Twin started from such a command does not pass `TWIN_COMMAND`, `TWIN_LINE`
