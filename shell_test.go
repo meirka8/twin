@@ -262,10 +262,13 @@ func TestShellInSearchResultsRunsWhereThePaneCameFrom(t *testing.T) {
 	if len(*calls) != 1 || (*calls)[0].dir != dir {
 		t.Errorf("ran %+v, want in %s", *calls, dir)
 	}
+	// Never on a local folder: the home folder, as leaving the pane would (backDir).
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	m.leftPane.back = ""
-	m = send(t, m, shellKey)
-	if len(*calls) != 1 || !logHas(m, "not opened from a local folder") {
-		t.Errorf("without a folder to go back to: ran %+v, log %+v", *calls, m.errLog)
+	m = sendDropping(t, m, shellKey, keepToasts)
+	if len(*calls) != 2 || (*calls)[1].dir != home || !strings.Contains(m.notice, "not opened from a local folder") {
+		t.Errorf("without a folder to go back to: ran %+v, notice %q", *calls, m.notice)
 	}
 }
 

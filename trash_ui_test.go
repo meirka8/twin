@@ -27,6 +27,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(markdownChildEnv) == "1" { // Re-executed as the Markdown renderer
 		os.Exit(markdownChild(os.Stdin, os.Stdout))
 	}
+	if path := os.Getenv(muxReportEnv); path != "" { // Re-executed in a tmux pane
+		os.Exit(reportMux(path))
+	}
 	// Markdown renders in this process: the tests' frames never wait for a child. One test
 	// runs the real child (TestMarkdownChild).
 	renderMarkdownFunc = renderInProcess
@@ -44,6 +47,9 @@ func TestMain(m *testing.M) {
 	// Highlighting never runs out of time on a slow machine (or under -race): a frame does
 	// not depend on it. The tests of the budget set their own.
 	highlightBudget = time.Minute
+	// No test finds the tmux or zellij it may run in, let alone splits it: those that
+	// split give their model a probe of their own.
+	newMuxProbe = noMuxProbe
 	code := m.Run()
 	_ = removeTree(data)
 	os.Exit(code)

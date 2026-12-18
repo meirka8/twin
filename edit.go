@@ -220,9 +220,10 @@ func checkAbsolute(action, path string) error {
 }
 
 // editFileCmd runs the editor on the file f of src, for the pane with paneID, whose cursor
-// stays on the file. A file listed is refused if it is no longer the file listed (see
-// unchanged); a search result also if its folder is not the one it was found in.
-func editFileCmd(paneID int, src Source, f file) tea.Cmd {
+// stays on the file: in a split if split says so (multiplexer.go), else in Twin's terminal.
+// A file listed is refused if it is no longer the file listed (see unchanged); a search
+// result also if its folder is not the one it was found in.
+func editFileCmd(paneID int, src Source, f file, split splitPlan) tea.Cmd {
 	path := f.Path
 	return func() tea.Msg {
 		if err := localFiles(editAction, src); err != nil {
@@ -252,13 +253,25 @@ func editFileCmd(paneID int, src Source, f file) tea.Cmd {
 			return programExitedMsg{err: fmt.Errorf("%s: %w", editAction, err)}
 		}
 		argv = append(argv, path)
-		return runInTerminal(fmt.Sprintf("%s %s", editAction, filepath.Base(path)), argv, filepath.Dir(path), paneID, path)
+		what := fmt.Sprintf("%s %s", editAction, filepath.Base(path))
+		if msg, ok := split.start(editAction, what, argv, filepath.Dir(path), ""); ok {
+			return msg
+		}
+		return runInTerminal(what, argv, filepath.Dir(path), paneID, path)
 	}
 }
 
-// edit edits the file under the cursor of the active pane. Only a local file: a folder,
-// a file of the trash (copy it out first) or of another source is refused.
-func (m *model) edit() tea.Cmd {
+// edit edits the file under the cursor of the active pane: in a split with [shell] split =
+// "auto" and a multiplexer, else in Twin's terminal. Only a local file: a folder, a file of
+// the trash (copy it out first) or of another source is refused.
+func (m *model) edit() tea.Cmd { return m.editWith(m.splitPlan(false)) }
+
+// editSplit edits the file under the cursor as edit does, always in a new pane of the
+// multiplexer.
+func (m *model) editSplit() tea.Cmd { return m.editWith(m.splitPlan(true)) }
+
+// editWith edits the file under the cursor as split says.
+func (m *model) editWith(split splitPlan) tea.Cmd {
 	p := m.activePane()
 	f, ok := p.cursorFile()
 	if err := localFiles(editAction, p.source); err != nil {
@@ -267,7 +280,7 @@ func (m *model) edit() tea.Cmd {
 	if !ok || f.IsDir || f.IsParent {
 		return m.reportError(fmt.Errorf("%s: only a file can be edited", editAction))
 	}
-	return editFileCmd(p.id, p.source, f)
+	return editFileCmd(p.id, p.source, f, split)
 }
 
 // newFile asks for a name and creates an empty file of that name in the active pane's
@@ -313,7 +326,7 @@ func (msg fileCreatedMsg) apply(m *model) tea.Cmd {
 		}
 		cmds = append(cmds, p.reloadCmd(focus))
 	}
-	return tea.Batch(append(cmds, editFileCmd(msg.paneID, msg.source, file{Name: filepath.Base(msg.path), Path: msg.path}))...)
+	return tea.Batch(append(cmds, editFileCmd(msg.paneID, msg.source, file{Name: filepath.Base(msg.path), Path: msg.path}, m.splitPlan(false)))...)
 }
 
 // createFileCmd creates the empty file name in directory dir of src for the pane with

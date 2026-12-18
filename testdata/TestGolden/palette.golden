@@ -6,6 +6,7 @@
 │ Switch Pane                      Tab ││                                      │
 │ View                        Alt+V F3 ││                                      │
 │ Edit                        Alt+E F4 ││                                      │
+│ Edit Split                           ││                                      │
 │ Copy                        Alt+C F5 ││                                      │
 │ Move                        Alt+M F6 ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
@@ -16,7 +17,6 @@
 │ Permissions                          ││                                      │
 │ Owner                                ││                                      │
 │ Symlink                              ││                                      │
-│ Relative Symlink                     ││                                      │
 │                                      ││                                      │
 │ Quit; asks first while jobs run      ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

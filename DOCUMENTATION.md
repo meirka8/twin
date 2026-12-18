@@ -225,6 +225,7 @@ action as in the last column.
 | `Tab` | | Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back | `switch_pane` |
 | `Alt+V` | `F3` | View the file or folder under the cursor | `preview` |
 | `Alt+E` | `F4` | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
+| | | Edit the file under the cursor in a new tmux or zellij pane beside Twin; Twin keeps running and rereads the panes as files change | `edit_split` |
 | `Alt+C` | `F5` | Copy to the other pane | `copy` |
 | `Alt+M` | `F6` | Move to the other pane | `move` |
 | `Shift+F6` `Alt+R` | | Rename the entry under the cursor in place; with two or more selected, Multi-Rename | `rename` |
@@ -255,6 +256,7 @@ action as in the last column.
 | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
 | | `F2` | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
 | `Ctrl+O` | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
+| | | Run your shell in a new tmux or zellij pane beside Twin, in the active pane's folder; Twin keeps running and rereads the panes as files change | `shell_split` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
@@ -1079,13 +1081,48 @@ config, else `$SHELL`, else `/bin/sh`.
 - It starts only while the folder is still the one the pane lists; a folder replaced since is
   refused, and Ctrl+R reads it again.
 - On the trash or on search results, which are not folders on disk, it starts in the local
-  folder the pane came from, and the status bar says so when Twin returns. Any other source is
-  refused.
+  folder the pane came from (in your home folder if the pane was never on a local folder), and
+  the status bar says so when Twin returns. Any other source is refused.
 - Its environment is Twin's without `CDPATH`, with `PWD` set to the folder and
   `TWIN_SHELL_LEVEL` one more than Twin's (1 in a shell of a Twin started from a plain
   terminal). A Twin started with `TWIN_SHELL_LEVEL` set says once that it runs inside a Twin
   shell: exit that shell to get back to the Twin below rather than starting another.
 - The shell's exit status (that of the last command in it) goes to the error log only.
+
+### Splits in tmux and zellij
+
+When Twin runs in a pane of tmux (3.0 or later, the command parser Twin was checked against)
+or zellij, the shell and the editor can run in
+a new pane beside Twin rather than in its place: Twin keeps running. The command palette's
+**Shell Split** (`shell_split`) and **Edit Split** (`edit_split`) always do this, and say why
+when they cannot. With `[shell] split = "auto"`, Ctrl+O, F4 and Shift+F4 do it too whenever
+Twin is in a multiplexer's pane, and run in Twin's terminal as before when it is not.
+
+- Twin counts as in tmux only when `$TMUX` is set and the tmux pane `$TMUX_PANE` is Twin's own
+  terminal; it counts as in zellij only when `$ZELLIJ` and `$ZELLIJ_SESSION_NAME` are set and
+  Twin's terminal is a pane of that zellij session. A `$TMUX` or `$ZELLIJ` inherited by another
+  terminal started from a multiplexer does not count. Twin looks once per session (again
+  after a failure that may pass, such as a timeout).
+- A split also needs an `env` that takes `-C` (GNU coreutils 8.28 or later): the new pane
+  starts in `/` and `env -C` changes to the folder, so a folder that cannot be entered fails
+  instead of starting somewhere else. Twin checks first that the folder can be entered, and
+  says so if not.
+- The same checks as Ctrl+O and F4 come first (the folder or the file must still be the one
+  listed; on the trash or search results the shell starts in the folder the pane came from).
+- The program runs with its arguments as they are, never through a shell, with the
+  multiplexer's own environment, `PWD` set to the folder and no `OLDPWD`, `CDPATH` or
+  `TWIN_SHELL_LEVEL`: a split is beside Twin, not a Twin shell below it.
+- tmux reads an argument that ends in `;` as the end of a command, so a folder or a file whose
+  name ends in `;` cannot go to a tmux split: Edit Split and Shell Split refuse it, and with
+  `auto` the program runs in Twin's terminal.
+- Twin is not told when the program in the split ends: the panes follow the changes through
+  the automatic refresh (`[view] watch`), or Ctrl+R reads them again. Twin stays usable
+  meanwhile, so the file open in a split's editor can be moved, renamed or deleted in Twin;
+  the editor then saves to the path it opened.
+- A tmux pane closes when its program exits. A zellij pane stays, showing how the program
+  ended (an error included); close it with Ctrl+C.
+- zellij's default keys take Ctrl+O (its session mode), so Ctrl+O never reaches Twin in
+  zellij: use **Shell Split** from the palette, or give `shell` another key in `[keys]`.
 
 ### User menu
 
@@ -1485,6 +1522,7 @@ zoxide = true                    # Recent also draws on zoxide's directories
 
 [shell]
 program = "/usr/bin/fish"        # Ctrl+O runs fish rather than $SHELL
+split = "auto"                   # Ctrl+O and F4 open a tmux or zellij pane when Twin is in one
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -1566,6 +1604,10 @@ verify = false                   # Read each copied file back and compare its sh
   when it runs. It is one program, without arguments. Left out, it is `$SHELL`, else `/bin/sh`.
   An empty value, a relative path such as `bin/sh` or a name with blanks is an error. See
   [Shell](#shell).
+- `[shell] split` is `"off"` (the default) or `"auto"`. With `auto`, Ctrl+O, F4 and Shift+F4
+  run the shell or the editor in a new pane of the tmux or zellij Twin runs in, and in Twin's
+  terminal when there is none. Any other value is an error. See
+  [Splits in tmux and zellij](#splits-in-tmux-and-zellij).
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
