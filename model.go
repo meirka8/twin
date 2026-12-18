@@ -249,6 +249,8 @@ type model struct {
 	cmdHistory    *cmdHistory
 	cmdDraft      cmdDraft
 	historyWarned bool
+	// compSeq numbers the command line's completions (cmdline_complete.go).
+	compSeq int
 	// toastHeld, noticeHeld: the toast's or the notice's time ran out while the command line
 	// hid it; it starts again when the line closes (see releaseToasts).
 	toastHeld, noticeHeld bool

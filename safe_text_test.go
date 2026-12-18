@@ -138,6 +138,16 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		selected = send(t, selected, press(tea.KeyInsert))
 	}
 	screen("footer with a selection", selected)
+	// The command line's list of completions (cmdline_complete.go) names every hostile file.
+	t.Setenv("SHELL", "/bin/bash")
+	listed := send(t, send(t, wide, key(':')), tea.PasteMsg{Content: "ls ''"})
+	for range 2 { // Nothing in common to add, then the list
+		listed = send(t, listed, press(tea.KeyTab))
+	}
+	if c := cmdline(t, listed); !strings.Contains(c.note, "osc52?]52;c;cHduZWQ=?.txt") {
+		t.Errorf("no list of the hostile names: %q", c.note)
+	}
+	screen("command line listing hostile names", listed)
 	// Multi-rename: the table of old and new names, and errors about a mask and a pattern.
 	mr := send(t, selected, ctrl('m'))
 	if _, ok := top(mr).(multiRenameModal); !ok {
