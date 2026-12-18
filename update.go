@@ -55,6 +55,10 @@ type toastExpiredMsg struct {
 
 func (msg toastExpiredMsg) apply(m *model) tea.Cmd {
 	if msg.id == m.toastID {
+		if m.cmdlineOnTop() { // Hidden by the command line: its time starts when it closes
+			m.toastHeld = true
+			return nil
+		}
 		m.toast = ""
 	}
 	return nil

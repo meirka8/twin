@@ -8,6 +8,7 @@
 │ Select                        Insert ││                                      │
 │ Undo                          Ctrl+Z ││                                      │
 │ Close Tab                     Ctrl+W ││                                      │
+│ Command History                      ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
 │ Previous Tab Ctrl+Shift+Tab Alt+PgUp ││                                      │
 │ Edit                        Alt+E F4 ││                                      │
@@ -16,7 +17,6 @@
 │ Symlink                              ││                                      │
 │ Size All Folders                     ││                                      │
 │ Info                          Ctrl+L ││                                      │
-│ Edit Split                           ││                                      │
 │ Delete needs selected files, or a    ││                                      │
 │ file or folder under the cursor.     ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

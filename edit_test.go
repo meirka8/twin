@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,11 @@ type execCall struct {
 	args []string
 	dir  string
 	env  []string
+	// byFD: the program was to start in a folder opened for it (runOptions.dirFile); dir is
+	// the folder that descriptor is, read while it was open.
+	byFD bool
+	// passed are the descriptors given from 3 on (exec.Cmd.ExtraFiles), by what they are.
+	passed []string
 }
 
 // stubExec makes the programs Twin runs in its terminal call run instead of taking over
@@ -28,7 +34,19 @@ func stubExec(t *testing.T, run func(c *exec.Cmd) error) *[]execCall {
 	old := execProcess
 	execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
 		return func() tea.Msg {
-			calls = append(calls, execCall{args: slices.Clone(c.Args), dir: c.Dir, env: slices.Clone(c.Env)})
+			call := execCall{args: slices.Clone(c.Args), dir: c.Dir, env: slices.Clone(c.Env)}
+			if strings.HasPrefix(c.Dir, "/proc/self/fd/") {
+				target, err := os.Readlink(c.Dir)
+				if err != nil {
+					t.Errorf("the folder's descriptor is not open: %v", err)
+				}
+				call.dir, call.byFD = target, true
+			}
+			for _, f := range c.ExtraFiles {
+				target, _ := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+				call.passed = append(call.passed, target)
+			}
+			calls = append(calls, call)
 			var err error
 			if run != nil {
 				err = run(c)

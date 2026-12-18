@@ -203,6 +203,7 @@ func (m *model) setConfig(c config, actions []action) {
 	m.applyPanes(m.cfg.Panes, c.Panes)
 	m.cfg = c
 	m.jobs.setLimit(c.Jobs.concurrency())
+	m.setHistoryLimit()
 	m.setActions(actions)
 	m.colorsDropped = false
 	m.restyle()

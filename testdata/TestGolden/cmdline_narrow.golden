@@ -1,0 +1,8 @@
+┌─ …projects ─┐┌─ …u/backup ─┐
+│ ..          ││ ..          │
+│ docs        ││ 2025        │
+│ locked      ││ notes.txt   │
+│ src         ││             │
+└─── 9 items ─┘└─── 2 items ─┘
+ …/projects ❯ status --short
+1Help3Vie4Edi5Cop6Mov9Pal10Qui

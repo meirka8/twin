@@ -162,6 +162,24 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		t.Errorf("the prompt does not keep the pasted value as it is")
 	}
 
+	// The command line: its prompt is the hostile folder, its text what is pasted, and the
+	// history list draws hostile lines.
+	for _, name := range hostileNames {
+		screen("command line with "+name+" pasted", send(t, runAction(t, m, "command_line"), tea.PasteMsg{Content: name}))
+	}
+	if cl := runAction(t, m, "command_line"); !strings.Contains(ansi.Strip(cl.render()), "/src ❯") {
+		t.Errorf("command line without its prompt:\n%s", ansi.Strip(cl.render()))
+	}
+	hist := m
+	hist.cmdHistory = newCmdHistory("", 0)
+	for _, name := range hostileNames {
+		if _, err := hist.cmdHistory.record("echo " + name); err != nil && !strings.Contains(name, "\n") && !strings.Contains(name, "\r") {
+			t.Fatal(err)
+		}
+	}
+	screen("command history", runAction(t, hist, "command_history"))
+	screen("command line from the history", send(t, runAction(t, hist, "command_history"), press(tea.KeyEnter)))
+
 	screen("panes", m)
 	for _, name := range hostileNames {
 		m := cursorTo(t, m, name)

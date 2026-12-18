@@ -152,8 +152,10 @@ func main() {
 	// does not handle: end the program then too, without asking, so that the state is saved
 	// and running jobs are cancelled and clean up.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGTERM)
+	stopQuit := survivingQuit()
 	final, err := runTwin(ctx, initialModel(), os.Stderr)
 	hungUp := ctx.Err() != nil // A signal: the terminal may be gone
+	stopQuit()
 	stop()
 	// The pictures sent through the Kitty protocol go with Twin (preview_kitty.go). After a
 	// panic recovered in Update there is no final model, and no goodbye: they stay until
@@ -175,5 +177,29 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+// survivingQuit keeps SIGQUIT from killing Twin until the returned function is called. A
+// command of the command line or of the user menu runs in Twin's process group, so the
+// Ctrl+\ meant to stop it reaches Twin too, whose default is to die with a stack dump. The
+// signal is caught and dropped, never ignored with SIG_IGN, which the programs Twin runs
+// would inherit: they keep the default and stop as the user asked.
+func survivingQuit() (stop func()) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGQUIT)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-ch:
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
 	}
 }

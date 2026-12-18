@@ -55,7 +55,7 @@ func TestShellRunsInThePaneFolderThenReloadsBothPanes(t *testing.T) {
 		t.Fatalf("ran %+v", *calls)
 	}
 	c := (*calls)[0]
-	if !slices.Equal(c.args, []string{"/no/such/dir/myshell"}) || c.dir != left {
+	if !slices.Equal(c.args, []string{"/no/such/dir/myshell"}) || c.dir != left || !c.byFD || len(c.passed) != 0 {
 		t.Errorf("ran %q in %s, want the $SHELL alone in %s", c.args, c.dir, left)
 	}
 	if envCount(c.env, shellLevelVar+"=") != 1 || !slices.Contains(c.env, shellLevelVar+"=3") {
