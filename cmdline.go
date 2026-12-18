@@ -176,9 +176,7 @@ func (m *model) runCmdline(line string, target cmdTarget) (tea.Cmd, bool, error)
 	}
 	dir, dirID, note := p.path, p.dirID, ""
 	if err := localOnly(cmdAction, p.source); err != nil {
-		_, nested := p.source.(nestedSource)
-		_, backed := p.source.(localBacked)
-		if !nested || !backed {
+		if !shellBacked(p.source) {
 			return m.reportError(err), false, err
 		}
 		// The folder the pane came from: its identity is not known, only that it is a folder.
@@ -356,12 +354,14 @@ func (m *model) cdTo(p *pane, t cdTarget) (tea.Cmd, error) {
 	return p.loadDirectoryCmd(localFS{}, filepath.Clean(dir), ""), nil
 }
 
-// cmdlineOnTop reports whether the command line is the dialog on top, whose line hides a
-// toast or a notice.
+// cmdlineOnTop reports whether the command line, or its insert menu, is the dialog on top,
+// whose line hides a toast or a notice.
 func (m *model) cmdlineOnTop() bool {
 	if n := len(m.modals); n > 0 {
-		_, ok := m.modals[n-1].(cmdlineModal)
-		return ok
+		switch m.modals[n-1].(type) {
+		case cmdlineModal, insertMenu:
+			return true
+		}
 	}
 	return false
 }
