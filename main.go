@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"syscall"
 
@@ -60,13 +63,89 @@ func runTwin(ctx context.Context, m model, stderr io.Writer, opts ...tea.Program
 	return final, err
 }
 
+// cliOptions are what the command line asked for.
+type cliOptions struct {
+	version   bool
+	shellInit string // A shell to print the cd-on-exit function for (shell_init.go)
+	script    string // The function for shellInit
+	cwdFile   string // Absolute; where to write the directory on exit (cwdfile.go)
+}
+
+// usage is what --help prints.
+const usage = `Usage: twin [options]
+
+Options:
+  --cwd-file PATH     when Twin ends, write the active pane's directory into PATH
+                      (also TWIN_CWD_FILE); see --shell-init
+  --shell-init SHELL  print the tw function for bash, zsh or fish, which runs Twin and
+                      then changes to its directory: eval "$(twin --shell-init bash)"
+  --version           print the version
+  --help              print this help
+`
+
+// parseArgs reads the command line (without the program name) and the environment through
+// getenv. An unknown flag, a stray argument or a bad value is an error; --help is
+// flag.ErrHelp.
+func parseArgs(args []string, getenv func(string) string) (cliOptions, error) {
+	var o cliOptions
+	fs := flag.NewFlagSet("twin", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // The errors are returned, and main prints them
+	fs.Usage = func() {}
+	fs.BoolVar(&o.version, "version", false, "")
+	fs.StringVar(&o.shellInit, "shell-init", "", "")
+	fs.StringVar(&o.cwdFile, "cwd-file", getenv(cwdFileEnv), "")
+	if err := fs.Parse(args); err != nil {
+		return cliOptions{}, err
+	}
+	if fs.NArg() > 0 {
+		return cliOptions{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if o.shellInit != "" {
+		script, err := shellInit(o.shellInit)
+		if err != nil {
+			return cliOptions{}, err
+		}
+		o.script = script
+	}
+	fromFlag := false
+	fs.Visit(func(f *flag.Flag) { fromFlag = fromFlag || f.Name == "cwd-file" })
+	if o.cwdFile != "" && !fromFlag && !filepath.IsAbs(o.cwdFile) {
+		// A relative name in the environment would name a file in whatever folder Twin starts in.
+		return cliOptions{}, fmt.Errorf("%s must be an absolute path, not %q", cwdFileEnv, o.cwdFile)
+	}
+	if o.cwdFile != "" {
+		abs, err := filepath.Abs(o.cwdFile) // The path the user meant, whatever happens to the working directory
+		if err != nil {
+			return cliOptions{}, fmt.Errorf("--cwd-file: %w", err)
+		}
+		o.cwdFile = abs
+	}
+	return o, nil
+}
+
 func main() {
 	if os.Getenv(markdownChildEnv) == "1" { // A Markdown renderer, nothing else (preview_markdown.go)
 		os.Exit(markdownChild(os.Stdin, os.Stdout))
 	}
-	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+	opts, err := parseArgs(os.Args[1:], os.Getenv)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fmt.Print(usage)
+		return
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "twin: %v\nRun twin --help for the options.\n", err)
+		os.Exit(2)
+	}
+	// A program Twin runs (a shell, an editor, another Twin) does not write the file. Unsetenv
+	// fails only for a name with "=" or NUL, which this constant has not.
+	_ = os.Unsetenv(cwdFileEnv)
+	switch {
+	case opts.version:
 		info, _ := debug.ReadBuildInfo()
 		fmt.Println("twin", versionString(version, info))
+		return
+	case opts.shellInit != "":
+		fmt.Print(opts.script)
 		return
 	}
 	// Closing the terminal sends SIGHUP, and a shutdown or `kill` SIGTERM, which Bubble Tea
@@ -87,6 +166,10 @@ func main() {
 		}
 	}
 	if err := saveOnExit(final); err != nil {
+		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
+	}
+	// cd-on-exit (cwdfile.go), whichever way the program ended.
+	if err := writeExitDir(opts.cwdFile, final); err != nil {
 		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
 	}
 	if err != nil {
