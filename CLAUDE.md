@@ -458,6 +458,19 @@ responsibility rather than by feature:
   lists the running ones). `trashFoundJob` trashes results as one job, reporting
   `trashDoneMsg.parts` (one per folder) so the undo entry is one; `reselectFound` selects the kept
   items again. `modal_find.go` is the dialog (`findModal`).
+- `ssh_hosts.go` — the hosts of `~/.ssh/config` for the connect dialog (the header comment has the
+  rules; `/etc/ssh/ssh_config` is not read). `m.loadSSHHosts()` numbers a read (`sshSeq`) and
+  returns `sshHostsCmd`, which runs `readSSHHosts(home)` in the command; `sshHostsMsg.apply`
+  stores `m.sshHosts` (`sshHost`: `Name`, and `HostName`, `User`, `Port` for display only) and
+  `m.sshDropped`, and reports an error once (`m.sshErr`). Parsing follows ssh's readconf
+  (`splitSSHLine`, `splitSSHArgs`; each Host argument one case-sensitive pattern,
+  `matchHostPatterns`, a linear `globMatch`); `Include` is globbed (`dotSkipped` as glob(3)),
+  relative to `~/.ssh`, depth `sshIncludeDepth`, cycles by device and inode; each path is
+  stat'ed, opened `O_NONBLOCK` and read only if regular, up to `sshConfigMax`. Caps
+  (`sshConfigFiles`, `sshHostsMax`, `sshSettingsMax`, `sshPatternsMax`, `sshMatchBudget`,
+  `sshErrorsMax`) are reported once each. `usableSSHHost` drops a name that could not be an
+  ssh host argument (leading `-` or `ssh://`, `sshRefusedChars`, whitespace, control, Cf or
+  `unsafeRune` characters, not UTF-8). Missing config: an empty list, no error.
 - `open.go` — Enter on a file. `openRule` is one `[[open]]` entry of the config, checked by
   `checkOpenRules` (errors read `open[N]`); `pickOpener` returns the first rule matching by name
   and by `detectMIME` (gabriel-vasile/mimetype on the first 3 KiB, read lazily); `argv` puts the
