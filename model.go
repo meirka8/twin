@@ -259,6 +259,15 @@ type model struct {
 	// findSpec is the last one started, which the find dialog offers again.
 	searches []*searchSource
 	findSpec findSpec
+
+	// sshHosts are the hosts of the user's ssh config as last read (ssh_hosts.go), for the
+	// connect dialog; sshDropped the names left out as unusable. sshSeq numbers the reads
+	// (an older result is dropped); sshErr is the error last reported, so the same one is
+	// reported once.
+	sshHosts   []sshHost
+	sshDropped int
+	sshSeq     int
+	sshErr     string
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,
