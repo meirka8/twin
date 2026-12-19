@@ -162,6 +162,9 @@ type jobSpec struct {
 	from string
 	// paths are every path the job reads, writes or removes, for the overlap rule.
 	paths []string
+	// keys are the opaque keys of the files it reads of a source that is not local (see
+	// jobKeyer, sourceJobPaths), which the overlap rule compares with other keys only.
+	keys []string
 	// morePaths, if set, adds to paths those that take reading the disk to know (the trash
 	// directory a trash writes into). It runs on the job's goroutine, as paths are resolved.
 	morePaths func() []string
@@ -283,7 +286,7 @@ func (jm *jobManager) run(j *job) tea.Msg {
 		if j.morePaths != nil {
 			paths = slices.Concat(paths, j.morePaths())
 		}
-		resolved = resolveJobPaths(paths)
+		resolved = append(resolveJobPaths(paths), virtualJobPaths(j.keys)...)
 	}
 	jm.mu.Lock()
 	j.resolved, j.isResolv = resolved, true
@@ -810,14 +813,20 @@ func countItems(files []file) string {
 }
 
 // transferJob is the job that copies or moves items from src into destDir of dst, with the
-// [copy] settings opts.
-func transferJob(src Source, items []transferItem, dst Source, destDir string, move bool, opts copyOptions) jobSpec {
+// [copy] settings opts, only while destDir is still destID when that is known (the folder
+// the destination pane listed: never one put at its path since): through the copier, or for an importSource the import engine
+// (import.go), which the strip shows as a copy too (see transferRouteFor).
+func transferJob(src Source, items []transferItem, dst Source, destDir string, destID fileID, move bool, opts copyOptions) jobSpec {
 	files := make([]file, len(items))
+	srcPaths := make([]string, len(items))
 	paths := make([]string, 0, 2*len(items))
 	for i, it := range items {
 		files[i] = it.file
-		paths = append(paths, it.file.Path, filepath.Join(destDir, it.dstName()))
+		srcPaths[i] = it.file.Path
+		paths = append(paths, filepath.Join(destDir, it.dstName()))
 	}
+	local, keys := sourceJobPaths(src, srcPaths)
+	paths = append(paths, local...)
 	kind := jobCopy
 	if move {
 		kind = jobMove
@@ -827,12 +836,19 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, m
 		title:    fmt.Sprintf("%s %s to %s", transferAction(move), countItems(files), destDir),
 		dest:     destDir,
 		paths:    paths,
+		keys:     keys,
 		undoWait: move,
 		work: func(ctx context.Context, prog progress) (result, error) {
-			if err := transferSources(move, src, dst); err != nil {
+			route, err := transferRouteFor(move, src, dst)
+			if err != nil {
 				return fileOperationMsg{err: err}, err
 			}
-			res, err := transferBatch(ctx, items, destDir, move, opts, prog)
+			if route == routeImport {
+				// No undo: an import is a copy, and copies push nothing.
+				res, err := importBatch(ctx, items, src, destDir, destID, opts, prog)
+				return fileOperationMsg{err: err, notice: res.notice}, err
+			}
+			res, err := transferBatchInto(ctx, items, destDir, destID, move, opts, prog)
 			return fileOperationMsg{err: err, move: move, placed: res.placed, merged: res.merged, notice: res.notice}, err
 		},
 		skipped: func(err error) result { return fileOperationMsg{err: err} },

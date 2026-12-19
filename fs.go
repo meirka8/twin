@@ -74,27 +74,43 @@ func sameFile(src file, dst string) bool {
 	return err == nil && os.SameFile(srcInfo, dstInfo)
 }
 
-// planBatch sorts a copy/move batch into files that can go straight to destDir, files
-// that would overwrite something, and files that must be refused: "..", a file onto itself,
-// a folder into itself, and every file whose name another file of the batch has (search
-// results and the trash list such files), which would go to the same place. It touches
-// nothing. A conflict carries the identity of what is at the destination, so that the batch replaces
-// it only if it is still that file (see place).
-func planBatch(sources []file, destDir string) batchPlan {
+// planBatch sorts a copy/move batch of files of from into files that can go straight to
+// destDir, a local directory, files that would overwrite something, and files that must be
+// refused: "..", a file onto itself, a folder into itself, and every file whose name
+// another file of the batch has (search results and the trash list such files), which
+// would go to the same place. It touches nothing. A conflict carries the identity of what
+// is at the destination, so that the batch replaces it only if it is still that file (see
+// place).
+//
+// The files of a source that is not local (an importSource: an archive, a remote
+// filesystem) have paths of their own, never looked at on the disk: no identity check, no
+// "same file" or "into itself", which cannot happen across sources. Their names come from
+// the source and are checked instead (checkFileName): one that would lead elsewhere is
+// refused. Duplicate names and the destination's conflicts are checked as for any batch.
+func planBatch(from Source, sources []file, destDir string) batchPlan {
 	var plan batchPlan
+	local := readsLocal(from)
 	names := make(map[string]int, len(sources))
 	for _, src := range sources {
 		names[src.Name]++
 	}
 	for _, src := range sources {
+		if !local {
+			if err := checkImported(src); err != nil {
+				plan.rejected = append(plan.rejected, err.Error())
+				continue
+			}
+		}
 		dst := filepath.Join(destDir, src.Name)
 		if names[src.Name] > 1 { // Search results, the trash: both would go to the same place
 			plan.rejected = append(plan.rejected, errSameName(src.Name, names[src.Name]).Error())
 			continue
 		}
-		if err := checkTransfer(src, dst); err != nil {
-			plan.rejected = append(plan.rejected, err.Error())
-			continue
+		if local {
+			if err := checkTransfer(src, dst); err != nil {
+				plan.rejected = append(plan.rejected, err.Error())
+				continue
+			}
 		}
 		st, err := statx(dst, false)
 		switch {

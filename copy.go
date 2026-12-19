@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -212,6 +213,36 @@ type target struct {
 	// the source's as it is copied: the user chose to overwrite it if older.
 	ifOlder  bool
 	srcMtime time.Time
+	// mine are the entries the batch created so far (device and inode: copies, links,
+	// folders made), which it never replaces or merges into: on a case-insensitive
+	// filesystem "A" and "a" of one source folder are one entry at the destination, and the
+	// second would replace the first (errAlias). Nil checks nothing.
+	mine map[fileKey]bool
+	// moved are the entries a move renamed into place, with the folder and name each went
+	// to. Such an inode may have had other names at the destination before (a hard link of
+	// the source there), which a merge replaces as before; only a name that is the same as
+	// the one it was renamed to but for case, in the same folder, is that entry again.
+	moved map[fileKey][]placedName
+}
+
+// placedName is a name an entry was renamed to, in the folder dir.
+type placedName struct {
+	dir  fileKey
+	name string
+}
+
+// alias reports whether what is at name in the folder dir, now (key), is an entry the batch
+// put in place under another name: errAlias.
+func (t target) alias(key, dir fileKey, name string) bool {
+	if t.mine[key] {
+		return true
+	}
+	for _, p := range t.moved[key] {
+		if p.dir == dir && strings.EqualFold(p.name, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Errors that name the file they are about, without a colon: "b appeared at the
@@ -220,6 +251,7 @@ var (
 	errAppeared    = errors.New("appeared at the destination; nothing was overwritten")
 	errDestChanged = errors.New("at the destination changed since the batch was planned; nothing was overwritten")
 	errNotOlder    = errors.New("at the destination is no longer older than the source; nothing was overwritten")
+	errAlias       = errors.New("at the destination is what this batch wrote under another name (a case-insensitive filesystem?); nothing was overwritten")
 )
 
 var (
@@ -229,7 +261,7 @@ var (
 
 // nameFirst are the errors a line puts right after the file's name, without a colon.
 var nameFirst = []error{
-	errAppeared, errDestChanged, errNotOlder, errMountPoint, errCopyReplaced,
+	errAppeared, errDestChanged, errNotOlder, errAlias, errMountPoint, errCopyReplaced,
 	errLinkDangling, errLinkLoop, errLinkAncestor, errLinkDest, errLinkIntoCopy, errLinkMount,
 }
 
@@ -318,7 +350,7 @@ func transferBatchInto(ctx context.Context, items []transferItem, destDir string
 	}
 	defer dst.close()
 	if destID.known() && !destID.same(statxID(dstSt)) {
-		return batchResult{}, fmt.Errorf("%s: %s is a different folder than it was; nothing was %s", transferAction(move), destDir, transferred(move))
+		return batchResult{}, fmt.Errorf("%s: %s %w; nothing was %s", transferAction(move), destDir, errDestReplaced, transferred(move))
 	}
 	return transferBatchAt(ctx, items, dst, move, opts, prog)
 }
@@ -327,7 +359,7 @@ func transferBatchInto(ctx context.Context, items []transferItem, destDir string
 // the caller checked and closes.
 func transferBatchAt(ctx context.Context, items []transferItem, dst *dirHandle, move bool, opts copyOptions, prog progress) (batchResult, error) {
 	destDir := dst.path()
-	c := &copier{ctx: ctx, prog: prog, opts: opts, writing: map[fileKey]bool{dst.node.key: true}}
+	c := &copier{ctx: ctx, prog: prog, opts: opts, writing: map[fileKey]bool{dst.node.key: true}, mine: map[fileKey]bool{}, moved: map[fileKey][]placedName{}}
 	counts, err := checkSpace(ctx, items, destDir, move, opts.follow)
 	if isCancel(err) {
 		c.cancelled(move, 0, len(items))
@@ -394,7 +426,7 @@ func transferBatchAt(ctx context.Context, items []transferItem, dst *dirHandle, 
 				continue
 			}
 		}
-		t := target{replace: it.replace, id: it.dstID, ifOlder: it.ifOlder, srcMtime: src.ModTime}
+		t := target{replace: it.replace, id: it.dstID, ifOlder: it.ifOlder, srcMtime: src.ModTime, mine: c.mine, moved: c.moved}
 		var err error
 		c.merged, c.followed = false, false
 		pendingBefore := len(c.pending)
@@ -524,6 +556,11 @@ type copier struct {
 	// ownersMissed are the copies, by destination, whose owner preserve_owner could not
 	// keep, and are still there; ownerErr is the first reason that is not a lack of
 	// permission.
+	// mine and moved are the entries the batch put in place, which it never replaces under
+	// another name (see target).
+	mine  map[fileKey]bool
+	moved map[fileKey][]placedName
+
 	ownersMissed map[string]bool
 	ownerErr     error
 	buf          []byte // See buffer
@@ -918,10 +955,11 @@ func (c *copier) copyFile(src *dirHandle, srcName string, in *os.File, st *unix.
 		return err
 	}
 	t.srcMtime = statxMtime(st) // The time of what was copied, which the copy gets
-	created, placed, err := c.placeOwn(dst, tmpName, tmpKey, dstName, t)
+	created, placed, err := placeOwn(dst, tmpName, tmpKey, dstName, t)
 	if err != nil {
 		return err
 	}
+	c.own(tmpKey)
 	c.prog.addFiles(1)
 	c.ownerMissed(dst.join(dstName), ownerMissed)
 	source := sourceState{
@@ -945,7 +983,7 @@ var errCopyReplaced = errors.New("was replaced at the destination by another pro
 // and checks that what is at name afterwards is that too: errCopyReplaced if not, as when
 // another user who may write to dst swapped it. A copy that is not the copy is then neither
 // counted nor recorded, so a move keeps its source. It returns what is at name, as placed.
-func (c *copier) placeOwn(dst *dirHandle, tmp string, tmpKey fileKey, name string, t target) (created bool, placed sourceState, err error) {
+func placeOwn(dst *dirHandle, tmp string, tmpKey fileKey, name string, t target) (created bool, placed sourceState, err error) {
 	if st, err := statxAt(dst.fd(), tmp); err != nil || statxKey(st) != tmpKey {
 		return false, sourceState{}, errCopyReplaced
 	}
@@ -1061,7 +1099,8 @@ func tempSymlinkIn(d *dirHandle, linkTarget string) (string, fileKey, error) {
 }
 
 // checkTarget looks at what is at name in the folder dst right before it is replaced as t
-// allows: whether there is anything, and what. If t.ifOlder and what is there is not older
+// allows: whether there is anything, and what. What the batch put in place itself (t.mine)
+// is never replaced: errAlias. If t.ifOlder and what is there is not older
 // than t.srcMtime, the error is errNotOlder; if t.id is known and what is there is no longer
 // that file, or was changed since (its change time, even where the birth time tells the
 // file apart: an edit in place keeps the inode), the error is errDestChanged.
@@ -1072,6 +1111,8 @@ func checkTarget(dst *dirHandle, name string, t target) (now *unix.Statx_t, err 
 		return nil, nil
 	case err != nil:
 		return nil, &fs.PathError{Op: "statx", Path: dst.join(name), Err: err}
+	case t.alias(statxKey(now), dst.node.key, name):
+		return now, errAlias
 	case t.ifOlder && !statxMtime(now).Before(t.srcMtime):
 		return now, errNotOlder
 	}
@@ -1181,6 +1222,9 @@ func (c *copier) copyDir(src *dirHandle, srcName string, dir *dirHandle, st *uni
 		return err
 	}
 	defer into.close()
+	if created {
+		c.own(into.node.key)
+	}
 	c.wrote(into)
 	c.record(copied{src: dir.path(), dst: into.path(), name: rel, dir: true, srcNode: dir.node, dstNode: into.node}, src, srcName, dst, dstName, created)
 	if c.opts.follow {
@@ -1188,7 +1232,7 @@ func (c *copier) copyDir(src *dirHandle, srcName string, dir *dirHandle, st *uni
 	}
 
 	// Entries of a new directory are created; those of a merge replace what is there.
-	inner := target{replace: !created}
+	inner := target{replace: !created, mine: c.mine, moved: c.moved}
 	incomplete := false
 	c.inTree++
 	defer func() { c.inTree-- }()
@@ -1285,6 +1329,13 @@ var openMade = func(dst *dirHandle, name string, made *unix.Statx_t) (*dirHandle
 	return dst.openChild(name, made)
 }
 
+// own records that the batch put the entry key in place (see target.mine).
+func (c *copier) own(key fileKey) {
+	if c.mine != nil {
+		c.mine[key] = true
+	}
+}
+
 // wrote records that the batch writes into the directory d (see copier.writing).
 func (c *copier) wrote(d *dirHandle) {
 	if c.writing == nil {
@@ -1323,13 +1374,14 @@ func (c *copier) copySymlink(src *dirHandle, name string, dst *dirHandle, dstNam
 	}
 	_, _, missed := c.keepLinkOwner(dst, tmp, st)
 	t.srcMtime = statxMtime(st)
-	created, placed, err := c.placeOwn(dst, tmp, tmpKey, dstName, t)
+	created, placed, err := placeOwn(dst, tmp, tmpKey, dstName, t)
 	if err != nil {
 		if rmErr := removeOwnTemp(dst, tmp, tmpKey); rmErr != nil {
 			err = fmt.Errorf("%w; removing the temporary link: %w", err, rmErr)
 		}
 		return err
 	}
+	c.own(tmpKey)
 	c.prog.addFiles(1)
 	c.ownerMissed(dst.join(dstName), missed)
 	source := sourceState{id: statxID(st), size: int64(st.Size), mtime: statxMtime(st), stable: true}
@@ -1376,6 +1428,11 @@ func (c *copier) moveFile(src *dirHandle, name string, dst *dirHandle, dstName, 
 		err = moveRename(src.fd(), name, dst.fd(), dstName, t.replace)
 	}
 	if err == nil {
+		if st, serr := statxAt(dst.fd(), dstName); serr == nil && c.moved != nil {
+			// What it renamed there: never replaced by another case of its name
+			key := statxKey(st)
+			c.moved[key] = append(c.moved[key], placedName{dir: dst.node.key, name: dstName})
+		}
 		if count == nil {
 			n := treeSizeAt(c.ctx, dst, dstName)
 			count = &n
@@ -1467,7 +1524,7 @@ func (c *copier) mergeDir(src *dirHandle, name string, srcSt *unix.Statx_t, dst 
 			err = refuseSameFile(from, entry, into, entry, statxMode(st.Mode)&fs.ModeSymlink != 0)
 		}
 		if err == nil {
-			err = c.moveFile(from, entry, into, entry, entryName, target{replace: true}, nil)
+			err = c.moveFile(from, entry, into, entry, entryName, target{replace: true, mine: c.mine, moved: c.moved}, nil)
 		}
 		switch {
 		case err == nil:

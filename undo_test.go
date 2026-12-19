@@ -500,7 +500,7 @@ func TestUndoWaitsForARunningJob(t *testing.T) {
 	m = typeText(t, m, "older")
 	m = send(t, m, press(tea.KeyEnter))
 
-	cmd := m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, dst, true, copyOptions{}))
+	cmd := m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, dst, fileID{}, true, copyOptions{}))
 	next, _ := m.Update(undoKey)
 	m = next.(model)
 	if top(m) != nil || m.notice != "Undo waits until this is over: Move a to "+dst {
@@ -709,7 +709,7 @@ func TestUndoPromptSaysWhatCannotComeBack(t *testing.T) {
 		cleanItem(fileNamed(t, src, "b")),
 		{file: fileNamed(t, src, "m"), replace: true, dstID: localID(filepath.Join(dst, "m"), false)},
 	}
-	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, true, copyOptions{}))))
+	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, fileID{}, true, copyOptions{}))))
 	m = next.(model)
 	m = undoConfirmed(t, m, "Undo: move 2 items back to "+src+"; the 1 item it overwrote cannot be brought back (1 merged folder cannot be undone)?")
 	if len(m.errLog) != 0 || readFile(t, filepath.Join(src, "a")) != "new" || readFile(t, filepath.Join(src, "b")) != "new" {
@@ -724,7 +724,7 @@ func TestUndoPromptSaysWhatCannotComeBack(t *testing.T) {
 	mkdirs(t, src, "m")
 	writeFiles(t, filepath.Join(src, "m"), "y", "more")
 	items = []transferItem{{file: fileNamed(t, src, "m"), replace: true, dstID: localID(filepath.Join(dst, "m"), false)}}
-	next, _ = m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, true, copyOptions{}))))
+	next, _ = m.Update(jobResult(t, m.startJob(transferJob(localFS{}, items, localFS{}, dst, fileID{}, true, copyOptions{}))))
 	if m = next.(model); len(m.undo.entries) != 0 {
 		t.Errorf("stack %+v", m.undo.entries)
 	}
@@ -744,7 +744,7 @@ func TestUndoMkdirAfterEntriesCameAndWent(t *testing.T) {
 	m.undo.entries = slices.Clone(m.undo.entries)
 	m.undo.entries[0].folderID.btime = 0 // As on a filesystem without birth times
 
-	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, path, true, copyOptions{}))))
+	next, _ := m.Update(jobResult(t, m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, "a")), localFS{}, path, fileID{}, true, copyOptions{}))))
 	m = next.(model)
 	m = undoConfirmed(t, m, "Undo: move a back to "+src+"?")
 	if readFile(t, filepath.Join(src, "a")) != "data" {

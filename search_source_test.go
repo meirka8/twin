@@ -428,10 +428,10 @@ func TestSearchSource(t *testing.T) {
 	if _, ok := s.Parent(root); ok {
 		t.Error("a parent below the top")
 	}
-	if out, ok := s.Leave(s.top); !ok || !isLocal(out) {
+	if out, outDir, _, ok := s.Leave(s.top); !ok || !isLocal(out) || outDir != "" {
 		t.Errorf("leave %v %v", out, ok)
 	}
-	if _, ok := s.Leave(root); ok {
+	if _, _, _, ok := s.Leave(root); ok {
 		t.Error("left from below the top")
 	}
 	r, err := s.Open(filepath.Join(root, "c.txt"))
@@ -488,7 +488,7 @@ func TestBatchRefusesTheSameNameTwice(t *testing.T) {
 	writeFiles(t, filepath.Join(src, "b"), "b", "same.txt")
 	writeFiles(t, src, "c", "other.txt")
 	files := []file{fileNamed(t, filepath.Join(src, "a"), "same.txt"), fileNamed(t, filepath.Join(src, "b"), "same.txt"), fileNamed(t, src, "other.txt")}
-	plan := planBatch(files, dst)
+	plan := planBatch(localFS{}, files, dst)
 	if len(plan.rejected) != 2 || !strings.Contains(plan.rejected[0], "2 items of the batch are called that") || len(plan.clean) != 1 {
 		t.Fatalf("plan %+v", plan)
 	}

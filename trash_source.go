@@ -87,11 +87,11 @@ func (trashSource) Stat(path string) (fs.FileInfo, error) {
 }
 
 // Leave takes a pane at the top back to the local filesystem.
-func (trashSource) Leave(dir string) (Source, bool) {
+func (trashSource) Leave(dir string) (Source, string, string, bool) {
 	if dir != trashRoot {
-		return nil, false
+		return nil, "", "", false
 	}
-	return localFS{}, true
+	return localFS{}, "", "", true // To pane.back
 }
 
 // listTrashRoot lists the items of every trash directory (see trashEntryFile).
