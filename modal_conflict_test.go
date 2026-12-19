@@ -365,7 +365,7 @@ func TestConflictTypeClash(t *testing.T) {
 func TestConflictDecisionsCheckedWhenRun(t *testing.T) {
 	srcDir, dstDir := conflictDirs(t, map[string]string{"b": "new b", "c": "new c"}, map[string]string{"b": "old b", "c": "old c"})
 	for _, move := range []bool{false, true} {
-		plan := planBatch([]file{fileNamed(t, srcDir, "b"), fileNamed(t, srcDir, "c")}, dstDir)
+		plan := planBatch(localFS{}, []file{fileNamed(t, srcDir, "b"), fileNamed(t, srcDir, "c")}, dstDir)
 		c := newConflictModal(transferPlannedMsg{plan: plan, src: localFS{}, dst: localFS{}, destPath: dstDir, move: move})
 		c = c.decide(c.conflicts[0], chooseRename)
 		c = c.decide(c.conflicts[0], chooseOlder)
@@ -752,7 +752,7 @@ func TestConflictAllStopsAtAnotherKind(t *testing.T) {
 
 	// Files first: overwrite all stops at the first folder.
 	srcDir, dstDir = conflictDirs(t, map[string]string{"a": "new a", "z/": ""}, map[string]string{"a": "old a", "z/": ""})
-	plan := planBatch([]file{fileNamed(t, srcDir, "a"), fileNamed(t, srcDir, "z")}, dstDir)
+	plan := planBatch(localFS{}, []file{fileNamed(t, srcDir, "a"), fileNamed(t, srcDir, "z")}, dstDir)
 	c = newConflictModal(transferPlannedMsg{plan: plan, src: localFS{}, dst: localFS{}, destPath: dstDir})
 	c = c.answer(chooseOverwrite, true)
 	if len(c.conflicts) != 1 || c.conflicts[0].Source.Name != "z" || !strings.Contains(c.note, "merged only when you say so") {

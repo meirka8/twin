@@ -578,7 +578,7 @@ func TestOwnerNoticeThroughTheModel(t *testing.T) {
 	}
 	m.setConfig(c, actions)
 	// Not through send, which would run the notice's timer at once.
-	job := transferJob(localFS{}, cleanBatch(fileNamed(t, src, "l")), localFS{}, dst, false, m.cfg.Copy.options())
+	job := transferJob(localFS{}, cleanBatch(fileNamed(t, src, "l")), localFS{}, dst, fileID{}, false, m.cfg.Copy.options())
 	next, _ := m.Update(jobResult(t, m.startJob(job)))
 	m = next.(model)
 	if readFile(t, filepath.Join(dst, "l")) != readFile(t, other) {

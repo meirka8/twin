@@ -364,11 +364,11 @@ func (s *searchSource) checkResult(f file) error {
 }
 
 // Leave takes a pane at the top back to the local filesystem.
-func (s *searchSource) Leave(dir string) (Source, bool) {
+func (s *searchSource) Leave(dir string) (Source, string, string, bool) {
 	if dir != s.top {
-		return nil, false
+		return nil, "", "", false
 	}
-	return localFS{}, true
+	return localFS{}, "", "", true // To pane.back
 }
 
 // stop cancels the search, if it runs. Safe from any goroutine, any number of times.

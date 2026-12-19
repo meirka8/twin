@@ -318,7 +318,7 @@ func (m *model) transfer(move bool) tea.Cmd {
 	}
 	note := m.leftOutNote(transferAction(move))
 	p.deselect(files)
-	return tea.Batch(note, planTransferCmd(p.source, files, dst.source, dst.path, move))
+	return tea.Batch(note, planTransferCmd(p.source, files, dst.source, dst.path, dst.dirID, move))
 }
 
 func (m *model) newFolder() tea.Cmd {

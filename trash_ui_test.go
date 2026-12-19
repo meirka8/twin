@@ -52,6 +52,7 @@ func TestMain(m *testing.M) {
 	newMuxProbe = noMuxProbe
 	// No test runs lsblk, udisksctl or umount: those that list or unmount drives stub them.
 	runDriveTool = func(context.Context, []string) ([]byte, string, error) { return nil, "", exec.ErrNotFound }
+	processUmask = 0o022 // Imported modes are the same whatever the machine's umask
 	code := m.Run()
 	_ = removeTree(data)
 	os.Exit(code)

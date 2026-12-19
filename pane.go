@@ -576,26 +576,29 @@ func (p pane) leaves() bool {
 	if !ok {
 		return false
 	}
-	_, ok = n.Leave(p.path)
+	_, _, _, ok = n.Leave(p.path)
 	return ok
 }
 
 // leaveCmd takes the pane out of the nestedSource it is at the top of, back to where it was
-// entered from; nil if it is not at such a top.
+// entered from: the outer source's directory Leave names, with the cursor on its focus,
+// else the local directory pane.back; nil if it is not at such a top.
 func (p *pane) leaveCmd() tea.Cmd {
 	n, ok := p.source.(nestedSource)
 	if !ok {
 		return nil
 	}
-	out, ok := n.Leave(p.path)
+	out, outDir, focus, ok := n.Leave(p.path)
 	if !ok {
 		return nil
 	}
-	back := p.backDir()
+	if outDir == "" {
+		outDir, focus = p.backDir(), ""
+	}
 	// Where it was entered from may be gone since: then its nearest ancestor that is left.
 	p.loadSeq++
 	p.pending, p.pendingSrc = p.loadSeq, out
-	return p.listCmd(p.loadSeq, out, back, "", true)
+	return p.listCmd(p.loadSeq, out, outDir, focus, true)
 }
 
 // backDir is the local directory leaving the pane's nestedSource goes to: pane.back, else

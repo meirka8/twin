@@ -32,6 +32,7 @@ type conflictModal struct {
 	taken     map[string]bool
 	src, dst  Source // Where the files come from, and where they go
 	dest      string // Destination directory, of dst
+	destID    fileID // dest as the destination pane listed it; see transferPlannedMsg
 	move      bool
 
 	all  bool   // "Apply to all remaining" is ticked: an answer goes for every conflict left
@@ -55,6 +56,7 @@ func newConflictModal(msg transferPlannedMsg) conflictModal {
 		src:       msg.src,
 		dst:       msg.dst,
 		dest:      msg.destPath,
+		destID:    msg.destID,
 		move:      msg.move,
 	}
 }
@@ -279,7 +281,7 @@ func (c conflictModal) run(m *model) tea.Cmd {
 		// them as links
 		opts = opts.noFollow()
 	}
-	return m.startJob(transferJob(c.src, items, c.dst, c.dest, c.move, opts))
+	return m.startJob(transferJob(c.src, items, c.dst, c.dest, c.destID, c.move, opts))
 }
 
 // startRename opens the field for the new name of the file shown, filled in with the first

@@ -285,7 +285,7 @@ func TestPlanRecordsTheDestinationsIdentity(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	writeFiles(t, src, "new", "b")
 	writeFiles(t, dst, "old", "b")
-	plan := planBatch([]file{fileNamed(t, src, "b")}, dst)
+	plan := planBatch(localFS{}, []file{fileNamed(t, src, "b")}, dst)
 	if len(plan.conflicts) != 1 || plan.conflicts[0].DestinationID != fileNamed(t, dst, "b").ID {
 		t.Fatalf("plan %+v", plan)
 	}

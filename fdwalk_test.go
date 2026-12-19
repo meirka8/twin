@@ -206,7 +206,7 @@ func TestTransferIntoRefusesAnotherFolder(t *testing.T) {
 	writeFiles(t, src, "x", "f")
 	other := localID(src, true)
 	_, err := transferBatchInto(context.Background(), cleanBatch(fileNamed(t, src, "f")), dst, other, true, copyOptions{}, noProgress{})
-	if err == nil || !strings.Contains(err.Error(), "is a different folder than it was") {
+	if err == nil || !strings.Contains(err.Error(), "is not the folder it was any more") {
 		t.Fatalf("error %v", err)
 	}
 	if readFile(t, filepath.Join(src, "f")) != "x" {

@@ -60,7 +60,7 @@ func TestPlanBatch(t *testing.T) {
 	}
 	files, _, _ := listDir(localFS{}, src, defaultSort) // .., dir, clean, conflict
 
-	plan := planBatch(files, dst)
+	plan := planBatch(localFS{}, files, dst)
 	if len(plan.clean) != 2 || len(plan.conflicts) != 1 || len(plan.rejected) != 1 {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
@@ -78,7 +78,7 @@ func TestPlanBatchRejectsSameDirectory(t *testing.T) {
 	}
 
 	for _, dest := range []string{dir, link} {
-		plan := planBatch([]file{fileNamed(t, dir, "a")}, dest)
+		plan := planBatch(localFS{}, []file{fileNamed(t, dir, "a")}, dest)
 		if len(plan.rejected) != 1 || len(plan.clean)+len(plan.conflicts) != 0 {
 			t.Fatalf("dest %s: expected rejection, got %+v", dest, plan)
 		}
@@ -92,7 +92,7 @@ func TestPlanBatchRejectsDirectoryIntoItself(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan := planBatch([]file{fileNamed(t, root, "dir")}, sub)
+	plan := planBatch(localFS{}, []file{fileNamed(t, root, "dir")}, sub)
 	if len(plan.rejected) != 1 {
 		t.Fatalf("expected rejection, got %+v", plan)
 	}
@@ -100,7 +100,7 @@ func TestPlanBatchRejectsDirectoryIntoItself(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "dir2"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	plan = planBatch([]file{fileNamed(t, root, "dir")}, filepath.Join(root, "dir2"))
+	plan = planBatch(localFS{}, []file{fileNamed(t, root, "dir")}, filepath.Join(root, "dir2"))
 	if len(plan.clean) != 1 {
 		t.Fatalf("expected clean, got %+v", plan)
 	}
@@ -194,7 +194,7 @@ func TestTransferRefusesOverwritingSourceUnderAnotherName(t *testing.T) {
 	}
 
 	sources := []file{fileNamed(t, a, "f"), fileNamed(t, a, "g")}
-	if plan := planBatch(sources, b); len(plan.rejected) != 2 {
+	if plan := planBatch(localFS{}, sources, b); len(plan.rejected) != 2 {
 		t.Fatalf("expected both rejected, got %+v", plan)
 	}
 	for _, move := range []bool{false, true} {
@@ -617,7 +617,7 @@ func TestTransferChecksTheFileIsStillTheOneListed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if plan := planBatch([]file{a, b}, dst); len(plan.rejected) != 1 || len(plan.clean) != 1 {
+	if plan := planBatch(localFS{}, []file{a, b}, dst); len(plan.rejected) != 1 || len(plan.clean) != 1 {
 		t.Fatalf("plan %+v", plan)
 	}
 	err := transferAll([]file{a, b}, dst, false)

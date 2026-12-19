@@ -160,7 +160,11 @@ type transferPlannedMsg struct {
 	plan     batchPlan
 	src, dst Source // Where the files come from, and where they go
 	destPath string
-	move     bool
+	// destID is the identity of destPath as the destination pane listed it (zero if its
+	// source does not tell): the batch goes only into that folder, never into one put at
+	// its path since (a drive unmounted from under it, a folder replaced).
+	destID fileID
+	move   bool
 }
 
 // apply reports the rejected files and runs the batch, or first asks about its conflicts.
@@ -180,18 +184,37 @@ func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
 	return tea.Batch(cmd, c.run(m))
 }
 
-// planTransferCmd checks a copy/move batch from src against destDir of dst without touching
-// any file; Update then resolves conflicts and runs transferFilesCmd for the whole batch.
-func planTransferCmd(src Source, files []file, dst Source, destDir string, move bool) tea.Cmd {
+// planTransferCmd checks a copy/move batch from src against destDir of dst, listed as
+// destID, without touching any file; Update then resolves conflicts and runs the batch.
+func planTransferCmd(src Source, files []file, dst Source, destDir string, destID fileID, move bool) tea.Cmd {
 	return func() tea.Msg {
-		msg := transferPlannedMsg{src: src, dst: dst, destPath: destDir, move: move}
+		msg := transferPlannedMsg{src: src, dst: dst, destPath: destDir, destID: destID, move: move}
 		if err := transferSources(move, src, dst); err != nil {
 			msg.plan.rejected = []string{err.Error()}
 			return msg
 		}
-		msg.plan = planBatch(files, destDir)
+		if err := checkDestFolder(destDir, destID, move); err != nil {
+			msg.plan.rejected = []string{err.Error()}
+			return msg
+		}
+		msg.plan = planBatch(src, files, destDir)
 		return msg
 	}
+}
+
+// errDestReplaced is a destination folder that is no longer the one the pane listed.
+var errDestReplaced = errors.New("is not the folder it was any more (replaced, or a drive unmounted from it); reload and try again")
+
+// checkDestFolder returns an error unless the local folder destDir is still destID, when
+// that is known: the check at plan time, which the batch makes again when it opens it.
+func checkDestFolder(destDir string, destID fileID, move bool) error {
+	if !destID.known() {
+		return nil
+	}
+	if now := localID(destDir, true); !destID.same(now) {
+		return fmt.Errorf("%s: %s %w; nothing was %s", transferAction(move), destDir, errDestReplaced, transferred(move))
+	}
+	return nil
 }
 
 type fileOperationMsg struct { // For copy/move

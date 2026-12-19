@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,9 @@ type fileKey struct{ dev, ino uint64 }
 // jobPath is a path a job touches, as the overlap rule compares it.
 type jobPath struct {
 	path string // Clean and absolute, with its directories' symlinks resolved
+	// virtual: path is the opaque key of a file of a source that is not local (see
+	// jobKeyer), compared only with other such keys, by name, and never looked up on disk.
+	virtual bool
 	// base is the identity of the path itself if it exists (a symlink's own), else of its
 	// nearest existing directory; rest is what of the path lies below base, "" when the
 	// path exists. known is false when not even "/" could be looked at.
@@ -59,6 +63,47 @@ var resolveJobPaths = func(paths []string) []jobPath {
 		resolved = append(resolved, jp)
 	}
 	return resolved
+}
+
+// virtualJobPaths are the jobPaths of keys, the opaque keys of files of sources that are
+// not local (see jobKeyer). Nothing is read.
+func virtualJobPaths(keys []string) []jobPath {
+	paths := make([]jobPath, len(keys))
+	for i, k := range keys {
+		paths[i] = jobPath{path: k, virtual: true}
+	}
+	return paths
+}
+
+// sourceJobPaths sorts paths of src into what the overlap rule compares: local paths, which
+// resolveJobPaths resolves, and opaque keys. The paths of the local filesystem and of a
+// localBacked source are local; a jobKeyer says for each of its own; any other source's
+// path is an opaque key of its type and the path (sourceJobKey).
+func sourceJobPaths(src Source, paths []string) (local, keys []string) {
+	if readsLocal(src) {
+		return paths, nil
+	}
+	k, isKeyer := src.(jobKeyer)
+	for _, p := range paths {
+		if !isKeyer {
+			keys = append(keys, sourceJobKey(src, p))
+			continue
+		}
+		key, isLocal := k.JobKey(p)
+		if isLocal && filepath.IsAbs(key) {
+			local = append(local, key)
+		} else {
+			keys = append(keys, key)
+		}
+	}
+	return local, keys
+}
+
+// sourceJobKey is the key of path of a source that is not local and names none: its type
+// and the path. Two sources of one type share keys, which at worst runs their jobs one
+// after the other.
+func sourceJobKey(src Source, path string) string {
+	return fmt.Sprintf("%T:%s", src, path)
 }
 
 // keyOf is the identity of what is at path, not following a symlink there.
@@ -103,6 +148,9 @@ func overlap(a, b []jobPath) bool {
 
 // overlaps reports whether p and q are the same, or one is inside the other.
 func (p jobPath) overlaps(q jobPath) bool {
+	if p.virtual || q.virtual {
+		return p.virtual == q.virtual && (within(p.path, q.path) || within(q.path, p.path))
+	}
 	if within(p.path, q.path) || within(q.path, p.path) {
 		return true
 	}

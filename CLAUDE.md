@@ -268,12 +268,25 @@ responsibility rather than by feature:
   command, which takes the source(s), checks again. Copy Path is the exception: it copies text.
   A pane that changes source drops its selection, since paths of different sources can look
   alike. Sources are compared with `==`; add `var _ = assertComparable[T]` for a new one.
-  `transferSources(move, src, dst)` is the check for copy and move: the destination must be
-  `localFS`, and a copy may read from a `localBacked` source (its paths are real OS paths: the
-  trash, search results); `localOnly` refuses a `trashSource` with `errTrashReadOnly` and a
-  `*searchSource` with `errSearchReadOnly`; `localFiles(action, src)` is `localOnly` that also
-  lets search results through, for an action on single files where each is (edit).
-  A `nestedSource` (`Leave`) is entered from the local filesystem and left at its top.
+  A plan carries the destination pane's `dirID` (`transferPlannedMsg.destID`, through the
+  conflict dialog to `transferJob`), so a batch goes only into the folder listed
+  (`checkDestFolder`, `transferBatchInto`, `importBatch`; `errDestReplaced`).
+  `transferRouteFor(move, src, dst)` decides copy and move (`transferSources` is its error):
+  into `localFS` from `localFS` or, copy only, from a `localBacked` source (its paths are real
+  OS paths: the trash, search results) is `routeCopy` (copy.go); a copy from an
+  `importSource` (marker interface: an archive or a remote filesystem whose files are read
+  through `List`/`Open`, the listing giving mode, size, time and `LinkTarget`) is `routeImport`
+  (import.go), and a move from one `errCopyOnly`; local into an `uploadDest` (declared, no
+  implementation yet) is refused with `errUploadNotYet`; anything else as `localOnly` words it.
+  `readsLocal(src)` is local or `localBacked`. `localOnly` refuses a `trashSource` with
+  `errTrashReadOnly`, a `*searchSource` with `errSearchReadOnly` and an `importSource` with
+  `errImportReadOnly`; `localFiles(action, src)` is `localOnly` that also
+  lets search results through, for an action on single files where each is (edit). A
+  `jobKeyer` (`JobKey(path) (key, local)`) names a source's paths for the job queue (see
+  jobpaths.go). A `nestedSource` is left at its top: `Leave(dir)` returns the outer source,
+  its directory and the entry to focus there (an archive inside an archive goes up one
+  level), or an empty directory for `pane.back`, the local directory the pane entered the
+  outermost one from (trash, search results); `pane.leaveCmd` loads it.
 - `trash_source.go` — `trashSource`, an empty struct: the merged listing of every trash
   (`listTrashRoot`, one `trashEntry` per item in `file.Trash`) at `trashRoot`, and the real
   `files/` directories below a trashed folder. It is a `localBacked` and a `nestedSource`: Esc,
@@ -488,8 +501,9 @@ responsibility rather than by feature:
   by `Update` for every result. `msg_test.go` fails for any `XxxMsg` struct in the package
   without a value-receiver `apply`, so a new result cannot be forgotten.
 - `fs.go` — local filesystem helpers with no Bubble Tea dependency: `readDirectory` (the raw
-  entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch`, which refuses a batch with two equal destination names, as
-  `transferBatchAt` does), `getMountedDrives` (returns an error; reads
+  entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch(from, files, destDir)`, which refuses a batch with two equal destination names, as
+  `transferBatchAt` does; for a source that is not `readsLocal` it checks names with
+  `checkImported` instead of the identity and same-file checks, which look at OS paths), `getMountedDrives` (returns an error; reads
   `mountsFile`, `/proc/mounts` unless a test points it elsewhere, and `parseMounts` filters to
   `/media`, `/mnt`, `/run/media`), `getStandardPaths` (home + XDG-style user dirs for the
   favorites list). `fileID` (device, inode, birth time, change time) identifies a listed file:
@@ -506,7 +520,8 @@ responsibility rather than by feature:
   with `noFollow()`. `batchResult.notice` (owners not kept) reaches the user through
   `fileOperationMsg.notice` / `undoDoneMsg.notice` and `m.notify`. `transferBatch` is the same and also returns a `batchResult`: `placed`, the `placedItem`s (src, dst, id, replaced, srcDir, srcDirLink) that went through whole, and `merged`, the directories merged into existing ones, which undo cannot take apart): each file goes
   to a `.twin-copy-*` temp file and `place` renames it in; `checkTarget` re-checks the
-  destination (free: nothing may have appeared; approved overwrite: still the planned `fileID`,
+  destination (never what the batch itself put there, `target.mine`, `errAlias`: a case
+  alias on a case-insensitive filesystem; free: nothing may have appeared; approved overwrite: still the planned `fileID`,
   also its change time, so an entry added to or removed from a folder refuses it; `ifOlder`: the
   destination's mtime must still be before `srcMtime`, else `errNotOlder`; a `target` carries
   `ifOlder` and `srcMtime`)
@@ -640,6 +655,24 @@ responsibility rather than by feature:
   directories' symlinks resolved, plus an identity chain (device and inode of the path or its
   nearest existing directory, and of each directory above it), so a bind mount, a hard link or
   another case on a case-insensitive filesystem overlaps. `overlap` is the rule the queue uses.
+  `sourceJobPaths(src, paths)` sorts a source's paths into local ones and opaque keys
+  (`jobSpec.keys`, `virtualJobPaths`): a `jobKeyer` says which (an archive member is its
+  archive's path joined with the member, so it overlaps a job on the archive; SFTP is
+  `sftp://host/path`), another non-local source is `sourceJobKey` (type and path). An opaque
+  key is never looked up on the disk and overlaps only other keys.
+- `import.go` — the import engine (the header comment has the rules): a copy out of an
+  `importSource`, run by `transferJob` (a `jobCopy`) through `importBatch` /
+  `importBatchAt(ctx, items, src, dst *dirHandle, opts, prog)`. It lists each item's tree by
+  `List` first (`scan`: `importNode`s; `importMaxDepth`, `importMaxEntries`, a listing that
+  leads back above is refused), checks the free space, then writes with copy.go's helpers
+  (`makeDir`, `createTempIn`, `tempSymlinkIn`, `placeOwn`, `checkTarget`). Names go through
+  `checkImported`, two of one name in a listing are both refused, a file is read through
+  `io.LimitReader(size+1)` and must be exactly its listed size, modes are masked to 0777 and
+  the umask (`importMode`, `processUmask`, which `TestMain` fixes), devices, FIFOs and sockets
+  are skipped, links are made with their listed target. A node keeps its name and parent
+  (`rel()`); the batch is bounded by `importMaxEntries`, `importMaxPathBytes` and
+  `importMaxBytes`; every call into the source goes through `guardSource` (a panic is the
+  entry's error); a `listNote` is a notice, not a failure. No undo entry.
 - `delete.go` — `deleteFiles`, a delete relative to open directory fds (`openat`,
   `unlinkat`): it never follows a symlink, never enters a mount point, checks for cancel
   between entries and reports one error per item, naming the inner path.

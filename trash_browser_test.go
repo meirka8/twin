@@ -751,10 +751,10 @@ func TestTrashSourceGuards(t *testing.T) {
 	if p, ok := src.Parent(trashRoot); !ok || p != "" {
 		t.Errorf("parent of the top %q %v", p, ok)
 	}
-	if out, ok := src.Leave(trashRoot); !ok || out != (localFS{}) {
+	if out, outDir, _, ok := src.Leave(trashRoot); !ok || out != (localFS{}) || outDir != "" {
 		t.Errorf("leave %v %v", out, ok)
 	}
-	if _, ok := src.Leave("/home/x"); ok {
+	if _, _, _, ok := src.Leave("/home/x"); ok {
 		t.Error("left from inside")
 	}
 }
