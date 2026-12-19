@@ -8,7 +8,7 @@ Twin Manager: a minimalistic two-pane TUI file manager written in Go, built with
 [Bubble Tea v2](https://github.com/charmbracelet/bubbletea) (MVU framework),
 [Lipgloss v2](https://github.com/charmbracelet/lipgloss) (styling) and `textinput` from
 [Bubbles v2](https://github.com/charmbracelet/bubbles), imported as `charm.land/.../v2`.
-Linux-focused (drive detection reads `/proc/mounts`, unmounting shells out to `umount`).
+Linux-focused (drive detection reads `/proc/mounts`, drives are listed with `lsblk` and mounted, unmounted and powered off with `udisksctl`, `umount` as the fallback; see `drives.go`).
 
 ## Commands
 
@@ -478,7 +478,7 @@ responsibility rather than by feature:
   session with stdio on `/dev/null` and waits `launchGrace` to report a quick failure, which
   `explainExit` describes for `xdg-open`. A rule with `terminal = true` goes through
   `runInTerminal` instead.
-- `commands.go` — `tea.Cmd` constructors that perform actual I/O (`readHead` and `readLimited(ctx, r, limit)` read the start of a file, cut at a character; filesystem ops, `umount`, clipboard through `writeClipboard`,
+- `commands.go` — `tea.Cmd` constructors that perform actual I/O (`readHead` and `readLimited(ctx, r, limit)` read the start of a file, cut at a character; filesystem ops, clipboard through `writeClipboard`,
   also stubbed in tests) inside a returned
   closure and report results via a message type. Each result
   type sits next to the command that returns it (`fileDeletedMsg` in `commands.go`, the result of a delete job).
@@ -643,6 +643,26 @@ responsibility rather than by feature:
 - `delete.go` — `deleteFiles`, a delete relative to open directory fds (`openat`,
   `unlinkat`): it never follows a symlink, never enters a mount point, checks for cancel
   between entries and reports one error per item, naming the inner path.
+- `drives.go` — the drive picker's data layer (the header comment has the rules). `listDrives`
+  runs `lsblk -J -b` (column sets `lsblkColumnSets`: MOUNTPOINTS, then MOUNTPOINT, then `-p`
+  without PATH) through `runDriveTool` (argv, timeout, `driveOutputLimit`; `TestMain` makes it
+  "not installed"), and `parseLsblk` (pure) gives a `driveListing`: `driveInfo` volumes (a
+  filesystem, its `disk`, mounts, `system`) and `diskInfo` disks (`mounted`, `system`), loop,
+  zram, RAM disks, swap and containers left out; `driveIdentity` tells a device from another one
+  under the same path. `checkDrive(op, dev, id, now, busy)` is the pure rule before a mount,
+  unmount or power-off: a clean `/dev/` path, listed again and the same identity, not `system`
+  (the home counts by path, resolved path and device), mount points verified (`checkMounts`:
+  no U+FFFD, a mount root by statx), removable or USB and not `blocked` (a filesystem UUID shared with another device, or a
+  mount point with no filesystem listed) for a power-off, and no active job on its
+  mounts (`driveBusy` from `jobManager.activePaths`, by name or device, asked through `jobsOf`
+  right before each program runs). `udisksArgv` is `udisksctl VERB
+  --block-device=DEV --no-user-interaction`; polkit's refusal is a `*driveAuthError`
+  (`errDriveNotAuthorized`, `driveTerminalArgv` for runInTerminal). A mount point is taken from
+  a new listing (`mountPointOf`), an unmount confirmed by one; `powerOff` unmounts the deepest
+  first and stops at the first failure. Results: `drivesListedMsg` (`m.driveList`, numbered by `m.driveSeq`),
+  `driveMountedMsg`, `driveUnmountedMsg`, `drivePoweredOffMsg`, which reload the panes on the
+  mounts (`panesOnMounts`). The favorites' unmount (`unmountDriveCmd`) uses udisksctl for a
+  filesystem lsblk lists and `umount` otherwise, or when polkit refuses.
 - `mount.go` — `mountOf` returns a `mountKey`: the mount ID from `STATX_MNT_ID` (Linux 5.8),
   else `st_dev`, which cannot tell a bind mount of the same filesystem. Tests replace the
   `mountOf` variable to make a directory look like a mount point.

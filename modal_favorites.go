@@ -63,8 +63,8 @@ func (f favoritesModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 				return m.setFavorites(slices.DeleteFunc(slices.Clone(m.favorites), func(p string) bool { return p == path }))
 			}))
 		} else {
-			m.openModal(newConfirmModal(fmt.Sprintf("Unmount '%s'?", path), func(*model) tea.Cmd {
-				return unmountDriveCmd(path)
+			m.openModal(newConfirmModal(fmt.Sprintf("Unmount '%s'?", path), func(m *model) tea.Cmd {
+				return unmountDriveCmd(path, m.jobs)
 			}))
 		}
 	}

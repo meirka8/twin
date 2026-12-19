@@ -485,6 +485,29 @@ func (jm *jobManager) find(id int) *job {
 	return nil
 }
 
+// activePaths are the paths of every job not over, for drives.go to refuse an unmount
+// under one: each path, dest and from as given (cleaned), and, once worked out, as the
+// overlap rule resolved them (with their identity chains).
+func (jm *jobManager) activePaths() []jobPath {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	var paths []jobPath
+	for _, j := range jm.queue {
+		if !j.state.active() {
+			continue
+		}
+		for _, p := range slices.Concat(j.paths, []string{j.dest, j.from}) {
+			if filepath.IsAbs(p) {
+				paths = append(paths, jobPath{path: filepath.Clean(p)})
+			}
+		}
+		if j.isResolv {
+			paths = append(paths, j.resolved...)
+		}
+	}
+	return paths
+}
+
 // activeCount is how many jobs are not over: queued, held, running or paused.
 func (jm *jobManager) activeCount() int {
 	running, queued := jm.counts()

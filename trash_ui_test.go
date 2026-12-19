@@ -50,6 +50,8 @@ func TestMain(m *testing.M) {
 	// No test finds the tmux or zellij it may run in, let alone splits it: those that
 	// split give their model a probe of their own.
 	newMuxProbe = noMuxProbe
+	// No test runs lsblk, udisksctl or umount: those that list or unmount drives stub them.
+	runDriveTool = func(context.Context, []string) ([]byte, string, error) { return nil, "", exec.ErrNotFound }
 	code := m.Run()
 	_ = removeTree(data)
 	os.Exit(code)
