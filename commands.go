@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -259,19 +258,6 @@ func readLimited(ctx context.Context, r io.Reader, limit int) (_ []byte, more bo
 	return content, true, nil
 }
 
-type driveUnmountedMsg struct {
-	err       error
-	drivePath string
-}
-
-// apply rereads the drives after an unmount.
-func (msg driveUnmountedMsg) apply(m *model) tea.Cmd {
-	if msg.err != nil {
-		return m.reportError(msg.err)
-	}
-	return refreshDrivesCmd()
-}
-
 // drivesMsg is the list of drives from refreshDrivesCmd.
 type drivesMsg struct {
 	drives []string
@@ -293,19 +279,6 @@ func refreshDrivesCmd() tea.Cmd {
 	return func() tea.Msg {
 		drives, err := getMountedDrives()
 		return drivesMsg{drives: drives, err: err}
-	}
-}
-
-func unmountDriveCmd(path string) tea.Cmd {
-	return func() tea.Msg {
-		out, err := exec.Command("umount", path).CombinedOutput()
-		if err != nil {
-			if detail := strings.TrimSpace(string(out)); detail != "" {
-				err = errors.New(detail) // umount's own message names the reason
-			}
-			err = fmt.Errorf("unmount %s: %w", path, err)
-		}
-		return driveUnmountedMsg{err: err, drivePath: path}
 	}
 }
 

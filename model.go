@@ -218,6 +218,11 @@ type model struct {
 	statePath   string    // Where the state is saved; "" when it is not (tests)
 	startErr    error     // From reading the config and the state; Init reports it
 
+	// driveList is the block devices as lsblk last listed them (drives.go); read is false
+	// until the first listing.
+	driveList driveListing
+	driveSeq  int // Numbers the listings asked for; an older one is dropped
+
 	jobs *jobManager // Copies, moves, deletes and trashes, queued and running; see jobs.go
 	// What the job strip and the jobs panel show (see view_jobs.go): the jobs as Update last
 	// saw them, at jobsAt, and the finished jobs the strip shows for a moment (jobFlashes,

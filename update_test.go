@@ -780,7 +780,7 @@ func TestFavoritesDrives(t *testing.T) {
 
 	// An unmount rereads the drives: fewer now.
 	fakeMounts(t, "/mnt/drive00")
-	m = send(t, m, driveUnmountedMsg{drivePath: "/mnt/drive19"})
+	m = send(t, m, driveUnmountedMsg{mounts: []string{"/mnt/drive19"}})
 	if len(m.drives) != 1 {
 		t.Fatalf("drives not reread: %v", m.drives)
 	}
