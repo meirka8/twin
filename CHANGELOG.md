@@ -63,19 +63,13 @@ Phase 8, to be released as 1.0.0.
 - Every program Twin starts in a browsed folder (openers, the editor, the user menu, Ctrl+O,
   the splits and plugins) gets only the absolute entries of `PATH`, so a program planted in the
   folder, or `.` or an empty entry in `PATH`, cannot stand in for one.
-- For half a second after a plugin moved a cursor, a selection or a pane, Copy, Move, Trash,
-  Delete, Rename, Multi-Rename and Pack refuse and ask to press again, so a key pressed at that
-  instant does not act on what the plugin chose.
-
-### Security
-
-- Git runs with only the absolute entries of `PATH`, and is itself found through them: with a
+- Git also runs with only the absolute entries of `PATH`, and is itself found through them: with a
   relative entry such as `.`, the user's own git-lfs filter, which git runs through a shell in
-  the browsed repository, could start a `git-lfs` program the repository holds just by browsing
-  it (status and diff alike).
-- The half second after a plugin's reply moved the panes now also holds the user menu (opening
-  it and running an entry), every plugin action, Permissions and Owner, checked where each
-  chooses its work and not only by action name.
+  the browsed repository, could otherwise start a `git-lfs` program the repository holds.
+- For half a second after a plugin moved a cursor, a selection or a pane, Copy, Move, Trash,
+  Delete, Rename, Multi-Rename, Pack, Permissions, Owner, the user menu and every plugin action
+  refuse and ask to press again, so a key pressed at that instant does not act on what the
+  plugin chose.
 
 ## 0.9.0 - Virtual filesystems
 
