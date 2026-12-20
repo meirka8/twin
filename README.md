@@ -23,6 +23,28 @@ of `~/.ssh/config`; Alt+S connects a pane to a server over SFTP through your own
 can browse, view, copy both ways, make folders, rename and delete. See "Archives", "Pack",
 "Drive picker" and "SFTP" in the documentation.
 
+## Demos
+
+![The tour: two panes, navigation, quick view and the palette](docs/demo/tour.gif)
+
+Two panes, quick view and the command palette.
+
+![Copy with a conflict dialog](docs/demo/copy.gif)
+
+F5 copies to the other pane; a name that is taken opens the conflict dialog.
+
+![Previews](docs/demo/previews.gif)
+
+Source highlighted, Markdown rendered, a picture in half blocks and an archive listing.
+
+![The command line](docs/demo/cmdline.gif)
+
+`:` runs a line of your shell in the pane's folder, with path completion.
+
+![Archives](docs/demo/archives.gif)
+
+Enter on a zip opens it as a folder, and F5 copies out of it.
+
 ## Install
 
 Download an archive from the [releases page](https://github.com/meirka8/twin/releases) and put

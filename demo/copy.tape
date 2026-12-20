@@ -26,7 +26,7 @@ Type "report"
 Escape
 Insert
 Sleep 800ms
-F5
+Alt+c
 Sleep 2500ms
 Type "r"
 Sleep 1500ms
