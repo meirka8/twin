@@ -43,7 +43,7 @@ listing, one statx an entry, one owner lookup a uid, a 100k render under 3× a 1
 100k on-disk cases. `TWIN_XDEV_DIR=/dev/shm go test -run '^$' -bench FirstPaint100k -benchtime 10x .`
 gives the time of each stage (the goal: 100 ms on a desktop, warm).
 
-`fs_test.go` covers the filesystem helpers with `t.TempDir()`. `update_test.go` drives
+`fs_test.go` covers the filesystem helpers with `t.TempDir()`; `fs_list_test.go` the parallel listing (the same entries as the serial one, a swapped folder, the parallel natural sort, `hasTargets`, the key bar's height). `update_test.go` drives
 `Update` with key messages and runs the returned commands (see its `send` helper; `sendDropping` does the same but skips the messages a callback names), which is
 how to test anything that goes through the modal flow. A model from `newModel` has no config
 or state path, so tests never touch the real ones; tests of `initialModel` point `HOME` and
