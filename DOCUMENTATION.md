@@ -5,9 +5,14 @@ pick files in one pane and act on them towards the other. It is Linux-focused.
 
 ## Requirements
 
-- Linux. Mounted drives are read from `/proc/mounts`, and unmounting runs `umount`.
+- Linux. Mounted drives are read from `/proc/mounts`; the favorites list unmounts with
+  `udisksctl`, or `umount` for a mount that `/etc/fstab` lets users unmount.
 - Optional, for the [drive picker](#drive-picker): `lsblk` (util-linux) to list the drives and
   `udisksctl` (udisks2) to mount, unmount and power them off without root.
+- Optional, for 7-Zip archives: `7zz`, or `7z` / `7za` from p7zip (see [Archives](#archives)).
+  Zip and tar archives need nothing.
+- Optional, for [SFTP](#sftp): OpenSSH's `ssh` (or the program of `[ssh] program`), with the
+  `sftp` subsystem enabled on the server.
 - `xdg-open` to open files with their default application, and an editor to edit them: `$VISUAL`,
   `$EDITOR`, or `vi`.
 - Optional, for previews: `pdftotext` and `pdfinfo` (poppler) for a PDF's text, and `ffprobe`
@@ -696,6 +701,12 @@ whole batch without touching anything:
 Overwriting a directory merges into it: files inside it with the same names are overwritten
 without further questions, and files that exist only at the destination stay.
 
+**Other sources.** F5 copies out of an [archive](#archives) or an [SFTP](#sftp) pane into a local
+folder, and from a local pane into an SFTP pane. Move is refused to and from them (copy, then
+delete what you no longer need), nothing is copied into an archive (Pack makes a new one), and
+a copy between two remote panes is refused. These copies write only new names or what you chose
+to overwrite, and are not undone.
+
 **Copying** keeps permissions and modification times. Each file is written to a temporary
 `.twin-copy-*` file next to its destination and renamed into place only when complete, so every
 destination file ends as what was there before or as the whole new file, never half of one.
@@ -775,7 +786,9 @@ Known limits of the copy engine:
 
 ### Rename
 
-Shift+F6 or Alt+R renames the entry under the cursor in place, in its own folder. The prompt is
+Shift+F6 or Alt+R renames the entry under the cursor in place, in its own folder. On an
+[SFTP](#sftp) pane it renames one entry on the server, never over a name that is taken, and
+multi-rename is refused. The prompt is
 filled with the current name, with the cursor before the last dot, so typing replaces the name
 and keeps the extension; for a folder, and for a name like `.bashrc` whose only dot starts it, the
 cursor is at the end. Enter renames, Esc cancels. The rename is a [job](#jobs) and the cursor
@@ -923,7 +936,8 @@ Esc, Enter and `n` do).
 Shift+Delete (Shift+F8) always asks `Delete NAME? (y/n)`, or `Delete N items? (y/n)`. For a
 folder it asks `Delete folder NAME and everything in it?`, and for several items it says how
 many are folders. A symbolic link to a folder counts as a link: only the link is deleted. `y`
-deletes; `n` or Esc cancels. **This is permanent.** Directories are deleted
+deletes; `n` or Esc cancels. **This is permanent.** (An [SFTP](#sftp) pane has no trash, so F8 asks the same question and
+deletes for good too.) Directories are deleted
 with everything in them. A delete is a [job](#jobs), cancelled between entries. A symbolic link
 is removed itself, never what it points to, and a mount point is never entered: `NAME is a mount
 point; not deleted`, and what is mounted there stays. Each file that cannot be deleted is its own
@@ -1495,7 +1509,7 @@ not the protection (the argument passing is), and it cannot catch everything.
 Alt+N (F7) asks for a name in the status bar. Enter creates the folder in the active pane's
 directory and puts the cursor on it; Enter with no name, or Esc, cancels. A name that is `.`,
 `..` or contains a `/` is refused. A pane showing that directory in the other
-side reloads too. The name can be in any
+side reloads too. On an [SFTP](#sftp) pane it makes the folder on the server (not undone). The name can be in any
 script, and can be pasted with the terminal's paste (Ctrl+Shift+V in most terminals): a line
 break at the end of the paste is dropped, any other becomes a space. The usual editing keys work: ←/→, Home/End, Backspace/Delete, Ctrl+W (delete a word)
 and Ctrl+U (delete to the start).
@@ -1625,7 +1639,8 @@ with no shell, an empty environment, resource limits and its own process group, 
 after 3 seconds, when its output passes 1 MiB, or when you move on. `[preview] programs = false`
 never runs one.
 
-**Archives.** An archive is listed, never unpacked and never opened by another program. A zip is
+**Archives.** An archive is listed, never unpacked to disk and, but for a 7z, never opened by another
+program. A zip is
 read by its central directory only, so a zip bomb costs what its directory costs. A tar is read
 as a stream; a compressed tar is unpacked on the way up to 256 MiB or 2 seconds, and what was
 read by then is shown. At most 5,000 entries are listed, and the rest is counted. An entry whose
@@ -1688,7 +1703,7 @@ a visit. The list keeps its order while it is open.
 | --- | --- |
 | `↑` `↓` or `k` `j`, `Home` `End` | Move |
 | `Enter` | Open in the active pane |
-| `d` or `Delete` | On a favorite: remove it from the list. On a drive: unmount it with `umount`. Both ask `y`/`n` in the status bar first, with the list still showing; `n` or Esc returns to the list. On a Recent entry: forget it, without asking |
+| `d` or `Delete` | On a favorite: remove it from the list. On a drive: unmount it (with `udisksctl`, else `umount`; not while a job works on it). Both ask `y`/`n` in the status bar first, with the list still showing; `n` or Esc returns to the list. On a Recent entry: forget it, without asking |
 | `Esc`, `q`, `Alt+F` or `Ctrl+\` | Close |
 
 A forgotten directory stays out of Recent, also against saves from another Twin, until you visit
@@ -2365,9 +2380,17 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - A pane's directory history is not saved; only the visit counts behind Recent are.
 - A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
   starts from `[panes]`.
-- SFTP panes are not watched (press Ctrl+R) and have no git status or folder sizes; files are
-  never moved to or from them, and a server's writes go by path, with no file identity to
-  compare (see [SFTP](#sftp)).
+- SFTP panes are not watched (press Ctrl+R) and have no git status or folder sizes. The checks
+  right before an operation go by the remote path and what was listed (type, permission bits,
+  owner, size, time), and a folder on the way can be swapped for a symlink in the instant
+  between the last look and the call, which a client cannot close: so delete, rename and
+  copying in are refused where other users can change a folder on the way (see
+  [SFTP](#sftp)). Root, and another session of the same user, are not guarded against.
+- A server has no trash and no undo: a remote delete is permanent, and a copy into, a new
+  folder or a rename on a server is not undone by Ctrl+Z. Move to or from an SFTP pane or an
+  archive, permissions, links, multi-rename, edit and opening with a program are refused there.
+- Archives are read-only and Pack only makes new ones. 7-Zip archives are read through the
+  7-Zip program; p7zip 16.02 has not been tested.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
   `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the
@@ -2388,10 +2411,10 @@ renders it. Anything that touches the disk runs in a command off the UI thread a
 with a message, so the interface does not freeze.
 
 Each pane shows a directory of a *source* and reads its entries and files only through it. The
-local filesystem, the trash and the results of a [find](#find-files) are sources, and so are
-archives and SFTP servers. Copying, moving, deleting, creating folders and opening files with
-other programs are kept to the local filesystem, but for an SFTP server's copies in, folders,
-renames and deletes (see [SFTP](#sftp)).
+local filesystem, the trash, the results of a [find](#find-files), [archives](#archives) and
+[SFTP](#sftp) hosts are sources. Changing files and opening them with other programs are kept
+to the local filesystem, except copying out of an archive or a server, and, on a server,
+copying in, new folders, rename and delete.
 
 Dialogs are modals on a stack: the one on top gets every key press and paste until it closes,
 so nothing reaches the panes or the dialog below it. A modal draws either a line in the status

@@ -16,6 +16,13 @@ shell and back. `eval "$(twin --shell-init bash)"` (also zsh and fish) gives a `
 that leaves your shell in the folder Twin ended in, and inside tmux or zellij the shell and the
 editor can open in a new pane. See "Command line" in the documentation.
 
+Enter on a zip, a tar or (with 7-Zip installed) a 7z enters it as a folder, and F5 copies out of
+it; Alt+F5 packs the selection into a new zip, tar.gz, tar.zst or tar. Alt+F1 and Alt+F2 open a
+drive picker that mounts, unmounts and powers off drives through `udisksctl`, and lists the hosts
+of `~/.ssh/config`; Alt+S connects a pane to a server over SFTP through your own `ssh`, where you
+can browse, view, copy both ways, make folders, rename and delete. See "Archives", "Pack",
+"Drive picker" and "SFTP" in the documentation.
+
 ## Running the Application
 
 Since the code is split into multiple files, you need to run the package, not just `main.go`.

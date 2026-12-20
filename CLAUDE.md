@@ -323,14 +323,15 @@ responsibility rather than by feature:
   picks the style as ls does (link, directory bits, setuid/setgid/execute, suffix, `fi`) and
   says whether LS_COLORS has one. `lsFallThrough` lists the types that, empty or `0`, fall
   through to the next rule.
-- `source.go` — the `Source` interface (`List`, `Parent`, `Open`) and `localFS`, the only
-  implementation so far. A pane reads only through its source, so archives, SFTP or search
-  results can plug in later. `List` may return entries together with an error (some could
+- `source.go` — the `Source` interface (`List`, `Parent`, `Open`) and `localFS`; the other
+  implementations are the trash, search results, archives and SFTP. A pane reads only through
+  its source. `List` may return entries together with an error (some could
   not be read): the pane shows them and reports it; no entries means the directory was not read.
   An error wrapped in `listNote` is one the listing stands with, even with no entries.
   Optional interfaces: `statSource` (the time of `..`), `dirIdentifier` (`DirID`, to
   recognise a directory under another path), `folderHeadSource` (`FolderHeads`, the branches
-  of folder_branches.go), `contextOpener` (`OpenContext`; `openIn(ctx, src, path)` uses it,
+  of folder_branches.go), `realDirSource` (`RealDir`, the folder a path leads to: SFTP; the
+  pane records it as `pane.realDir`, set by `listReal` in the listing), `contextOpener` (`OpenContext`; `openIn(ctx, src, path)` uses it,
   as the import engine, the previews and the spill do) and `spaceReporter` (`FreeSpace`, for the header;
   `localFS` uses `diskFree`, which tests stub). Everything that changes files or hands them to another program
   (copy, move, delete, mkdir, xdg-open, favorites) runs only on `localFS`, so a path of another
