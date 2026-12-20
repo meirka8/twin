@@ -191,7 +191,9 @@ func TestReadDirectoryParallelSkipsVanished(t *testing.T) {
 	}
 	defer unix.Close(fd)
 	oldMin, oldWorkers, oldChunk := listParallelMin, listWorkers, listChunkSize
-	listParallelMin, listWorkers, listChunkSize = 1, 4, 3
+	// One part bigger than the folder: nothing reaches a worker before finish, so the
+	// removals below happen between getdents and every statx, as the test means.
+	listParallelMin, listWorkers, listChunkSize = 1, 4, 1000
 	defer func() { listParallelMin, listWorkers, listChunkSize = oldMin, oldWorkers, oldChunk }()
 	l := &dirLister{dirfd: fd, prefix: dir + "/"}
 	if err := l.read(); err != nil {
