@@ -256,7 +256,7 @@ action as in the last column.
 | | | Select the files shown with the extension of the file under the cursor | `select_extension` |
 | | | Select the entries shown whose names the other pane has too | `select_same` |
 | `Shift+F2` | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
-| | | Show a remote folder over SFTP in the active pane: type [user@]host[:port][/path]; ssh does the login (your ~/.ssh/config, agent and keys), and asks in the terminal when it needs to. Files there can be viewed and copied out; Esc at / comes back | `sftp_connect` |
+| `Alt+S` | | Show a remote folder over SFTP in the active pane: type [user@]host[:port][/path] or pick a recent target or a host of ~/.ssh/config; ssh does the login (your config, agent and keys), and Ctrl+T logs in in the terminal when it needs to ask. Files there can be viewed, copied both ways, renamed and deleted for good; Esc at / comes back | `sftp_connect` |
 | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
 | | `F2` | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
 | `Ctrl+O` | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
@@ -1701,7 +1701,7 @@ drives and the hosts are read again each time the picker opens.
 | Key | Action |
 | --- | --- |
 | `↑` `↓`, `PgUp` `PgDn`, `Home` `End` | Move |
-| `Enter` | On a mounted filesystem: go there. On one that is not mounted: mount it with `udisksctl`, then go there. On a host: connecting comes with SFTP, in a later version |
+| `Enter` | On a mounted filesystem: go there. On one that is not mounted: mount it with `udisksctl`, then go there. On a host: connect the pane to it over [SFTP](#sftp), on your remote home |
 | `u` | Unmount the filesystem, without asking |
 | `p` | Power off the filesystem's disk, after a `y`/`n` question that names it; its mounted filesystems are unmounted first |
 | `r` | Read the drives and hosts again |
@@ -1777,12 +1777,30 @@ refused (Enter goes to it).
 
 ### SFTP
 
-The palette's **SFTP Connect**, or Enter on a host of the drive picker (Alt+F1, Alt+F2: the
-hosts of your `~/.ssh/config`, connected by the name written there), shows a remote folder in
-the pane. Type
+**SFTP Connect** (Alt+S, or the palette), or Enter on a host of the drive picker
+(Alt+F1, Alt+F2: the hosts of your `~/.ssh/config`, connected by the name written there), shows
+a remote folder in the active pane. In the Connect dialog, type
 `[user@]host[:port][/path]`: `box`, `me@box:2222/srv/www`, `box:/srv` or `box:docs` (relative
 to your remote home), an address in brackets (`[::1]:22/tmp`). Without a path the pane opens
-on your remote home. The header shows the host before the path, the remote home as `~`
+on your remote home. The line under the field says what Enter connects to, or why it cannot.
+
+Under the field the dialog lists the recent targets, newest first, then the hosts of
+`~/.ssh/config` with their user, host name and port when the config sets them, both narrowed
+down by a fuzzy match of what you type. A host is connected by its name, and ssh reads the
+config for the rest.
+
+| Key | Action |
+| --- | --- |
+| `↓` `↑`, `PgDn` `PgUp` | Pick an entry of the list; `↑` from the first goes back to the field, and so does typing |
+| `Enter`, or a double click | Connect what is typed, or the entry picked. The dialog says `Connecting to …` and closes once the pane is connected; a failure is shown in the dialog (and kept in the error log). Esc meanwhile closes the dialog, and the pane still goes there |
+| `Ctrl+T` | Log in in the terminal first (as `Log in in the terminal?` below does), for a host that asks for a password, a passphrase or a host key |
+| `Tab` | Put the entry picked in the field, to add a path; else complete the host name typed from `~/.ssh/config`'s hosts |
+| `Delete` | On a recent target: forget it (in the field it deletes, as usual) |
+| `Esc`, or Alt+S | Close |
+
+A paste of more than one line, or of characters that cannot be shown, is refused, and the
+dialog says so. The last 10 targets connected (from the dialog, the drive picker or a reconnect) are kept in
+[`state.json`](#state): host, user, port and the folder the pane opened on, never a password. The header shows the host before the path, the remote home as `~`
 (`box:~/docs`), and the free space when the server reports it. Esc, Backspace or `..` at `/`
 come back to the local folder the pane was on.
 
@@ -2199,7 +2217,12 @@ Twin remembers some things between sessions in `$XDG_STATE_HOME/twin/state.json`
   list of tabs and the one shown. A tab has a `dir` and, all optional, `sort`, `reverse`,
   `dirs_first`, `natural` and `filter`. A tab saves only the parts of its order that differ from
   `[panes]`; the rest follows the config, also when the config changes between sessions. Tabs on
-  something other than the local filesystem are not saved.
+  something other than the local filesystem are not saved;
+- the last 10 [SFTP](#sftp) targets connected, newest first, when a connection is made or one
+  is forgotten (`remotes`: `host`, and when given `user`, `port` and the absolute `path` the pane
+  opened on). Only these strings are kept, never a password. When Twin starts, an entry that is
+  not a target ssh can be given, or whose path is not a clean absolute path, is left out. Two
+  Twins keep each other's targets, and a target forgotten stays forgotten.
 
 When Twin starts, a tab whose directory is gone is left out. If it starts outside the directory
 of the first saved left tab, a new first tab opens on the working directory and the saved tabs

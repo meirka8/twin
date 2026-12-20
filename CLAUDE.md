@@ -569,11 +569,11 @@ responsibility rather than by feature:
   by the import engine and `previewRequest.open`, so a job's or a preview's cancel ends a read
   under way) and checks regular before and after (`sftpFile` reads at most `sftpReadMax` per
   call). The
-  model: `m.connectSFTP(paneID, target, dir)` (shares an adopted connection, else
-  `sftpConnectedMsg`, which adopts it and loads the pane); `offerSFTPLogin` opens an
+  model: `m.connectSFTP(paneID, target, dir)` (`m.startSFTP` also says whether it connects; shares an adopted connection, else
+  `sftpConnectedMsg`, which adopts it, records the target with `m.rememberRemote` and loads the pane); `offerSFTPLogin` opens an
   `sftpLoginOffer` (a `confirmModal` per target, `openBelow`) for `connectInTerminal` on
-  `errSSHNeedsTerminal`, from a connect or from `directoryLoadedMsg` of an `*sftpSource`; `openSFTPConnect` is the palette's
-  `sftp_connect` prompt; `syncConns` (after every message, in `Update`) closes connections no
+  `errSSHNeedsTerminal`, from a connect or from `directoryLoadedMsg` of an `*sftpSource`; the dialog that connects is
+  `modal_connect.go`; `syncConns` (after every message, in `Update`) closes connections no
   pane, tab (or archive entered from it: `enteredFrom`), pending listing, plan (`m.planning`, set by `transfer`, cleared by
   `transferPlannedMsg`), conflict dialog or job (`jobSpec.sources`, `jobManager.holds`) holds. The header
   draws `label:` and the path with the remote home as `~` (`pane.breadcrumb`). A reload that fails
@@ -846,7 +846,29 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   refusal (`driveTerminalArgv`) into a question to run udisksctl through `runInTerminal`, over the
   picker when it is on top, else `openBelow`; it runs with `runOptions.relist`, and
   `programExitedMsg.relist` reads the drives again. Enter on a host calls `m.connectHost(paneID, host)`, which
-  connects the pane with `m.connectSFTP` (target `sshTarget{host: Name}`, the remote home). `driveGlyphs` has the Unicode and ASCII marks.
+  connects the pane through `m.dialSFTP` (`modal_connect.go`; target `hostTarget(h)`, the remote home). `driveGlyphs` has the Unicode and ASCII marks.
+- `modal_connect.go` — the Connect dialog (`sftp_connect`, Alt+S; the header comment has the
+  rules): `connectModal`, a `paneView` in the active pane's place (`pickerBox`), opened by
+  `m.openConnect`, which rereads the ssh hosts. A `textinput` read live by `parseSSHTarget` (the
+  line under it: `note`, "Connecting to …", else `preview`), then `connectChoices(query)`: the
+  recent targets, then `m.sshHosts`, each narrowed by `sahilm/fuzzy` (`fuzzyChoices`); `cursor`
+  -1 is the field. Enter (`connect`) and Ctrl+T (`connectInTerminal`); Tab (`complete`); Delete
+  forgets a recent target. `m.dialSFTP(paneID, t, dir)` is the one connect path of the dialog and
+  the drive picker: `m.startSFTP` (`connectSFTP` saying whether it makes a new connection), and
+  only then its result wrapped in a `connectReplyMsg` numbered by `m.dialSeq`, which closes the
+  dialog whose `dial` it is once connected or for the login offer, and makes any other failure
+  its `note` (also logged with `logNotice`, no toast; `sftpConnectedMsg.release` lets go of the
+  connection, as `apply` does); a reply for another dial applies as without the dialog.
+  A paste of several lines, and text that would not draw as itself (`drawsAsItself`), is
+  refused, as the field draws its value raw. Recent targets: `m.remotes` (`[]savedRemote`: host,
+  user, port, absolute path, never a password), at most `recentRemotesMax`, newest first;
+  `validRemotes` checks them on load, `withRemote` / `withoutRemote` change them. `m.remoteSaves`
+  is the session's changes (`mine`, `forgotten`); `rememberRemote` (from `sftpConnectedMsg.apply`)
+  and `forgetRemote` save through `saveRemotes`: `mergeState` replaying them (`onto`) on the
+  file's list, numbered by `nextSave` with their own record `remoteWrites` (an older one is left
+  out, so a forget wins; updateState's numbering is not touched, so favorites saves are never
+  dropped for it); `remotesSavedMsg` takes the file's list back from the last save asked for
+  only, and `saveOnExit` calls `remotesUnsaved`. `targetText` writes a target as the field reads it.
 - `mount.go` — `mountOf` returns a `mountKey`: the mount ID from `STATX_MNT_ID` (Linux 5.8),
   else `st_dev`, which cannot tell a bind mount of the same filesystem. Tests replace the
   `mountOf` variable to make a directory look like a mount point.
@@ -921,7 +943,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   is `[archives]` (`enter`, `enterOn()`: nil is true; a bool has nothing to check). A new setting is a field of `config`, added
   with the feature it sets.
 - `state.go` — `state.json` at `$XDG_STATE_HOME/twin/` (`statePath`): the favorites (nil means
-  never saved, so the defaults) and the right pane's directory. Every save goes through
+  never saved, so the defaults), the right pane's directory and the recent SFTP targets
+  (`Remotes`, see `modal_connect.go`; `initialModel` loads them through `validRemotes`). Every save goes through
   `updateState`, which reads the file, changes only this session's part and writes it back
   through a temporary file. So two Twins keep each other's changes, and an unreadable file is
   never written over. Saves are numbered (`nextSave`) and an older one is dropped, since

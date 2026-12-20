@@ -33,6 +33,9 @@ type state struct {
 	// side's tab shown, for an older Twin. Like RightDir, the last Twin to quit writes them:
 	// between two Twins, the last writer wins.
 	Tabs *savedTabs `json:"tabs,omitempty"`
+	// Remotes are the SFTP targets last connected to, newest first (see modal_connect.go):
+	// host, user, port and folder, checked on load. Saves change them through mergeState.
+	Remotes []savedRemote `json:"remotes,omitempty"`
 }
 
 // statePath returns $XDG_STATE_HOME/twin/state.json, or ~/.local/state/twin/state.json.
@@ -281,6 +284,7 @@ func saveOnExit(final tea.Model) error {
 		for dir := range m.frecency.forgotten {
 			delete(st.Frecency, dir)
 		}
+		m.remotesUnsaved(st)
 	})
 }
 

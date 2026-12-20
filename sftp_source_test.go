@@ -730,22 +730,6 @@ func TestSFTPDownloadFailsHalfwayAndCancels(t *testing.T) {
 	}
 }
 
-// The palette's SFTP Connect asks for the target and connects the active pane.
-func TestSFTPConnectPrompt(t *testing.T) {
-	m, root, _, _ := sftpModel(t, "")
-	mkdirs(t, root, "srv/www")
-	m.openSFTPConnect()
-	m = typeText(t, m, "fakehost/srv/www")
-	m = send(t, m, press(tea.KeyEnter))
-	if !isSFTP(m.leftPane.source) || m.leftPane.path != "/srv/www" || top(m) != nil {
-		t.Fatalf("pane on %T at %q, %T on top, log %+v", m.leftPane.source, m.leftPane.path, top(m), m.errLog)
-	}
-	m.openSFTPConnect()
-	m = typeText(t, m, "-oProxyCommand=x")
-	m = send(t, m, press(tea.KeyEnter))
-	assertLog(t, m, "is not a host ssh can be given")
-}
-
 // A listing counts only its own bytes: one made while a download runs on the same
 // connection is whole, however much the download brings.
 func TestSFTPListingDuringADownload(t *testing.T) {

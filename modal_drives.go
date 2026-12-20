@@ -31,7 +31,7 @@ import (
 //     agent can ask for a password (offerDriveTerminal); the drives are read again after.
 //   - Without lsblk the picker lists the mounted drives of /proc/mounts (getMountedDrives),
 //     which Enter goes to and u unmounts as the favorites do.
-//   - Enter on a host is connectHost, the hook of the SFTP step.
+//   - Enter on a host is connectHost: dialSFTP, as the Connect dialog (modal_connect.go).
 //   - Everything from lsblk, the mounts and the ssh config is drawn through safeText.
 
 // drivesModal is the drive picker for the pane paneID, on side side.
@@ -276,11 +276,12 @@ func (d drivesModal) pageRows(m *model) int {
 // to h over SFTP, on the remote home, or why not. ssh gets the name as written on the Host
 // line and reads its config for the rest (HostName, User, Port).
 func (m *model) connectHost(paneID int, h sshHost) (tea.Cmd, error) {
-	t := sshTarget{host: h.Name}
+	t := hostTarget(h)
 	if err := t.check(); err != nil {
 		return nil, err
 	}
-	return m.connectSFTP(paneID, t, ""), nil
+	cmd, _ := m.dialSFTP(paneID, t, "") // As the Connect dialog connects; no dialog waits for it
+	return cmd, nil
 }
 
 // enter goes to the entry: a mount point, a filesystem to mount first, a host.

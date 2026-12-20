@@ -412,6 +412,14 @@ func TestGolden(t *testing.T) {
 			pickerHome(t, "")
 			return m
 		}},
+		// The Connect dialog (Alt+S): the field and what it connects to, the recent targets,
+		// the config's hosts narrowed down by what is typed, a pick; narrow and tiny.
+		{name: "connect", width: 80, height: 24, keys: []tea.Msg{alt('s')}, setup: connectFixture},
+		{name: "connect_typed", width: 80, height: 24, keys: []tea.Msg{alt('s'), key('w'), key('e')}, setup: connectFixture},
+		{name: "connect_picked", width: 100, height: 20, keys: []tea.Msg{alt('s'), press(tea.KeyDown)}, setup: connectFixture},
+		{name: "connect_note", width: 80, height: 16, keys: []tea.Msg{alt('s'), key('@'), press(tea.KeyEnter)}, setup: connectFixture},
+		{name: "connect_narrow", width: 40, height: 12, keys: []tea.Msg{alt('s')}, setup: connectFixture},
+		{name: "connect_tiny_20x5", width: 20, height: 5, keys: []tea.Msg{alt('s')}, setup: connectFixture},
 		{name: "error_log", width: 80, height: 24, setup: func(t *testing.T, m model) model {
 			m = cursorTo(t, m, "locked")
 			m = send(t, m, press(tea.KeyEnter)) // Cannot be listed: an error
@@ -914,6 +922,13 @@ func TestGoldenFolderBranchesANSI(t *testing.T) {
 	m := withBranches(t, goldenModel(t, 80, 12, branchesFS(), "/code", "/elsewhere"))
 	m = cursorTo(t, m, "twin")
 	golden.RequireEqual(t, m.render()+"\n")
+}
+
+// connectFixture has two recent targets and three ssh hosts, one with every setting.
+func connectFixture(t *testing.T, m model) model {
+	pickerHome(t, "Host web\n  HostName web.example.org\n  User deploy\n  Port 2222\nHost nas\nHost westbox\n  HostName 10.0.0.7\n")
+	m.remotes = []savedRemote{{Host: "web", Path: "/srv/www"}, {Host: "build.example.org", User: "ci", Port: 2200}}
+	return m
 }
 
 // drivePickerFixture lists lsblkNew's drives and two ssh hosts, one with every setting.
