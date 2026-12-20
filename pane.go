@@ -162,6 +162,9 @@ type directoryLoadedMsg struct {
 	histMove  bool
 	histIndex int
 	histGone  []string
+	// byPlugin: the listing is a plugin's goto, which installs only under its rules (see
+	// pluginGoto in plugin_reply.go).
+	byPlugin *pluginGoto
 }
 
 // apply installs the listing in its pane if it is the last one the pane asked for, or a
@@ -174,6 +177,9 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 		// Connecting again needs a login (the control master went): offer it, not an error.
 		m.offerSFTPLogin(msg.paneID, s.conn.target, msg.requested, msg.err)
 		errs = nil
+	}
+	if held, note := m.heldGoto(msg); held {
+		return m.notify(note) // Nothing moves: see pluginGoto
 	}
 	var cmds []tea.Cmd
 	installed := false
@@ -204,6 +210,9 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 		if shown {
 			cmds = append(cmds, m.recordVisit(p, msg, from, dir, focus, first))
 			p.shownSeq = msg.seq
+			if msg.byPlugin != nil {
+				m.pluginMoved = m.keyClock() // See pluginGuarded
+			}
 		}
 		if !shown && latest && shownTab && p.stale {
 			// The listing showTab left to come failed: read where the tab is, or above it

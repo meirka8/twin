@@ -565,15 +565,17 @@ responsibility rather than by feature:
 - `modal_menu.go` — `menuModal`, the F2 list of the entries that apply, a `paneView`.
 - `plugin.go` — plugins (the header comment has the rules): `pluginEntry` is a `[[plugin]]` entry
   (`name`, `title`, `help`, `program` argv, `when` as the menu's through `checkWhen`, `timeout`
-  seconds 1–120, `sources` "local"/"any"), checked by `checkPlugins` (errors read `plugin[N]`;
+  seconds 1–120, `sources` "local"/"any", `terminal`: no `timeout` with it), checked by `checkPlugins` (errors read `plugin[N]`;
   title, help and when must be `pluginText`: no control, Cf or unsafe character).
   `pluginActions` makes each the action `plugin.NAME` (`pluginPrefix`, group `groupPlugins`, keys only
   from `[keys]`; `config.actions()` appends them to `defaultActions()` as its base list, an unknown
   `plugin.*` name is an error, and `dottedKeys` explains an unquoted `plugin.NAME` that TOML read as a
   table), enabled by `pluginApplies` with `pluginNeeds`. The palette, help and key bar draw titles and
   help through `safeText`. `m.runPlugin` refuses a pane `pluginPaneOf` cannot describe and a lost
-  selection (either pane), and builds the `pluginRun` (request, folder, the entries to re-check) in
-  Update; `pluginJob` (`jobPlugin`, "plugin", no paths, `dest` the folder) runs `runPluginProgram`:
+  selection (either pane), and builds the `pluginRun` (request, folder, the entries to re-check,
+  `targets`: the two panes as `pluginTarget`s) in Update; a terminal plugin goes to
+  `pluginTerminalCmd`, else `pluginJob` (`jobPlugin`, "plugin", no paths, `dest` the folder) runs `runPluginProgram`:
+  `preparePlugin` (shared with terminal plugins: `pluginPrepared` dir, prog, body) does
   `unchanged` / `checkResult` of each entry, `openRunDir`, real_dir by `pluginFolderPath` of the
   opened folder (the other pane's opened against its `dirID`; "" for " (deleted)"),
   `openPluginProgram` (`pluginLookPath`, `O_PATH` following symlinks, `checkPluginProgram`: regular,
@@ -585,7 +587,10 @@ responsibility rather than by feature:
   `WNOWAIT`) and the group is killed before `cmd.Wait` reaps it; `exec.ErrWaitDelay` (a program that
   left the group holds the output) has its own message. A cancel is `cancelLine`. stderr is kept by a
   `tailBuffer` and added by `withStderr` on failure. `pluginRequestMax` (8 MiB) is a variable.
-  `pluginDoneMsg` shows the notice (`m.notify`) and reports the error. Non-local panes run in
+  `replied` turns a reply into the `pluginDoneMsg` (notice, error lines, the refused fields' lines,
+  `moves`), whose `apply` runs `m.applyMoves`, shows the notice and its notes (`m.notify`) and
+  reports the error; `ran` (a terminal plugin) also rereads both panes. `pluginEnv` drops an
+  inherited `TWIN_REQUEST_FD` / `TWIN_REPLY_FD`. Non-local panes run in
   `pane.backDir()`. Twin never does a file operation on a plugin's say. Tests run the test binary as
   the plugin (`fakePlugin`, `TWIN_FAKE_PLUGIN` in `TestMain`, `plugin_test.go`).
 - `plugin_contract.go` — the JSON contract (`pluginAPIVersion` 1, frozen; the header comment has
@@ -597,6 +602,47 @@ responsibility rather than by feature:
   `pluginLocationOf`, `pluginPaneOf` (pure), `checkUTF8` (a name that is not UTF-8 refuses the run),
   `parseReply` (one object, `version` required, unknown fields ignored, `notice` and `error` cut by
   `pluginReplyLines` / `pluginReplyRunes`; empty output is no reply). Size, mode, mtime are lstat's.
+  The reply's moves, additive fields of v1, kept as `json.RawMessage` and read by `replyField` in
+  `moves` (a wrong JSON type is that field's refusal, `replyTypeError`, not the reply's): `focus`
+  (`replyFocus`), `select` (`replySelect`, mode set/add), `goto` (`replyGoto`, absolute local path,
+  optional `name`), each a `replyList` (an object or a list), and `reload` (active/other/both);
+  `pluginReply.moves(other)` is the pure check
+  giving `pluginMoves` (a `paneMoves` per request pane, `replyActive` / `replyOther`) and an error
+  per refused field (`replyPane`: "other" only when sent; at most one per pane; a goto refuses
+  focus/select of its pane and drops its reload; `checkReplyName`: `checkFileName` and no U+FFFD).
+- `plugin_reply.go` — the moves applied (the header comment has the rules): `pluginTarget` (pane id,
+  source, folder, `dirID`, `sent`, and what the next key acts on: `cursor`, `selected`, `lost`;
+  `targetOf`) and `stillOn` (same source, path and folder identity), `m.shownPane(id)` (a hidden tab
+  is gone), `m.holdsFocus` (a focus or select is held to more: dropped with a modal open, a quick
+  search, or the cursor or selection changed since the request; reload still applies),
+  `m.applyMoves` (stale: `logNotice`; `gotoMove` through `loadDirectoryCmd(localFS{}, …)`, dropped
+  with a note while a modal is open or the pane has a quick search; its listing carries a
+  `pluginGoto` in `directoryLoadedMsg.byPlugin`, and `m.heldGoto` checks the same again, plus the
+  pane's `loadSeq` and `stillOn`, when it lands). A focus, select or goto that applies sets
+  `m.pluginMoved` (by `keyClock`); for `pluginMoveGuard` (0.5 s) `action.do` refuses the
+  `pluginGuarded` actions (copy, move, trash, trash_ask, delete_permanently, rename,
+  multi_rename, pack) with "press again" (`pluginJustMoved`). After a
+  terminal plugin `m.startMoves` asks for the gotos, then lists the other shown panes in one command,
+  `pluginRelistedMsg`, whose `apply` installs the listings and then does the focus and select and
+  the notice. `pane.namedEntry` (exact name among `files`: twice, hidden, missing), `focusNamed`,
+  `selectNamed` (a new map; a `set` that picks clears `selectionLost`, an `add` never does, a set to
+  nothing over a selection sets it).
+- `plugin_terminal.go` — terminal plugins (`terminal = true`; the header comment has the rules):
+  `pluginTerminalCmd` runs `preparePlugin` in a command, then `execPlugin` (tea.Exec; tests stub it,
+  and the default panics in tests) runs a `pluginExec` (a `tea.ExecCommand`): the request in a sealed
+  memfd on fd 3 (`requestFile`, else `unnamedFile`), the reply pipe's write end on fd 4, read as it
+  comes into a `cappedBuffer` (`pluginOutputLimit`, then the group is killed; `endReply` waits
+  `pluginWaitDelay` for its end, `held`: an error, the reply not applied), the program as `/proc/self/fd/5`; stdio the terminal;
+  its own process group, the foreground one when Twin's is (`foregroundTTY`; `Foreground`, `Ctty` the
+  terminal's descriptor in Twin, since the child sets it before moving its descriptors; `giveBack`
+  deferred before `Start`, so a failed exec gives the terminal back, and its error is Run's when
+  the program succeeded),
+  RLIMIT_CORE 0 only, no timeout; `waitExitStopped` (WNOWAIT, a stop is taken and the group
+  continued, past `pluginStopsMax` killed), the group killed before the reap, `takeTerminal`
+  (TIOCSPGRP with SIGTTOU blocked on a locked thread); `pluginFlush` (flushInput) after. `done`
+  makes the `pluginDoneMsg` with `ran`. Tests: `stubTerminal`, the fake's `term*` modes, and a
+  real pseudo-terminal session (`termhost`, `TestTerminalPluginTakesTheTerminal`: stdin
+  /dev/null, the terminal on another descriptor, a plugin whose exec fails, then one that runs).
 - `find.go` — Find files (the header comment has the rules). `findSpec` is what to look for
   (`compile` gives a `findMatch`); `runFind` runs `fd`/`fdfind` (names) or `rg` (content) when
   `lookTool` finds them, else `walkFind`, a walk on the `fdwalk.go` helpers. Programs start through

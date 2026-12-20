@@ -23,6 +23,10 @@ func init() {
 	execProcess = func(c *exec.Cmd, _ tea.ExecCallback) tea.Cmd {
 		panic("tests never take over the terminal: " + c.String())
 	}
+	execPlugin = func(tea.ExecCommand, tea.ExecCallback) tea.Cmd {
+		panic("tests never take over the terminal for a plugin")
+	}
+	pluginFlush = func(io.Reader) {}                   // Never the terminal the tests run in
 	mountsFile = os.DevNull                            // No drives, unless a test writes its own list (fakeMounts)
 	writeClipboard = func(string) error { return nil } // Never the user's clipboard
 	// The same owner and free space on every machine, for the status bar and the headers.

@@ -33,6 +33,9 @@ func (a action) do(m *model) tea.Cmd {
 	if !a.available(m) {
 		return nil
 	}
+	if pluginGuarded[a.name] && m.pluginJustMoved() {
+		return m.notify("A plugin just changed the panes; press again")
+	}
 	m.activePane().endTyping() // An action ends the quick search, so it never outlives its entry
 	return a.run(m)
 }
