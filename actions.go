@@ -94,9 +94,11 @@ func defaultActions() []action {
 		{name: drivesRightAction, title: "Right Drives", help: "Drive picker for the right pane, as Left Drives (Alt+F2 may be taken by the desktop: use the palette)", group: groupPlaces, keys: []string{"alt+f2"}, run: func(m *model) tea.Cmd { return m.openDrives(sideRight) }},
 		{name: "add_favorite", title: "Add Fav", help: "Add a directory to the favorites", group: groupPlaces, keys: []string{"alt+a"}, run: (*model).addFavorite},
 		{name: "sync_panes", title: "Sync Panes", help: "Sync panes: open the active pane's directory in the other pane", group: groupPanes, keys: []string{"alt+i"}, run: (*model).syncPanes},
+		{name: "swap_panes", title: "Swap Panes", help: "Swap the two panes, each side's tabs with them; the keyboard stays with the pane it was on", group: groupPanes, run: (*model).swapPanes},
 		{name: "open_in_other", title: "Open in Other", help: "Open the directory under the cursor in the other pane", group: groupPanes, keys: []string{"alt+o"}, enabled: onDirectory, needs: "a directory under the cursor", run: (*model).openInOther},
 		{name: "back", title: "Back", help: "Go back to the directory the active pane was in before", group: groupPanes, keys: []string{"alt+left", "alt+y"}, enabled: canGoBack, needs: "an earlier directory in the pane's history", run: (*model).goBack},
 		{name: "forward", title: "Forward", help: "Go forward again, after Back", group: groupPanes, keys: []string{"alt+right", "alt+u"}, enabled: canGoForward, needs: "a later directory in the pane's history", run: (*model).goForward},
+		{name: "parent", title: "Parent", help: "Go to the parent folder, as Enter on \"..\" does; at the top of the trash, search results, an archive or an SFTP pane, leave it", group: groupPanes, enabled: hasParent, needs: "a parent folder", run: (*model).goParent},
 		{name: "history", title: "History", help: "The active pane's directory history, newest first: go to any of them", group: groupPanes, keys: []string{"alt+h"}, enabled: hasHistory, needs: "a directory in the pane's history", run: (*model).openHistory},
 		{name: "new_tab", title: "New Tab", help: "Open a new tab in the active pane, on its directory", group: groupPanes, keys: []string{"ctrl+t"}, run: (*model).newTab},
 		{name: "close_tab", title: "Close Tab", help: "Close the active pane's tab and show the next one; the last tab stays", group: groupPanes, keys: []string{"ctrl+w"}, enabled: hasTabs, needs: "two or more tabs in the active pane", run: (*model).closeTab},
@@ -114,6 +116,7 @@ func defaultActions() []action {
 		{name: "sort_size", title: "Sort by Size", help: "Sort the active pane by size, biggest first; again to reverse", group: groupPanes, keys: []string{"ctrl+f6"}, run: sortAction(sortSize)},
 		{name: "toggle_hidden", title: "Hidden Files", help: "Show or hide the hidden files (dotfiles) in the active pane", group: groupPanes, keys: []string{"alt+."}, run: (*model).toggleHidden},
 		{name: "filter", title: "Filter", help: "Filter the active pane: show only the names that contain the text, or match a pattern like *.go; Esc clears it", group: groupPanes, keys: []string{"ctrl+f"}, run: (*model).openFilter},
+		{name: "quick_search", title: "Quick Search", help: "Start the quick search: the keys typed next go to it, even those an action has, until Esc, Backspace on an empty search or a move", group: groupPanes, run: (*model).startSearch},
 	}
 }
 
@@ -206,7 +209,7 @@ var searchKeys = []string{"delete"}
 func (m *model) runKey(key tea.KeyPressMsg) (_ tea.Cmd, ok bool) {
 	k := key.String()
 	a, ok := m.keymap[k]
-	if !ok || (m.activePane().search.Value() != "" && (typesText(k) || slices.Contains(searchKeys, k))) {
+	if !ok || (m.activePane().typing() && (typesText(k) || slices.Contains(searchKeys, k))) {
 		return nil, false
 	}
 	// A bound key ends a Shift range even when its action is disabled and does nothing,
@@ -239,6 +242,13 @@ func onCountable(m *model) bool {
 	p := m.activePane()
 	f, ok := p.cursorFile()
 	return ok && f.IsDir && !f.IsSymlink && !f.IsParent && isLocal(p.source)
+}
+
+// hasParent: the active pane has a folder above it, or a nestedSource to leave.
+func hasParent(m *model) bool {
+	p := m.activePane()
+	_, up := p.source.Parent(p.path)
+	return up || p.leaves()
 }
 
 func onDirectory(m *model) bool {

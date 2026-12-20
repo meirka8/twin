@@ -492,6 +492,13 @@ func TestGolden(t *testing.T) {
 		{name: "icons_full_50", width: 50, height: 20, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/other", keys: columnKeys, setup: withIcons},
 		{name: "icons_brief_80", width: 80, height: 12, src: fixtureColumns, left: "/home/user/mix", right: "/home/user/mix", keys: briefKeys, setup: withIcons},
 		{name: "icons_startup", width: 80, height: 24, setup: withIcons},
+		// The tc preset: the key bar keeps its F-keys, the palette lists the preset's keys.
+		{name: "keybar_tc_120", width: 120, height: 30, setup: withPreset("tc")},
+		{name: "palette_tc", width: 120, height: 80, keys: []tea.Msg{press(tea.KeyF9)}, setup: withPreset("tc")},
+		// swap_panes at an odd width: the panes trade sides, the right one a cell wider.
+		{name: "swap_panes_85", width: 85, height: 24, keys: []tea.Msg{press(tea.KeyEnd), ctrl('u')}, setup: withPreset("mc")},
+		// quick_search open with nothing typed yet.
+		{name: "quick_search_open", width: 80, height: 24, keys: []tea.Msg{press(tea.KeyF9), key('q'), key('u'), key('i'), key('c'), key('k'), key(' '), key('s'), key('e'), press(tea.KeyEnter)}},
 		{name: "icons_tiny_20x5", width: 20, height: 5, setup: withIcons},
 		{
 			name: "long_path", width: 80, height: 24,

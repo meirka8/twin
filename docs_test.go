@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -28,9 +29,19 @@ func isFKey(key string) bool {
 	return len(key) > 1 && key[0] == 'f' && strings.Trim(key[1:], "0123456789") == ""
 }
 
-// shortcutTable renders actions as a Markdown table: the keys of each, its F-keys, what it
-// does and its name in the config.
-func shortcutTable(actions []action) string {
+// shortcutTable renders actions as a Markdown table: the keys of each, its F-keys, the
+// keys of each preset other than twin where they differ from twin's ("none" when the
+// preset leaves it none), what it does and its name in the config.
+func shortcutTable(t *testing.T, actions []action) string {
+	t.Helper()
+	presets := make(map[string][]action)
+	for _, name := range presetNames[1:] {
+		a, err := config{Keymap: keymapConfig{Preset: name}}.actions()
+		if err != nil {
+			t.Fatalf("preset %s: %v", name, err)
+		}
+		presets[name] = a
+	}
 	var s strings.Builder
 	row := func(cells ...string) {
 		s.WriteString("|")
@@ -42,19 +53,40 @@ func shortcutTable(actions []action) string {
 		}
 		s.WriteString("\n")
 	}
-	row("Key", "F-key", "Action", "Name")
-	row("---", "---", "---", "---")
-	for _, a := range actions {
+	labels := func(keys []string) string {
+		l := make([]string, len(keys))
+		for i, k := range keys {
+			l[i] = "`" + keyLabel(k) + "`"
+		}
+		return strings.Join(l, " ")
+	}
+	head, rule := []string{"Key", "F-key"}, []string{"---", "---"}
+	for _, name := range presetNames[1:] {
+		head, rule = append(head, name), append(rule, "---")
+	}
+	row(append(head, "Action", "Name")...)
+	row(append(rule, "---", "---")...)
+	for i, a := range actions {
 		var keys, fKeys []string
 		for _, k := range a.keys {
-			label := "`" + keyLabel(k) + "`"
 			if isFKey(k) {
-				fKeys = append(fKeys, label)
+				fKeys = append(fKeys, k)
 			} else {
-				keys = append(keys, label)
+				keys = append(keys, k)
 			}
 		}
-		row(strings.Join(keys, " "), strings.Join(fKeys, " "), a.help, "`"+a.name+"`")
+		cells := []string{labels(keys), labels(fKeys)}
+		for _, name := range presetNames[1:] {
+			switch pk := presets[name][i].keys; {
+			case slices.Equal(pk, a.keys):
+				cells = append(cells, "")
+			case len(pk) == 0:
+				cells = append(cells, "none")
+			default:
+				cells = append(cells, labels(pk))
+			}
+		}
+		row(append(cells, a.help, "`"+a.name+"`")...)
 	}
 	return s.String()
 }
@@ -70,7 +102,7 @@ func TestDocumentationShortcutTable(t *testing.T) {
 		t.Fatalf("DOCUMENTATION.md lacks the lines %q and %q around its shortcut table", shortcutsStart, shortcutsEnd)
 	}
 
-	want := shortcutTable(defaultActions())
+	want := shortcutTable(t, defaultActions())
 	switch {
 	case table == want:
 	case updating():

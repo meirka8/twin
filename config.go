@@ -22,8 +22,11 @@ var configPollInterval = 2 * time.Second
 
 // config is the contents of config.toml. A section comes with the feature it sets up.
 type config struct {
-	// Keys gives actions, by name, the keys that run them instead of their default ones.
+	// Keys gives actions, by name, the keys that run them instead of their default ones
+	// (or the preset's).
 	Keys map[string][]string `toml:"keys"`
+	// Keymap is the [keymap] section: the preset the keys start from; see keymaps.go.
+	Keymap keymapConfig `toml:"keymap"`
 	// Theme chooses the colours; see theme.go.
 	Theme themeConfig `toml:"theme"`
 	// View sets how the panes list their entries; see pane_view.go.
@@ -259,38 +262,62 @@ var renamedActions = map[string]string{
 	"select_size": `"folder_size" (Space no longer selects; "select" is Insert)`,
 }
 
-// actions returns the default actions with the keys c gives them. An action c names gets
-// exactly the keys it lists, none for an empty list, and any other action that has one of
-// those keys by default loses it. A mistake anywhere returns an error and no actions, so
-// that the keys never end up half changed. The keys of the pane (paneKeys) stay its own. A
-// key that types (typesText), such as + or a letter, may run an action: it does only while
-// the quick search is empty, and types into the search once it has text (see runKey), so a
-// name cannot start with it.
+// actions returns the default actions with the keys of c's preset ([keymap] preset, see
+// keymaps.go), then the keys c's [keys] gives them, which beat the preset's. A mistake
+// anywhere returns an error and no actions, so that the keys never end up half changed.
+// Quit must keep a key.
 func (c config) actions() ([]action, error) {
 	actions := defaultActions()
+	preset, err := c.Keymap.keys()
+	if err != nil {
+		return nil, err
+	}
+	actions, presetErrs := applyKeys(actions, preset, "keymap."+c.Keymap.name())
+	actions, errs := applyKeys(actions, c.Keys, "keys")
+	errs = append(presetErrs, errs...)
+	for _, a := range actions {
+		if a.name == "quit" && len(a.keys) == 0 {
+			errs = append(errs, errors.New("keys: quit must keep a key, or Twin could not be left"))
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return actions, nil
+}
+
+// applyKeys returns actions with the keys given (action name → keys) applied; section
+// names where they come from in an error ("keys", "keymap.mc"). An action given names gets
+// exactly the keys it lists, none for an empty list, and any other action that has one of
+// those keys loses it. The keys of the pane (paneKeys) stay its own. A key that types
+// (typesText), such as + or a letter, may run an action: it does only while the quick
+// search is empty, and types into the search once it has text (see runKey), so a name
+// cannot start with it.
+func applyKeys(actions []action, given map[string][]string, section string) ([]action, []error) {
+	actions = slices.Clone(actions)
 	var errs []error
 	keys := make(map[string][]string) // Action name → its keys, normalized
-	taken := make(map[string]string)  // Key → the action c gives it to
-	for _, name := range slices.Sorted(maps.Keys(c.Keys)) {
+	taken := make(map[string]string)  // Key → the action given it
+	for _, name := range slices.Sorted(maps.Keys(given)) {
 		if !slices.ContainsFunc(actions, func(a action) bool { return a.name == name }) {
 			if now, ok := renamedActions[name]; ok {
-				errs = append(errs, fmt.Errorf("keys: no action is called %q any more; it is now %s", name, now))
+				errs = append(errs, fmt.Errorf("%s: no action is called %q any more; it is now %s", section, name, now))
 			} else {
-				errs = append(errs, fmt.Errorf("keys: no action is called %q", name))
+				errs = append(errs, fmt.Errorf("%s: no action is called %q", section, name))
 			}
 		}
 		keys[name] = []string{}
-		for _, k := range c.Keys[name] {
+		for _, k := range given[name] {
 			k, err := normalizeKey(k)
 			switch other, ok := taken[k]; {
 			case err != nil:
-				errs = append(errs, fmt.Errorf("keys.%s: %w", name, err))
+				errs = append(errs, fmt.Errorf("%s.%s: %w", section, name, err))
 			case slices.Contains(paneKeys, k):
-				errs = append(errs, fmt.Errorf("keys.%s: %s moves around the pane, so it cannot run an action yet", name, k))
+				errs = append(errs, fmt.Errorf("%s.%s: %s moves around the pane, so it cannot run an action yet", section, name, k))
 			case ok && other == name:
-				errs = append(errs, fmt.Errorf("keys.%s: %s is listed twice", name, k))
+				errs = append(errs, fmt.Errorf("%s.%s: %s is listed twice", section, name, k))
 			case ok:
-				errs = append(errs, fmt.Errorf("keys: %s is given to both %s and %s", k, other, name))
+				errs = append(errs, fmt.Errorf("%s: %s is given to both %s and %s", section, k, other, name))
 			default:
 				taken[k] = name
 				keys[name] = append(keys[name], k)
@@ -301,16 +328,10 @@ func (c config) actions() ([]action, error) {
 		if k, ok := keys[a.name]; ok {
 			actions[i].keys = k
 		} else {
-			actions[i].keys = slices.DeleteFunc(a.keys, func(k string) bool { _, ok := taken[k]; return ok })
-		}
-		if a.name == "quit" && len(actions[i].keys) == 0 {
-			errs = append(errs, errors.New("keys: quit must keep a key, or Twin could not be left"))
+			actions[i].keys = slices.DeleteFunc(slices.Clone(a.keys), func(k string) bool { _, ok := taken[k]; return ok })
 		}
 	}
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
-	return actions, nil
+	return actions, errs
 }
 
 // keyModifiers are the modifiers in the order Bubble Tea writes them, as in "ctrl+alt+x".

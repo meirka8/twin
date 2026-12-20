@@ -991,8 +991,20 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   otherwise. The key bar, the help screen, the palette and the shortcut table in DOCUMENTATION.md are
   generated from the actions. A new command is one line in `defaultActions()` with a run
   method (or `opens(someModal{})` for a dialog), never a key string matched in `Update`;
-  then regenerate the documentation (see Commands). `m.keyRuns(key, name)` lets a modal close
+  then regenerate the documentation (see Commands). Three actions have no default key:
+  `swap_panes` (`m.swapPanes`, tabs.go: the sides trade `leftPane`/`rightPane` and `tabs`, the
+  keyboard stays with its pane, `relayout`), `parent` (`m.goParent`, pane.go: up as Enter on
+  `..`, or `leaveCmd` at a `nestedSource`'s top) and `quick_search` (`m.startSearch`: sets
+  `pane.searching`, so `pane.typing()` holds with an empty query and runKey lets typing keys
+  type; `stopSearch` ends it, as `endTyping` does). `m.keyRuns(key, name)` lets a modal close
   on the key that opened it (never a typing key, which a dialog types), and `m.keyOf(name)` names an action's key in a message.
+- `keymaps.go` — key presets (the header comment has the rules): `[keymap] preset`
+  (`keymapConfig`, `name()`, `keys()`, whose error names `presetNames`) picks an entry of
+  `presetKeys` (action → keys, written as `[keys]` is): `twin` (none: the defaults), `mc`,
+  `tc`; vim comes in 8.2 as another entry. `config.actions()` runs `applyKeys` twice, the preset
+  over `defaultActions()` and then `[keys]` over that, so the user's keys win; `TestPresetsApply`
+  checks every preset (no error, no `paneKeys`, quit keeps a key). The shortcut table has a
+  column per preset other than twin (`shortcutTable` in docs_test.go).
 - `select.go` — selecting many entries, all on the entries the pane shows and never `..`:
   `groupMatcher` (the pattern of `+` and `-`: the filter's syntax, a trailing `/` means folders),
   `pane.mark` (select or deselect what a predicate takes), `invertFiles`, `selectByExtension`,
@@ -1027,10 +1039,11 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
-  it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies its
-  `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
-  lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
+- `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+  it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies the
+  `[keymap]` preset (keymaps.go) and then its `[keys]` to `defaultActions()`, both through
+  `applyKeys` (`renamedActions` gives the error for an old action name, `delete`): a named action gets exactly the listed keys, and other actions
+  lose those keys; quit must keep one. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
   could match: names come from `keyNames`, built from Bubble Tea's own, and a keypad name
   alone or with Shift (`plus`) becomes its character (`keypadChars`). Keys in `paneKeys`
   (a test checks it against `pane.update`; it includes shift+up/down) stay with the pane; keys

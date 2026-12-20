@@ -201,6 +201,18 @@ func (m *model) shownCmd(s int, reload bool) tea.Cmd {
 
 // The run functions of the tab actions, on the active pane's side.
 
+// swapPanes is swap_panes: the two sides trade their panes, each with its tabs, history,
+// selection and cursor, and the keyboard stays with the pane it was on, now on the other
+// side. Nothing is read: the directories shown are the same, so the watcher keeps them.
+// The sizes are laid out again, since the right side may be a cell wider.
+func (m *model) swapPanes() tea.Cmd {
+	m.leftPane, m.rightPane = m.rightPane, m.leftPane
+	m.tabs[sideLeft], m.tabs[sideRight] = m.tabs[sideRight], m.tabs[sideLeft]
+	m.lastClick = clickMemo{} // A click before is on the other pane now
+	m.relayout()
+	return nil
+}
+
 // newTab opens a tab after the last one on the active pane's directory, and shows it.
 func (m *model) newTab() tea.Cmd {
 	s := m.activeSide()

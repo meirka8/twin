@@ -602,7 +602,7 @@ func (m *model) toggleHidden() tea.Cmd {
 // openFilter opens the quick filter line of the active pane for typing.
 func (m *model) openFilter() tea.Cmd {
 	p := m.activePane()
-	p.search.Reset()
+	p.stopSearch()
 	p.filter.Focus()
 	p.followCursor() // The filter line takes a row
 	m.openModal(filterModal{paneID: p.id})

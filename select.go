@@ -133,9 +133,19 @@ func (p *pane) rangeStep(step int) {
 // endTyping ends what the keys typed into the pane had under way: the quick search and a
 // Shift range. An action does, before it runs.
 func (p *pane) endTyping() {
-	p.search.Reset()
+	p.stopSearch()
 	p.ranging = rangeNone
 }
+
+// stopSearch ends the quick search: its query, and the open search of quick_search.
+func (p *pane) stopSearch() {
+	p.search.Reset()
+	p.searching = false
+}
+
+// typing reports whether the quick search takes the keys that type: while its query has
+// text, or since quick_search opened it.
+func (p pane) typing() bool { return p.searching || p.search.Value() != "" }
 
 // keepSearch clears the quick search when the entry it found is no longer under the
 // cursor after the listing changed (at was its path): it moved away, was deleted, or the
@@ -145,7 +155,7 @@ func (p *pane) keepSearch(at string) {
 		return
 	}
 	if f, ok := p.cursorFile(); !ok || f.Path != at {
-		p.search.Reset()
+		p.stopSearch() // A search quick_search opened too
 	}
 }
 
