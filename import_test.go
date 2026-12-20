@@ -644,7 +644,7 @@ func TestImportBounds(t *testing.T) {
 	})
 }
 
-// uploadSource stands in for a source files may be copied into (SFTP, to come).
+// uploadSource stands in for a source files may be copied into (as SFTP is).
 type uploadSource struct{ memSource }
 
 func (*uploadSource) uploadDest() {}
@@ -670,8 +670,8 @@ func TestTransferRoute(t *testing.T) {
 		{"import copy", false, tree, local, routeImport, ""},
 		{"import move", true, tree, local, routeRefused, "Move: files there can only be copied"},
 		{"into an import source", false, local, tree, routeRefused, "Copy: files there can only be viewed and copied out"},
-		{"upload", false, local, upload, routeRefused, "Copy: copying into it is not supported yet"},
-		{"upload move", true, local, upload, routeRefused, "Move works on the local filesystem only"},
+		{"upload", false, local, upload, routeUpload, ""},
+		{"upload move", true, local, upload, routeRefused, "Move: files can only be copied there, not moved"},
 		{"upload from an import", false, tree, upload, routeRefused, "Copy works on the local filesystem only"},
 		{"import to import", false, tree, tree, routeRefused, "Copy: files there can only be viewed and copied out"},
 		{"other source", false, mem, local, routeRefused, "Copy works on the local filesystem only"},
@@ -766,7 +766,7 @@ func TestJobPathsOfSources(t *testing.T) {
 	}
 
 	// An import job holds the destination by path, and the source by its keys.
-	spec := transferJob(remote, []transferItem{cleanItem(file{Name: "x", Path: "/x"})}, localFS{}, dir, fileID{}, false, copyOptions{})
+	spec := transferJobTo(remote, []transferItem{cleanItem(file{Name: "x", Path: "/x"})}, localFS{}, dir, fileID{}, "", false, copyOptions{})
 	if !slices.Equal(spec.paths, []string{filepath.Join(dir, "x")}) || !slices.Equal(spec.keys, []string{"sftp://host/x"}) || spec.kind != jobCopy {
 		t.Errorf("spec %q %q %v", spec.paths, spec.keys, spec.kind)
 	}
@@ -780,8 +780,8 @@ func TestImportJobsIntoOneFolderQueue(t *testing.T) {
 	dst := t.TempDir()
 	m := newTestModel(t, dst, dst)
 	m.jobs.setLimit(4)
-	a := m.startJob(transferJob(s, []transferItem{cleanItem(s.top(t, "a"))}, localFS{}, dst, fileID{}, false, copyOptions{}))
-	b := m.startJob(transferJob(s, []transferItem{cleanItem(s.top(t, "a"))}, localFS{}, dst, fileID{}, false, copyOptions{}))
+	a := m.startJob(transferJobTo(s, []transferItem{cleanItem(s.top(t, "a"))}, localFS{}, dst, fileID{}, "", false, copyOptions{}))
+	b := m.startJob(transferJobTo(s, []transferItem{cleanItem(s.top(t, "a"))}, localFS{}, dst, fileID{}, "", false, copyOptions{}))
 	m = drive(t, m, tea.Batch(a, b))
 	in := m.jobs.list()
 	if len(in) != 2 || readFile(t, filepath.Join(dst, "a")) != "alpha" {
@@ -1213,7 +1213,7 @@ func TestTransferRefusesAReplacedDestination(t *testing.T) {
 		}
 		id := localID(dst, true)
 		replace(t, dst)
-		msg := planTransferCmd(localFS{}, []file{fileNamed(t, src, "a")}, localFS{}, dst, id, false)().(transferPlannedMsg)
+		msg := planTransferInto(localFS{}, []file{fileNamed(t, src, "a")}, localFS{}, dst, id, "", false)().(transferPlannedMsg)
 		if len(msg.plan.rejected) != 1 || !strings.Contains(msg.plan.rejected[0], "is not the folder it was any more") || len(msg.plan.clean) != 0 {
 			t.Errorf("plan %+v", msg.plan)
 		}
@@ -1227,7 +1227,7 @@ func TestTransferRefusesAReplacedDestination(t *testing.T) {
 		}
 		id := localID(dst, true)
 		replace(t, dst)
-		spec := transferJob(s, []transferItem{cleanItem(s.top(t, "a"))}, localFS{}, dst, id, false, copyOptions{})
+		spec := transferJobTo(s, []transferItem{cleanItem(s.top(t, "a"))}, localFS{}, dst, id, "", false, copyOptions{})
 		if _, err := spec.work(context.Background(), noProgress{}); err == nil || !strings.Contains(err.Error(), "is not the folder it was any more") {
 			t.Fatalf("error %v", err)
 		}

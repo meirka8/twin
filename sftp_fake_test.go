@@ -7,8 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -33,13 +36,35 @@ import (
 //   - slow: each read of a file whose name starts with "slow" takes fakeSlowRead;
 //   - hanglinks: never answer a ReadLink; slowlinks: answer each after fakeSlowRead;
 //   - trickle: a file whose name starts with "trickle" comes one byte at a time, fakeTrickle
-//     apart, for ever (a read asks again for what it did not get).
+//     apart, for ever (a read asks again for what it did not get);
+//   - noposix: offer no posix-rename@openssh.com; nohardlink: no hardlink@openssh.com;
+//   - nosymlink: answer SYMLINK with "unsupported";
+//   - failwrite: fail every write past fakeWriteMax bytes of a file;
+//   - renamereplaces: RENAME replaces what is at the new name, as some servers do;
+//   - otherhome, roothome: the home is owned by someone else, or root;
+//   - owner:PATH: the entry PATH itself (LSTAT: a symlink, not what it leads to) is someone
+//     else's.
+//
+// It writes as OpenSSH's server does: RENAME refuses an existing name, posix-rename
+// replaces, LINK (hardlink@openssh.com) refuses an existing name, MKDIR fails on an existing
+// name, REMOVE never removes a folder, REALPATH resolves symlinks.
+//
+// fakeSSHRace makes another user of the server race Twin, once (the first of the fake's
+// processes to see it, by a marker file beside the log): "METHOD|PREFIX|ACTION|ARG|ARG",
+// run right before the fake serves the first request METHOD (as pkg/sftp's request server
+// names them: Lstat, Stat, List, RealPath, Open, Setstat, Rename, PosixRename, Link, Mkdir,
+// Rmdir, Remove, Symlink) on a path starting with PREFIX; "METHOD#N" waits for the N-th
+// such request of the fake's process. ACTION is "swap|DIR|TARGET"
+// (DIR renamed to DIR.was and a symlink to TARGET put at DIR), "write|PATH" (a file
+// with "raced" made at PATH) or "statdir|PATH|FILE" (the mode of PATH written to the local
+// FILE).
 const (
 	fakeSSHEnv  = "TWIN_FAKE_SSH"
 	fakeSSHRoot = "TWIN_FAKE_SSH_ROOT"
 	fakeSSHMode = "TWIN_FAKE_SSH_MODE"
 	fakeSSHLog  = "TWIN_FAKE_SSH_LOG"
 	fakeSSHHome = "TWIN_FAKE_SSH_HOME" // The remote home, "/home/user" if unset
+	fakeSSHRace = "TWIN_FAKE_SSH_RACE"
 )
 
 // fakeSSH is the fake ssh's main; it returns the exit status.
@@ -98,7 +123,18 @@ func fakeSSH() int {
 	if home == "" {
 		home = "/home/user"
 	}
-	h := &fakeFS{root: os.Getenv(fakeSSHRoot), home: home, mode: mode}
+	exts := []string{"statvfs@openssh.com"}
+	if !slices.Contains(mode, "noposix") {
+		exts = append(exts, "posix-rename@openssh.com")
+	}
+	if !slices.Contains(mode, "nohardlink") {
+		exts = append(exts, "hardlink@openssh.com")
+	}
+	if err := sftp.SetSFTPExtensions(exts...); err != nil {
+		fmt.Fprintf(os.Stderr, "fake ssh: %v\n", err)
+		return 1
+	}
+	h := &fakeFS{root: os.Getenv(fakeSSHRoot), home: home, mode: mode, race: os.Getenv(fakeSSHRace), marker: os.Getenv(fakeSSHLog) + ".race"}
 	srv := sftp.NewRequestServer(stdio{}, sftp.Handlers{FileGet: h, FilePut: h, FileCmd: h, FileList: h})
 	if err := srv.Serve(); err != nil && err != io.EOF {
 		fmt.Fprintf(os.Stderr, "fake ssh: %v\n", err)
@@ -116,8 +152,46 @@ func (stdio) Close() error                { return os.Stdout.Close() }
 
 // fakeFS serves the folder root as "/".
 type fakeFS struct {
-	root, home string
-	mode       []string
+	root, home   string
+	mode         []string
+	race, marker string       // See fakeSSHRace
+	seen         atomic.Int32 // Requests that matched the race so far
+}
+
+// raced runs the race of fakeSSHRace if method on p is its trigger, once.
+func (h *fakeFS) raced(method, p string) {
+	parts := strings.Split(h.race, "|")
+	if len(parts) < 4 {
+		return
+	}
+	want, nth, _ := strings.Cut(parts[0], "#")
+	if want != method || !strings.HasPrefix(p, parts[1]) {
+		return
+	}
+	seen := h.seen.Add(1)
+	if n, err := strconv.Atoi(nth); err == nil && int(seen) < n {
+		return
+	}
+	f, err := os.OpenFile(h.marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return // Raced already
+	}
+	_ = f.Close()
+	switch parts[2] {
+	case "swap":
+		if len(parts) == 5 {
+			_ = os.Rename(h.real(parts[3]), h.real(parts[3])+".was")
+			_ = os.Symlink(parts[4], h.real(parts[3]))
+		}
+	case "write":
+		_ = os.WriteFile(h.real(parts[3]), []byte("raced"), 0o644)
+	case "statdir": // What the folder is right then, into a local file
+		if len(parts) == 5 {
+			if fi, err := os.Lstat(h.real(parts[3])); err == nil {
+				_ = os.WriteFile(parts[4], []byte(fi.Mode().String()), 0o600)
+			}
+		}
+	}
 }
 
 func (h *fakeFS) has(mode string) bool { return slices.Contains(h.mode, mode) }
@@ -126,6 +200,7 @@ func (h *fakeFS) has(mode string) bool { return slices.Contains(h.mode, mode) }
 func (h *fakeFS) real(p string) string { return h.root + path.Clean("/"+p) }
 
 func (h *fakeFS) Fileread(r *sftp.Request) (io.ReaderAt, error) {
+	h.raced("Open", r.Filepath)
 	f, err := os.Open(h.real(r.Filepath))
 	if err == nil && h.has("slow") && strings.HasPrefix(path.Base(r.Filepath), "slow") {
 		return slowReader{f}, nil
@@ -159,21 +234,111 @@ func (s slowReader) ReadAt(p []byte, off int64) (int, error) {
 	return s.File.ReadAt(p, off)
 }
 
-func (h *fakeFS) Filewrite(*sftp.Request) (io.WriterAt, error) {
-	return nil, sftp.ErrSSHFxPermissionDenied
+// fakeWriteMax is how much of a file the failwrite mode lets through.
+const fakeWriteMax = 256 << 10
+
+func (h *fakeFS) Filewrite(r *sftp.Request) (io.WriterAt, error) {
+	h.raced("Open", r.Filepath)
+	fl := r.Pflags()
+	flags := os.O_WRONLY
+	if fl.Creat {
+		flags |= os.O_CREATE
+	}
+	if fl.Excl {
+		flags |= os.O_EXCL
+	}
+	if fl.Trunc {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(h.real(r.Filepath), flags, 0o644)
+	if err == nil && h.has("failwrite") {
+		return failingWriter{f}, nil
+	}
+	return f, err
 }
 
-func (h *fakeFS) Filecmd(*sftp.Request) error { return sftp.ErrSSHFxPermissionDenied }
+// failingWriter fails a write past fakeWriteMax.
+type failingWriter struct{ *os.File }
+
+func (w failingWriter) WriteAt(p []byte, off int64) (int, error) {
+	if off+int64(len(p)) > fakeWriteMax {
+		return 0, syscall.ENOSPC
+	}
+	return w.File.WriteAt(p, off)
+}
+
+func (h *fakeFS) Filecmd(r *sftp.Request) error {
+	h.raced(r.Method, r.Filepath)
+	p := h.real(r.Filepath)
+	switch r.Method {
+	case "Setstat":
+		attrs, flags := r.Attributes(), r.AttrFlags()
+		if flags.Permissions {
+			if err := os.Chmod(p, attrs.FileMode().Perm()); err != nil {
+				return err
+			}
+		}
+		if flags.Acmodtime {
+			if err := os.Chtimes(p, time.Unix(int64(attrs.Atime), 0), time.Unix(int64(attrs.Mtime), 0)); err != nil {
+				return err
+			}
+		}
+		if flags.Size {
+			return os.Truncate(p, int64(attrs.Size))
+		}
+		return nil
+	case "Rename": // As OpenSSH's: never over an existing name
+		if _, err := os.Lstat(h.real(r.Target)); err == nil && !h.has("renamereplaces") {
+			return &os.LinkError{Op: "rename", Old: r.Filepath, New: r.Target, Err: syscall.EEXIST}
+		}
+		return os.Rename(p, h.real(r.Target))
+	case "Link": // hardlink@openssh.com: link(2), never over an existing name
+		return os.Link(p, h.real(r.Target))
+	case "Mkdir":
+		return os.Mkdir(p, 0o755)
+	case "Rmdir":
+		return syscall.Rmdir(p)
+	case "Remove":
+		return syscall.Unlink(p)
+	case "Symlink": // Filepath is the target, Target the link (see sftp.Request)
+		if h.has("nosymlink") {
+			return sftp.ErrSSHFxOpUnsupported
+		}
+		return os.Symlink(r.Filepath, h.real(r.Target))
+	}
+	return sftp.ErrSSHFxOpUnsupported
+}
+
+func (h *fakeFS) PosixRename(r *sftp.Request) error {
+	h.raced("PosixRename", r.Filepath)
+	return os.Rename(h.real(r.Filepath), h.real(r.Target))
+}
 
 func (h *fakeFS) StatVFS(*sftp.Request) (*sftp.StatVFS, error) {
 	return &sftp.StatVFS{Bsize: 4096, Frsize: 4096, Blocks: 1000, Bfree: 600, Bavail: 500, Namemax: 255}, nil
 }
 
+// RealPath resolves p's symlinks, as realpath(3) does, inside the root; a path that is not
+// there is given back cleaned.
 func (h *fakeFS) RealPath(p string) (string, error) {
 	if !path.IsAbs(p) {
 		p = path.Join(h.home, p)
 	}
-	return path.Clean(p), nil
+	p = path.Clean(p)
+	h.raced("RealPath", p)
+	root, err := filepath.EvalSymlinks(h.root)
+	if err != nil {
+		return p, nil
+	}
+	real, err := filepath.EvalSymlinks(h.real(p))
+	if err != nil {
+		return p, nil
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return p, nil
+	}
+	return path.Clean("/" + rel), nil
 }
 
 func (h *fakeFS) Readlink(p string) (string, error) {
@@ -187,14 +352,49 @@ func (h *fakeFS) Readlink(p string) (string, error) {
 }
 
 func (h *fakeFS) Lstat(r *sftp.Request) (sftp.ListerAt, error) {
+	h.raced("Lstat", r.Filepath)
 	if fi, ok := h.deep(r.Filepath); ok {
 		return lister{fi}, nil
 	}
-	fi, err := os.Lstat(h.real(r.Filepath))
+	fi, err := os.Lstat(h.atHome(r.Filepath))
 	if err != nil {
 		return nil, err
 	}
-	return lister{h.info(fi, path.Base(r.Filepath))}, nil
+	return lister{h.homeInfo(r.Filepath, h.info(fi, path.Base(r.Filepath)), true)}, nil
+}
+
+// homeInfo is info, of the remote p, with the owner the owner:PATH, otherhome and roothome
+// modes say: someone else's, or root's.
+func (h *fakeFS) homeInfo(p string, info os.FileInfo, lstat bool) os.FileInfo {
+	fi, ok := info.(fakeInfo)
+	if !ok {
+		return info
+	}
+	if lstat && h.has("owner:"+path.Clean(p)) {
+		fi.uid++
+		return fi
+	}
+	if path.Clean(p) != path.Clean(h.home) {
+		return info
+	}
+	switch {
+	case h.has("otherhome"):
+		fi.uid++
+	case h.has("roothome"):
+		fi.uid = 0
+	}
+	return fi
+}
+
+// atHome is the local path of the remote p, the root's for the home when it is not there:
+// so the home's owner, the user Twin tells by it, is the test's user.
+func (h *fakeFS) atHome(p string) string {
+	if real := h.real(p); path.Clean(p) != path.Clean(h.home) {
+		return real
+	} else if _, err := os.Lstat(real); err == nil {
+		return real
+	}
+	return h.root
 }
 
 // deep is what the endless tree below /deep says p is.
@@ -206,16 +406,17 @@ func (h *fakeFS) deep(p string) (os.FileInfo, bool) {
 }
 
 func (h *fakeFS) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
+	h.raced(r.Method, r.Filepath)
 	switch r.Method {
 	case "Stat":
 		if fi, ok := h.deep(r.Filepath); ok {
 			return lister{fi}, nil
 		}
-		fi, err := os.Stat(h.real(r.Filepath))
+		fi, err := os.Stat(h.atHome(r.Filepath))
 		if err != nil {
 			return nil, err
 		}
-		return lister{h.info(fi, path.Base(r.Filepath))}, nil
+		return lister{h.homeInfo(r.Filepath, h.info(fi, path.Base(r.Filepath)), false)}, nil
 	case "List":
 	default:
 		return nil, sftp.ErrSSHFxOpUnsupported

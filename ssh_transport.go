@@ -725,9 +725,9 @@ func lostConnection(err error) bool {
 }
 
 // transportError says whether err is the connection's, not the server's answer about a
-// file: a timeout, a lost or closed link, a login that needs the terminal.
+// file: a timeout, a server too slow, a lost or closed link, a login that needs the terminal.
 func transportError(err error) bool {
-	return errors.Is(err, errSFTPTimeout) || errors.Is(err, errSFTPLost) || errors.Is(err, errSFTPClosed) ||
+	return errors.Is(err, errSFTPTimeout) || errors.Is(err, errSFTPTooSlow) || errors.Is(err, errSFTPLost) || errors.Is(err, errSFTPClosed) ||
 		errors.Is(err, errSSHNeedsTerminal) || lostConnection(err)
 }
 

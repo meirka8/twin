@@ -439,7 +439,7 @@ func TestRenameCancelled(t *testing.T) {
 	writeFiles(t, dir, "data", "a")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	res, err := renameJob(0, localFS{}, fileNamed(t, dir, "a"), localID(dir, true), "b").work(ctx, noProgress{})
+	res, err := renameJobIn(0, localFS{}, fileNamed(t, dir, "a"), localID(dir, true), "", "b").work(ctx, noProgress{})
 	if !isCancel(err) || res.(renamedMsg).err == nil {
 		t.Fatalf("err %v", err)
 	}
@@ -456,7 +456,7 @@ func TestRenameRefusesTheParentEntryAndOtherSources(t *testing.T) {
 		t.Fatalf("on ..: %T opened, log %+v", top(m), m.errLog)
 	}
 	parent := m.leftPane.files[0]
-	if _, err := renameJob(0, localFS{}, parent, m.leftPane.dirID, "x").work(context.Background(), noProgress{}); err == nil {
+	if _, err := renameJobIn(0, localFS{}, parent, m.leftPane.dirID, "", "x").work(context.Background(), noProgress{}); err == nil {
 		t.Error("the job renamed the parent entry")
 	}
 
@@ -470,7 +470,7 @@ func TestRenameRefusesTheParentEntryAndOtherSources(t *testing.T) {
 	// The job checks again, and refuses a local-looking path of another source.
 	f := fileNamed(t, dir, "a")
 	for _, src := range []Source{mem, trashSource{}} {
-		if _, err := renameJob(0, src, f, localID(dir, true), "b").work(context.Background(), noProgress{}); err == nil {
+		if _, err := renameJobIn(0, src, f, localID(dir, true), "", "b").work(context.Background(), noProgress{}); err == nil {
 			t.Errorf("%T: renamed", src)
 		}
 	}

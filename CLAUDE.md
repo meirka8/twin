@@ -77,7 +77,11 @@ responsibility rather than by feature:
 - `pane.go` — the `pane` component: one directory of a `Source` (`source`, `path`), its
   listing, cursor, viewport, selection and quick-search `textinput`. `loadDirectoryCmd` /
   `reloadCmd` / `refreshCmd` list a directory through `listDir(src, dir, spec)`, which sorts it by the pane's `sortSpec` and
-  puts `..` from `Source.Parent` in front; `refreshCmd` is for after an operation and
+  puts `..` from `Source.Parent` in front (`listReal` is the same for a `realDirSource` (SFTP):
+  REALPATH, then `listDirAs(src, real, dir, spec)` lists the real folder under the pane's path,
+  then a second REALPATH; `directoryLoadedMsg.realDir` / `pane.realDir` record it when both
+  agree, else the listing notes it changed; a connection's failure on the first REALPATH is
+  the result at once, with `keepShown`; the climb uses it too); `refreshCmd` is for after an operation and
   climbs to the nearest existing ancestor. Each request takes the next `loadSeq`; the result
   carries its pane id, `seq`, source and directory, and `applyListing` installs it only if it is
   the last request or a newer listing of the directory shown (`shownSeq`). `pane.all` is the whole listing, `pane.files` what the pane shows of it: `arrange()` rebuilds
@@ -332,22 +336,27 @@ responsibility rather than by feature:
   (copy, move, delete, mkdir, xdg-open, favorites) runs only on `localFS`, so a path of another
   source never reaches `os`: the shortcut refuses with `localOnly` for the user's sake, and the
   command, which takes the source(s), checks again. Copy Path is the exception: it copies text.
+  An SFTP pane's own writes (copy in, mkdir, rename, delete) go to the server over SFTP, never
+  through `os` (upload.go, sftp_write.go; `remoteWritable`).
   A pane that changes source drops its selection, since paths of different sources can look
   alike. Sources are compared with `==`; add `var _ = assertComparable[T]` for a new one.
   A plan carries the destination pane's `dirID` (`transferPlannedMsg.destID`, through the
-  conflict dialog to `transferJob`), so a batch goes only into the folder listed
+  conflict dialog to `transferJobTo`), so a batch goes only into the folder listed
   (`checkDestFolder`, `transferBatchInto`, `importBatch`; `errDestReplaced`).
   `transferRouteFor(move, src, dst)` decides copy and move (`transferSources` is its error):
   into `localFS` from `localFS` or, copy only, from a `localBacked` source (its paths are real
   OS paths: the trash, search results) is `routeCopy` (copy.go); a copy from an
   `importSource` (marker interface: an archive or a remote filesystem whose files are read
   through `List`/`Open`, the listing giving mode, size, time and `LinkTarget`) is `routeImport`
-  (import.go), and a move from one `errCopyOnly`; local into an `uploadDest` (`*sftpSource`, whose
-  writing side is still to come) is refused with `errUploadNotYet`; anything else as `localOnly` words it.
+  (import.go), and a move from one `errCopyOnly`; a copy from `localFS` into an `uploadDest`
+  (`*sftpSource`) is `routeUpload` (upload.go), a move into one `errUploadCopyOnly`; anything else as `localOnly` words it.
   `readsLocal(src)` is local or `localBacked`. `localOnly` refuses a `trashSource` with
-  `errTrashReadOnly`, a `*searchSource` with `errSearchReadOnly` and an `importSource` with
+  `errTrashReadOnly`, a `*searchSource` with `errSearchReadOnly`, an `*sftpSource` with
+  "works on the local filesystem only, not on HOST" and an `importSource` with
   `errImportReadOnly`; `localFiles(action, src)` is `localOnly` that also
-  lets search results through, for an action on single files where each is (edit). A
+  lets search results through, for an action on single files where each is (edit);
+  `remoteWritable(action, src)` is `localOnly` that also lets an `*sftpSource` through, for
+  MkDir, Rename (one entry; Multi-Rename stays `localOnly`) and Delete (sftp_write.go). A
   `jobKeyer` (`JobKey(path) (key, local)`) names a source's paths for the job queue (see
   jobpaths.go). A `nestedSource` is left at its top: `Leave(dir)` returns the outer source,
   its directory and the entry to focus there (an archive inside an archive goes up one
@@ -578,7 +587,7 @@ responsibility rather than by feature:
   `fakeSSH` (`sftp_fake_test.go`) when `TWIN_FAKE_SSH=1`: the test binary as ssh, argv logged,
   pkg/sftp's request server over a folder, with failure and lying modes (`fakeServer`).
 - `sftp_source.go` — `*sftpSource` (`conn`, `label`, `home`; the header comment has the rules):
-  an `importSource`, `uploadDest` (copying in refused for now), `statSource`, `spaceReporter`
+  an `importSource`, `uploadDest` (upload.go), `statSource`, `spaceReporter`
   (statvfs@openssh.com), `nestedSource` (`Leave` at `/` → `pane.back`) and `jobKeyer`
   (`sftp://label/path`); not a `dirIdentifier`, not an `exactSource` (never cached), not
   watched. `List` keeps `listedName` entries once each (`sftpListMax`, `sftpListBytes`) and
@@ -593,11 +602,75 @@ responsibility rather than by feature:
   `sftpLoginOffer` (a `confirmModal` per target, `openBelow`) for `connectInTerminal` on
   `errSSHNeedsTerminal`, from a connect or from `directoryLoadedMsg` of an `*sftpSource`; the dialog that connects is
   `modal_connect.go`; `syncConns` (after every message, in `Update`) closes connections no
-  pane, tab (or archive entered from it: `enteredFrom`), pending listing, plan (`m.planning`, set by `transfer`, cleared by
-  `transferPlannedMsg`), conflict dialog or job (`jobSpec.sources`, `jobManager.holds`) holds. The header
+  pane, tab (or archive entered from it: `enteredFrom`), pending listing, plan (`m.planning`, set by `transfer` for
+  a source or destination that is not local, cleared by
+  `transferPlannedMsg`), conflict dialog (its `src` or `dst`) or job (`jobSpec.sources`, `jobManager.holds`) holds. The header
   draws `label:` and the path with the remote home as `~` (`pane.breadcrumb`). A reload that fails
   for the connection (`transportError`) sets `directoryLoadedMsg.keepShown`, and
   `applyListing` keeps the listing shown.
+- `sftp_write.go` — what an SFTP pane changes on the server (the header comment has the rules
+  and the weaker guarantees: by path, look then act). `s.call(ctx, f)` runs a client call on
+  the main link (redialled), `s.opErr` words a server's error with `host:path`, `s.lstat` /
+  `s.exists` look without following, `s.resolveFolder` (REALPATH, then a folder) is where an
+  operation starts, `s.checkFolder(ctx, p, was)` the look right before each act in a folder (a
+  folder, not a link, the same `folderState`: mode and owner, and REALPATH gives `p` back;
+  else a `*folderChangedError`, `errFolderChanged`, `changedFolder`), `checkRemoteName` is
+  `checkFileName` without a backslash (`errBackslash`), `listedStill(was, now)` is the check against a listing
+  (type, permission bits and owner, and but for a folder size and mtime to the second),
+  `unsupported(err)` is SSH_FX_OP_UNSUPPORTED. `s.mkdir(ctx, dir, name)` (from `createFolderCmd`,
+  no undo), `s.rename(ctx, f, listed, name)` (from `renameJobIn`, plain RENAME after a look,
+  `errNameTaken`, no undo), `s.deleteFiles(ctx, dir, listed, files, prog)` (from `deleteJobIn`:
+  a `remoteDeleter`, bottom up, each folder listed again with `List`, links removed
+  as links, RMDIR only when empty, `sftpDeleteMax`, `importMaxDepth`, cancel between entries,
+  never into a folder that is not `folderGuarded`: `errLeftToOthers`). The safe-path rule
+  (OpenSSH's): `safePath(folders, uid)` / `folderGuarded` are pure (table-tested in
+  sftp_safe_test.go), `s.pathSafe(ctx, dir)` LSTATs every folder from `/`, `s.uid(ctx, dir)` is
+  learnt by `learnUID` from a `.twin-uid-*` file Twin makes (`uidProbe`; CREATE|EXCL, FSTAT of
+  the handle, removed while still that empty file) in the home or else `dir`, never the home's
+  owner (cached per connection on the source: `userMu`, `userUID`, `userKnown`; else
+  `errNoUser`). `s.workFolder(ctx, dir, listed, what)` is where delete (`askRemoteDelete`, and
+  again `deleteFiles`), rename and uploads (`planUpload`, and again `uploadBatch`) start. It
+  returns the real path and refuses three cases:
+  - the real path is not `listed`, the pane's `realDir` (`errElsewhere`; `errFolderUnknown` when
+    `listed` is ""). `listed` reaches the jobs through `deleteJobIn`, `renameJobIn`,
+    `planTransferInto` / `transferPlannedMsg.destReal` / `conflictModal.destReal` /
+    `transferJobTo`, which also key their jobs by it;
+  - the path as written is not safe (`typedSafe`: walked from `/` by LSTAT, every folder
+    guarded, an entry in a folder others write to the user's or root's, each symlink read and
+    its target walked the same way, `typedSafeHops`, ending at the real folder);
+  - the real path is not safe (`requireSafe`: `errUnsafePath`, `errNoUser`).
+  `m.askRemoteDelete(p, s, trashKey)` is
+  Shift+F8 and Trash (F8, Delete) on an SFTP pane: a command checks the path and
+  `remoteDeleteAskMsg` reports the refusal or opens, with `openBelow`, a `confirmModal` that says
+  there is no trash or the `asyncConfirm` "No trash on HOST: delete for good?" (the source is held
+  in `m.planning` meanwhile).
+- `upload.go` — the upload engine (the header comment has the rules and what a partial batch
+  leaves): `planUpload(from, files, dst, destDir, listed)` is `planBatch` for a remote destination
+  (`planTransferInto` calls it; `workFolder`, then LSTAT of each name in the real folder;
+  `fileConflict.Existing` from it, carried by `fileConflict.overwrite()` as
+  `transferItem.existing`), `uploadBatch(ctx, items, s, destDir, listed, prog)` the batch, run by
+  `transferJobTo` on `routeUpload` (a `jobCopy` keyed by the real remote folder and names,
+  holding the connection). An `uploader` walks the local items by descriptor
+  (`openTop`, `statIn`, `openChild`, `openFile`, `onMountAt`, `descend`, `treeSize` for the
+  totals); `u.check(dir)` is `checkFolder` against `u.folders` (the destination resolved by
+  `resolveFolder`, then each folder found or made) before every act in a folder. A file goes to
+  `.twin-up-*` (`uploadTemp`) in the folder's staging folder (`stageFor`: the folder itself
+  when the batch made it, else a `.twin-up-*` folder made 0700 and checked, `u.stages`,
+  removed by `removeStages`) opened CREATE|EXCL, 0600 by fsetstat at once, written through
+  `conn.on` on its link, fsync@openssh.com if offered (`uploadCaps`), chmod `Perm()` by handle,
+  looked at, Chtimes by path and checked by fstat (`errTimesElsewhere`), closed, then `place`:
+  when free a LINK with hardlink@openssh.com (`dropSecondName` removes the temporary name; not
+  for symlinks) or a plain RENAME (`errAppeared`), else `plannedStill` / `errNotOlder` /
+  `errAlias` (`mine`, by path) and posix-rename@openssh.com (`errNoPosixRename` without it).
+  Folders by MKDIR (`makeDir`, 0700 while filled, `uploadFillMode`; merge only into a real
+  folder: `errUploadNotDir`), mode and time at the end (`finishDir`; a folder left 0700 is named
+  in the error); merges only into `folderGuarded` folders (`errUploadUnguarded`); links by SYMLINK
+  (`errUploadNoLink` when unsupported). `removeTemp` removes a temporary only while it is what the batch wrote. A
+  transport error stops the batch. No undo. The fake's write side (`sftp_fake_test.go`) behaves
+  as OpenSSH's server (REALPATH resolves links), with `noposix`, `nohardlink`, `nosymlink`,
+  `failwrite` and `renamereplaces` modes, and `TWIN_FAKE_SSH_RACE` (`fakeSSHRace`), a race of
+  another user of the server run once before a chosen request (sftp_race_test.go). A remote
+  job's `dest` is `host:/dir` (`s.where`), so `activePaths` never takes it for a local path.
 - `open.go` — Enter on a file. `openRule` is one `[[open]]` entry of the config, checked by
   `checkOpenRules` (errors read `open[N]`); `pickOpener` returns the first rule matching by name
   and by `detectMIME` (gabriel-vasile/mimetype on the first 3 KiB, read lazily); `argv` puts the
@@ -629,7 +702,7 @@ responsibility rather than by feature:
   leaves. It also holds `openSource`, `fstatx` and `mountOfFile`. `copy_follow.go` is the
   following of symlinks (`symlinks = "follow"`: loop and mount checks, what is skipped and
   reported); `copy_options.go` is `copyOptions` (`follow`, `preserveOwner`, `verify`), the
-  sha256 read-back and the owner handling. `transferFiles(ctx, items, destDir, move, opts, prog)`, `transferBatch` and `transferJob` all take `opts copyOptions` and have
+  sha256 read-back and the owner handling. `transferFiles(ctx, items, destDir, move, opts, prog)`, `transferBatch` and `transferJobTo` all take `opts copyOptions` and have
   no default: callers pass `m.cfg.Copy.options()`, and undo and the trash copy-out pass it
   with `noFollow()`. `batchResult.notice` (owners not kept) reaches the user through
   `fileOperationMsg.notice` / `undoDoneMsg.notice` and `m.notify`. `transferBatch` is the same and also returns a `batchResult`: `placed`, the `placedItem`s (src, dst, id, replaced, srcDir, srcDirLink) that went through whole, and `merged`, the directories merged into existing ones, which undo cannot take apart): each file goes
@@ -738,7 +811,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 - `rename.go` — rename in place (Shift+F6, Alt+R; the header comment has the rules).
   `renameTargets` opens an `inputModal` filled by `withValue` (cursor from `renameCursor`) for one
   target, and calls `multiRename(p, files)` (`multirename.go`) for two or more.
-  `checkRename` is the pure check (`errRenameUnchanged`); `renameJob` runs `listedDir` (the folder
+  `checkRename` is the pure check (`errRenameUnchanged`); `renameJobIn` runs `listedDir` (the folder
   must still be `dirID`; returns its resolved path) and then `renameLocal`, which works relative to `listedDir`'s handle and re-checks the
   entry (`stillUnchanged`), refuses a taken name with `errNameTaken` and renames with
   `RENAME_NOREPLACE`. Its `changed` argument is the advice text for an entry that changed. A name
@@ -764,7 +837,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   holds while a placeholder is half typed), `submit` (Enter only when `counts` finds no problem),
   and `layout` (`mrLayout`), which drops the optional parts to fit the box. Ctrl+M is the
   `multi_rename` action (`multiRenameTargets`).
-- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`, `chmodJob`, `chownJob`, `linkJob`, `packJob`; the kinds are `jobChmod`, `jobChown`, `jobLink`, `jobPack`)
+- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJobTo`, `deleteJob` / `deleteJobIn`, `trashJob`, `chmodJob`, `chownJob`, `linkJob`, `packJob`; the kinds are `jobChmod`, `jobChown`, `jobLink`, `jobPack`)
   and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
   command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]
   concurrency`, `setLimit`) and for every earlier unfinished job whose paths overlap, runs the
@@ -801,7 +874,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `sftp://host/path`), another non-local source is `sourceJobKey` (type and path). An opaque
   key is never looked up on the disk and overlaps only other keys.
 - `import.go` — the import engine (the header comment has the rules): a copy out of an
-  `importSource`, run by `transferJob` (a `jobCopy`) through `importBatch` /
+  `importSource`, run by `transferJobTo` (a `jobCopy`) through `importBatch` /
   `importBatchAt(ctx, items, src, dst *dirHandle, opts, prog)`. It lists each item's tree by
   `List` first (`scan`: `importNode`s; `importMaxDepth`, `importMaxEntries`, a listing that
   leads back above is refused), checks the free space, then writes with copy.go's helpers
@@ -1074,7 +1147,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 - Never walk a tree by joined paths. Open folders with `dirHandle` / `openChild` and look at,
   create, rename and remove entries with the `*at` calls relative to those verified folders;
   paths are for messages and records only.
-- Copy/move is plan → resolve → execute. `planTransferCmd` runs `planBatch`, which sorts the
+- Copy/move is plan → resolve → execute. `planTransferInto` runs `planBatch`, which sorts the
   batch into clean files, conflicts and rejected files (`..`, source == destination, a
   directory into itself) without touching anything. `Update` then opens the conflict dialog
   (`modal_conflict.go`) and only when every conflict is decided runs

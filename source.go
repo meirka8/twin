@@ -21,9 +21,9 @@ import (
 // source's own; on the local filesystem they are absolute OS paths.
 //
 // Changing files (copy, move, delete, mkdir) and handing them to other programs work only
-// on the local filesystem for now (see localOnly); the first writable source of another
-// kind will shape an interface for them. Files of an importSource can be copied out (see
-// transferRouteFor and import.go).
+// on the local filesystem (see localOnly), but for an SFTP pane: copies into it (upload.go),
+// and its own mkdir, rename and delete (sftp_write.go), which remoteWritable lets through.
+// Files of an importSource can be copied out (see transferRouteFor and import.go).
 //
 // Panes compare sources with ==, so an implementation must be comparable: a pointer, or a
 // struct of comparable fields. Check it with assertComparable.
@@ -65,6 +65,14 @@ func openIn(ctx context.Context, src Source, path string) (io.ReadCloser, error)
 // another path (through a symlink). It is optional; without it, only the path counts.
 type dirIdentifier interface {
 	DirID(path string) fileID
+}
+
+// A realDirSource can tell the real path a directory leads to (its symlinks resolved), so
+// that a pane records which folder it listed and an operation later acts only while the
+// directory still leads there (sftpSource.workFolder). It is optional; it does I/O, so it is
+// only called in a command (the listing).
+type realDirSource interface {
+	RealDir(dir string) (string, error)
 }
 
 // A spaceReporter can tell how much room is left on the filesystem a directory is on. It
@@ -109,8 +117,7 @@ type importSource interface {
 }
 
 // An uploadDest is a source files may be copied into from the local filesystem (a remote
-// filesystem: sftpSource). Declared so that transferRoute knows the case; until its writing
-// side comes, a copy into one is refused (errUploadNotYet).
+// filesystem: sftpSource), by the upload engine of upload.go (see transferRoute).
 type uploadDest interface {
 	Source
 	uploadDest()
@@ -205,6 +212,9 @@ func localOnly(action string, sources ...Source) error {
 		if isSearch(src) {
 			return fmt.Errorf("%s: %w", action, errSearchReadOnly)
 		}
+		if s, ok := src.(*sftpSource); ok { // It does some writes (remoteWritable), not this one
+			return fmt.Errorf("%s works on the local filesystem only, not on %s", action, s.label)
+		}
 		if _, ok := src.(importSource); ok {
 			return fmt.Errorf("%s: %w", action, errImportReadOnly)
 		}
@@ -213,6 +223,17 @@ func localOnly(action string, sources ...Source) error {
 		}
 	}
 	return nil
+}
+
+// remoteWritable is localOnly for the actions an SFTP pane takes on its own files, mkdir,
+// rename (one entry) and delete: it lets an *sftpSource through as well (see
+// sftp_write.go). Anything else on a remote pane (edit, open, the menu, the shell, chmod,
+// links, multi-rename, trash) stays localOnly.
+func remoteWritable(action string, src Source) error {
+	if _, ok := src.(*sftpSource); ok {
+		return nil
+	}
+	return localOnly(action, src)
 }
 
 // localFiles is localOnly for an action on single files, each acted on where it is as a
@@ -232,10 +253,11 @@ const (
 	routeRefused transferRoute = iota
 	routeCopy                  // copy.go's copier: local, or a copy out of a localBacked source, into local
 	routeImport                // import.go: a copy out of an importSource into local
+	routeUpload                // upload.go: a copy from local into an uploadDest
 )
 
-// errUploadNotYet refuses a copy into an uploadDest, whose writing side is still to come.
-var errUploadNotYet = errors.New("copying into it is not supported yet")
+// errUploadCopyOnly refuses a move into an uploadDest: files are only ever copied there.
+var errUploadCopyOnly = errors.New("files can only be copied there, not moved; copy them and delete what you no longer need")
 
 // errImportReadOnly refuses what would change files of an importSource, or hand them to a
 // program: they can only be viewed and copied out (see localOnly).
@@ -251,12 +273,16 @@ var errCopyOnly = errors.New("files there can only be copied, not moved; copy th
 //   - into it from a localBacked source (the trash, search results): the copier, copy only;
 //   - into it from an importSource (an archive, a remote filesystem): the import engine,
 //     copy only;
-//   - into an uploadDest from the local filesystem: refused for now (errUploadNotYet);
+//   - into an uploadDest from the local filesystem: the upload engine, copy only
+//     (errUploadCopyOnly);
 //   - anything else: refused, as localOnly words it.
 func transferRouteFor(move bool, src, dst Source) (transferRoute, error) {
 	action := transferAction(move)
-	if _, ok := dst.(uploadDest); ok && !move && isLocal(src) {
-		return routeRefused, fmt.Errorf("%s: %w", action, errUploadNotYet)
+	if _, ok := dst.(uploadDest); ok && isLocal(src) {
+		if move {
+			return routeRefused, fmt.Errorf("%s: %w", action, errUploadCopyOnly)
+		}
+		return routeUpload, nil
 	}
 	if err := localOnly(action, dst); err != nil {
 		return routeRefused, err

@@ -483,7 +483,7 @@ func TestSFTPConnectionsAreShared(t *testing.T) {
 	}
 	// A job reading from it holds it too.
 	f := remoteEntry(t, m.rightPane, "f")
-	spec := transferJob(src, cleanBatch(f), localFS{}, local, fileID{}, false, copyOptions{})
+	spec := transferJobTo(src, cleanBatch(f), localFS{}, local, fileID{}, "", false, copyOptions{})
 	if !slices.Contains(spec.sources, src) {
 		t.Fatalf("the job does not name its source: %+v", spec.sources)
 	}
@@ -515,8 +515,8 @@ func TestSFTPConnectionsAreShared(t *testing.T) {
 	}
 }
 
-// Everything that writes or runs a program refuses an SFTP pane; copying into one is not
-// there yet.
+// What runs a program, and a move either way, refuses an SFTP pane (its writes are
+// upload_test.go's).
 func TestSFTPRefusesWrites(t *testing.T) {
 	m, root, _, local := sftpModel(t, "")
 	writeFiles(t, root, "x", "f")
@@ -525,13 +525,9 @@ func TestSFTPRefusesWrites(t *testing.T) {
 	m = connectLeft(t, m, fakeHost, "/")
 	m = cursorTo(t, m, "f")
 	for k, want := range map[tea.KeyPressMsg]string{
-		press(tea.KeyF6):                     "can only be copied",
-		delKey:                               "can only be viewed and copied out",
-		trashKey:                             "can only be viewed and copied out",
-		press(tea.KeyF7):                     "can only be viewed and copied out",
-		press(tea.KeyF4):                     "can only be viewed and copied out",
-		{Code: 'o', Mod: tea.ModCtrl}:        "can only be viewed and copied out",
-		{Code: tea.KeyF6, Mod: tea.ModShift}: "can only be viewed and copied out",
+		press(tea.KeyF6):              "can only be copied",
+		press(tea.KeyF4):              "works on the local filesystem only, not on fakehost",
+		{Code: 'o', Mod: tea.ModCtrl}: "works on the local filesystem only, not on fakehost",
 	} {
 		m.errLog = nil
 		m2 := send(t, m, k)
@@ -542,13 +538,16 @@ func TestSFTPRefusesWrites(t *testing.T) {
 			}
 		}
 	}
-	// Local → SFTP.
+	// Local → SFTP: a move is refused.
 	m = send(t, m, press(tea.KeyTab))
 	m.errLog = nil
-	m = send(t, cursorTo2(t, m, "g"), press(tea.KeyF5))
-	assertLog(t, m, "not supported yet")
+	m = send(t, cursorTo2(t, m, "g"), press(tea.KeyF6))
+	assertLog(t, m, "files can only be copied there, not moved")
 	if _, err := os.Lstat(filepath.Join(root, "g")); err == nil {
-		t.Error("copied into the server")
+		t.Error("moved into the server")
+	}
+	if _, err := os.Lstat(filepath.Join(local, "g")); err != nil {
+		t.Error("the source went")
 	}
 }
 

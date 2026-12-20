@@ -156,6 +156,9 @@ type transferItem struct {
 	// ifOlder replaces the destination only while it is older than the source, by their
 	// modification times when the item runs: the user chose to overwrite it if older.
 	ifOlder bool
+	// existing is what the plan found at the destination, for a destination with no
+	// identity to check by (an upload: upload.go compares its type, mode, size and time).
+	existing file
 }
 
 // cleanItem is a file of the batch whose destination was free when it was planned.

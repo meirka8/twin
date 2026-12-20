@@ -639,7 +639,7 @@ func TestExtractPausesInsideASkip(t *testing.T) {
 	var once sync.Once
 	var jobID atomic.Int64
 	jm := r.m.jobs
-	spec := hook(transferJob(s, itemsAt(t, s, "/z"), localFS{}, dst, fileID{}, false, copyOptions{}), func(p progress) progress {
+	spec := hook(transferJobTo(s, itemsAt(t, s, "/z"), localFS{}, dst, fileID{}, "", false, copyOptions{}), func(p progress) progress {
 		return &hooked{progress: p,
 			onBytes: func(int64) {
 				once.Do(func() {

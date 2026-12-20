@@ -1826,11 +1826,82 @@ host key it does not know or that changed, a security key), Twin asks `Log in in
 itself and then stays in the background as a control master, and the pane connects through it.
 
 On a remote pane you can browse, view files (F3, quick view; text and hex, as for a file that is
-not local, and a remote document is never cached) and copy files and folders out to a local pane
-(F5): symlinks are copied as links, and a file is copied only if it reads to the size the server
-listed. Moving, deleting, renaming, new folders, copying into the server, editing, opening with
-a program, the user menu, the shell and the command line refuse a remote pane for now. Copy Path
-copies the remote path as text.
+not local, and a remote document is never cached), copy files and folders out to a local pane
+(F5) and into the server from a local pane (F5), make folders (F7), rename an entry (Shift+F6)
+and delete (Shift+F8). Symlinks are copied as links both ways, and a file is copied out only if
+it reads to the size the server listed. Copy Path copies the remote path as text. Moving either
+way (copy, then delete what you no longer need), the trash, Multi-Rename, permissions, owners,
+links, new files, packing into the server, editing, opening with a program, the user menu, the
+shell and the command line refuse a remote pane.
+
+Writing on a server is weaker than on the local disk, and Twin says how:
+
+- **By path.** SFTP has no folder handles, so every request names a whole path, which the server
+  resolves again each time. Twin has the server resolve the folder it works in first (its real
+  path, without symlinks), and right before it makes, renames, changes or removes anything in a
+  folder, or lists one to delete it, it looks at that folder again: still a folder and not a
+  symlink, of the mode and owner it had, and still reached without a symlink. A folder that
+  fails this is stopped there, with "changed since it was listed". An entry counts as unchanged
+  when it has the type, permissions, owner, size and modification time (to the second) it was
+  listed with (a folder's size and time are not compared). What is
+  left: remote entries have no identity, and another user of the server who swaps something in
+  the instant between the last look and the request still wins; with a little timing on the
+  server that instant is easy to hit.
+- **Safe paths.** So Twin follows OpenSSH's own rule for its key files: a folder is on a *safe
+  path* when every folder from `/` down to it is owned by you or root and writable by no one
+  else, a sticky folder such as `/tmp` excepted (others can add entries there but not rename
+  yours). Twin learns which user you are from an empty file it makes and removes again (in your
+  remote home, or else the folder it acts in), never from who owns the home, which can be someone
+  else's folder. Where the path is not safe, other users could redirect what Twin does to files
+  outside what you chose, so Twin does not delete, rename or copy into anything there: it says
+  `other users can change folders on HOST:PATH; Twin does not delete there: do it in a shell on
+  the server` (or rename, copy), before asking anything. When it cannot tell who you are, it
+  says so and refuses the same. On a safe path a delete still never goes into a folder that
+  someone else owns or others may write to ("left: other users can change it"), and a copy
+  never merges into one. New folders are not refused. The rule cannot guard against root, or
+  against yourself in another session.
+- **The folder you see is the folder Twin acts in.** A pane on a server lists the real folder
+  its path leads to (symlinks resolved), under the path you went to, and remembers it. A
+  delete, a rename or a copy into it goes ahead only while the path still leads to that folder;
+  if it leads elsewhere now (someone replaced a folder on the way with a symlink), Twin says
+  `changed since it was listed: it leads to another folder now; Ctrl+R lists it again`. If the
+  path led elsewhere by the time the listing was done, the listing says it changed while it was
+  listed, and Twin acts there only after Ctrl+R (`could not tell which folder this is`). The
+  path as you see it must be safe too: every symlink on it is followed by Twin itself, and none
+  may be someone else's in a folder others can write to (such as `/tmp`), nor lead through a
+  folder that someone else owns or others can write to.
+- **Copying in.** Each file is written to a new `.twin-up-*` name in a staging folder, also
+  `.twin-up-*`, that Twin makes in the destination folder, owner-only (`0700`) and checked so
+  before any file goes in, and removes at the end (in a folder the copy made itself, which is
+  owner-only while it is filled, the file is written there). The server creates the file with
+  its own default mode, as SFTP's open carries no mode here, so the staging folder is what keeps
+  others from opening it; the first request on it makes it owner-only too. Each file is then flushed to the server's disk
+  when the server offers `fsync@openssh.com`, given its permission bits (never setuid, setgid or
+  sticky) and time, then put in place. Its time is set by path, while the file is still open,
+  and the open file is then asked whether it got it; one that did not is not put in place. A
+  free name is taken with a hard link where the server offers `hardlink@openssh.com` (a link
+  never replaces anything), else with a plain rename, which OpenSSH's server refuses over an
+  existing name; either way a file that appears meanwhile is kept. Overwriting what you chose in
+  the conflict dialog happens only while it is still what the plan saw (type, permissions, size,
+  time), with `posix-rename@openssh.com`, which replaces in one step; a server without it gets no
+  overwrite at all, and says so. New folders are owner-only while they are filled, and get their
+  own mode and time at the end, each set right after a look at the folder. Folders you choose to
+  merge are entered only while they are folders (never through a symlink). A cancelled or failed
+  file leaves no `.twin-up-*` file behind, unless the connection is lost for good or its folder
+  changed, which the error says; files done before stay, as for any copy, and a new folder whose
+  copy did not finish is named in the error, left owner-only (`0700`). The free space is
+  checked when the server reports it. Symlinks are copied as links where the server makes them,
+  and skipped (and said) where it does not; devices, FIFOs and sockets are skipped; a mount point
+  inside a folder is not entered; a name with a backslash is refused, as a Windows server would
+  read it as a folder separator. The owner and `[copy] verify` do not apply.
+- **Delete is for good.** A server has no trash: F8 (or Delete) asks `No trash on HOST: delete for
+  good?`, which only Shift+Delete or Shift+F8 confirm (y, Esc, Enter do not), and Shift+F8 asks
+  as for a local permanent delete, saying there is no trash. A folder is deleted from the bottom
+  up, each entry from a listing made right then and looked at before it goes, its folder looked at
+  again too (see By path), a symlink as a link (never what it points to); a folder stays when
+  something in it could not be deleted. One delete stops after 100,000 entries, or 256 folders
+  deep, and says so.
+- **No undo.** Renames, new folders and copies on a server push nothing for Ctrl+Z.
 
 Connections:
 
@@ -2294,9 +2365,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - A pane's directory history is not saved; only the visit counts behind Recent are.
 - A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
   starts from `[panes]`.
-- SFTP panes are not watched (press Ctrl+R), have no git status or folder sizes, and can only
-  be browsed, viewed and copied out of so far. The checks right before an operation go by the
-  remote path and the size listed: a server has no file identity to compare.
+- SFTP panes are not watched (press Ctrl+R) and have no git status or folder sizes; files are
+  never moved to or from them, and a server's writes go by path, with no file identity to
+  compare (see [SFTP](#sftp)).
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
   `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the
@@ -2317,9 +2388,10 @@ renders it. Anything that touches the disk runs in a command off the UI thread a
 with a message, so the interface does not freeze.
 
 Each pane shows a directory of a *source* and reads its entries and files only through it. The
-local filesystem, the trash and the results of a [find](#find-files) are sources; archives and
-remote filesystems are meant to plug in as others. Copying, moving, deleting, creating folders and opening files with
-other programs are kept to the local filesystem.
+local filesystem, the trash and the results of a [find](#find-files) are sources, and so are
+archives and SFTP servers. Copying, moving, deleting, creating folders and opening files with
+other programs are kept to the local filesystem, but for an SFTP server's copies in, folders,
+renames and deletes (see [SFTP](#sftp)).
 
 Dialogs are modals on a stack: the one on top gets every key press and paste until it closes,
 so nothing reaches the panes or the dialog below it. A modal draws either a line in the status

@@ -38,6 +38,9 @@ type folderCreatedMsg struct {
 // folder was created in, whichever pane is active by then; the pane that asked for it gets
 // the cursor on the new folder, if it is still there.
 func (msg folderCreatedMsg) apply(m *model) tea.Cmd {
+	if i := slices.Index(m.planning, msg.source); i >= 0 { // Made, or not: see newFolder
+		m.planning = slices.Delete(slices.Clone(m.planning), i, i+1)
+	}
 	if msg.err != nil {
 		return m.reportError(msg.err)
 	}
@@ -62,6 +65,10 @@ func createFolderCmd(paneID int, src Source, dir, name string) tea.Cmd {
 	return func() tea.Msg {
 		path := filepath.Join(dir, name)
 		msg := folderCreatedMsg{paneID: paneID, source: src, folderPath: path}
+		if s, ok := src.(*sftpSource); ok { // No identity, and so no undo: see sftp_write.go
+			msg.err = s.mkdir(context.Background(), dir, name)
+			return msg
+		}
 		if err := localOnly("MkDir", src); err != nil {
 			msg.err = err
 			return msg
@@ -164,13 +171,18 @@ type transferPlannedMsg struct {
 	// source does not tell): the batch goes only into that folder, never into one put at
 	// its path since (a drive unmounted from under it, a folder replaced).
 	destID fileID
-	move   bool
+	// destReal is the real path the destination pane listed destPath as (pane.realDir), for
+	// a remote destination: the plan, the dialog and the batch all go to that folder only.
+	destReal string
+	move     bool
 }
 
 // apply reports the rejected files and runs the batch, or first asks about its conflicts.
 func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
-	if i := slices.Index(m.planning, msg.src); i >= 0 { // The plan is in: see holdsSource
-		m.planning = slices.Delete(slices.Clone(m.planning), i, i+1)
+	for _, src := range []Source{msg.src, msg.dst} { // The plan is in: see holdsSource
+		if i := slices.Index(m.planning, src); i >= 0 {
+			m.planning = slices.Delete(slices.Clone(m.planning), i, i+1)
+		}
 	}
 	var cmd tea.Cmd
 	if len(msg.plan.rejected) > 0 {
@@ -187,17 +199,23 @@ func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
 	return tea.Batch(cmd, c.run(m))
 }
 
-// planTransferCmd checks a copy/move batch from src against destDir of dst, listed as
-// destID, without touching any file; Update then resolves conflicts and runs the batch.
-func planTransferCmd(src Source, files []file, dst Source, destDir string, destID fileID, move bool) tea.Cmd {
+// planTransferInto checks a copy/move batch from src against destDir of dst, listed as
+// destID and, for a remote destination, as the real folder destReal (pane.realDir, which an
+// upload must still go to: see sftpSource.workFolder), without touching any file; Update
+// then resolves conflicts and runs the batch.
+func planTransferInto(src Source, files []file, dst Source, destDir string, destID fileID, destReal string, move bool) tea.Cmd {
 	return func() tea.Msg {
-		msg := transferPlannedMsg{src: src, dst: dst, destPath: destDir, destID: destID, move: move}
+		msg := transferPlannedMsg{src: src, dst: dst, destPath: destDir, destID: destID, destReal: destReal, move: move}
 		if err := transferSources(move, src, dst); err != nil {
 			msg.plan.rejected = []string{err.Error()}
 			return msg
 		}
 		if err := checkDestFolder(destDir, destID, move); err != nil {
 			msg.plan.rejected = []string{err.Error()}
+			return msg
+		}
+		if s, ok := dst.(*sftpSource); ok { // An upload: the destination is the server's
+			msg.plan = planUpload(src, files, s, destDir, destReal)
 			return msg
 		}
 		msg.plan = planBatch(src, files, destDir)
