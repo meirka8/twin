@@ -389,6 +389,9 @@ func kindOf(f file) entryKind {
 // entry returns the style of a pane entry, selected or not, on the cursor row of the
 // active pane or the inactive one or off it.
 func (s *styles) entry(f file, selected, cursor, active bool) lipgloss.Style {
+	if c := perfHooks.Load(); c != nil {
+		c.entryStyle.Add(1)
+	}
 	pane := 0
 	if active {
 		pane = 1

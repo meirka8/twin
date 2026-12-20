@@ -190,6 +190,9 @@ func entryFiles(dirPath string, entries []os.DirEntry) ([]file, error) {
 		path := filepath.Join(dirPath, entry.Name())
 		// One statx gives both what the pane shows and the identity operations check
 		// against, so the two always describe the same file.
+		if c := perfHooks.Load(); c != nil {
+			c.statx.Add(1)
+		}
 		st, err := statx(path, false)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // Gone since the directory was read
@@ -205,6 +208,9 @@ func entryFiles(dirPath string, entries []os.DirEntry) ([]file, error) {
 		isDir, broken := mode.IsDir(), false
 		if isSymlink {
 			// A link to a directory is entered like one; a broken link stays a file.
+			if c := perfHooks.Load(); c != nil {
+				c.linkStat.Add(1)
+			}
 			target, err := os.Stat(path)
 			if err == nil {
 				isDir = target.IsDir()
@@ -216,6 +222,9 @@ func entryFiles(dirPath string, entries []os.DirEntry) ([]file, error) {
 
 		var target, owner string
 		if isSymlink {
+			if c := perfHooks.Load(); c != nil {
+				c.readlink.Add(1)
+			}
 			target, _ = os.Readlink(path) // Only shown: a link that cannot be read shows none
 		}
 		if st.Mask&unix.STATX_UID != 0 {
