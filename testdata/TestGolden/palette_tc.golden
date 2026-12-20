@@ -20,8 +20,8 @@
 │ Relative Symlink                                         ││                                                          │
 │ Hard Link                                                ││                                                          │
 │ Pack                                              Alt+F5 ││                                                          │
-│ Trash                                    Alt+D F8 Delete ││                                                          │
-│ Trash (Ask)                                              ││                                                          │
+│ Trash                                          F8 Delete ││                                                          │
+│ Trash (Ask)                                        Alt+D ││                                                          │
 │ Delete                             Shift+F8 Shift+Delete ││                                                          │
 │ Undo                                              Ctrl+Z ││                                                          │
 │ Restore                                            Alt+Z ││                                                          │

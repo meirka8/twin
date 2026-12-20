@@ -74,7 +74,9 @@ func TestConfigKeys(t *testing.T) {
 		{"rebind", `[keys]
 copy = ["ctrl+k", "F5"]`, map[string][]string{"copy": {"ctrl+k", "f5"}}},
 		{"take a key from another action", `[keys]
-copy = ["Alt+D"]`, map[string][]string{"copy": {"alt+d"}, "trash": {"f8", "delete"}}},
+copy = ["Alt+D"]`, map[string][]string{"copy": {"alt+d"}, "trash_ask": {}, "trash": {"f8", "delete"}}},
+		{"alt+d back on trash", `[keys]
+trash = ["alt+d"]`, map[string][]string{"trash": {"alt+d"}, "trash_ask": {}}},
 		{"unbind", `[keys]
 trash = []`, map[string][]string{"trash": {}}},
 		{"swap", `[keys]
