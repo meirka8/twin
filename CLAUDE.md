@@ -793,7 +793,19 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   are skipped, links are made with their listed target. A node keeps its name and parent
   (`rel()`); the batch is bounded by `importMaxEntries`, `importMaxPathBytes` and
   `importMaxBytes`; every call into the source goes through `guardSource` (a panic is the
-  entry's error); a `listNote` is a notice, not a failure. No undo entry.
+  entry's error); a `listNote` is a notice, not a failure. No undo entry. A `streamSource`
+  (optional, `openStream(ctx, prog)`) gives a `fileStream` (`at`, `unpacks`, `open(p, label)`,
+  `close`): then `orderTrees` sorts the items and every folder's entries by the first stream
+  position below them (`importNode.at`), files are opened through the stream, and
+  `streamSkips` (the bytes unpacked past unchosen members) is added to the progress total.
+- `archive_stream.go` — `tarStream`, the `fileStream` of an `*archiveSource` on a tar (a zip
+  gives none; the header comment has the rules): holds the archive open (`archiveFile.open`,
+  then `changed` before each member), one decoder (`decompressor`) moving forward, `skip`
+  through unchosen members (progress, `prog.wait`), a restart for a member behind it (a hard
+  link), at most `streamMaxRestarts` (8) per copy, past which a member is refused
+  (`errStreamRestarts`), and `broken` / `brokenAt` after a decoder failure or panic, so
+  members past the damage are refused at once. An empty member is never read.
+  `streamMember` reads exactly the member's size.
 - `delete.go` — `deleteFiles`, a delete relative to open directory fds (`openat`,
   `unlinkat`): it never follows a symlink, never enters a mount point, checks for cancel
   between entries and reports one error per item, naming the inner path.

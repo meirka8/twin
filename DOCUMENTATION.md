@@ -1159,6 +1159,15 @@ to the outer archive; at most four archives deep.
   outside the folder you copy into: a file's mode keeps only its permission bits (no setuid),
   devices and FIFOs are skipped, symlinks are made as they are stored, and a file that unpacks
   to another size than the archive says, or fails its checksum, is not put in place.
+- Copying out of a tar. The files are copied in the order the tar holds them, so a compressed
+  tar is unpacked once, from its start, for the whole copy: a folder, a selection in any order,
+  or everything at the top. The job's progress counts what is unpacked on the way past files
+  you did not choose, and its line says `(unpacking up to it)` while that takes long. A hard
+  link, or a folder whose files are spread through the tar, unpacks it again from the start,
+  at most 8 times in one copy: a file that would need more is an error line, and copies on its
+  own. A
+  tar damaged halfway gives the files before the damage; each one after it is an error line. An
+  archive replaced or changed during the copy refuses the files not copied yet.
 - Odd entries. A name with a `..` part or a NUL byte is left out, a name that starts with `/`
   is read from the archive's top, the last of two entries with one name is the one listed (as
   tar extracts them), and a folder wins over a file of its name. The archive's top says what
@@ -2236,8 +2245,8 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
 - The trash panes are not watched: after a change from outside, press Ctrl+R.
-- In a compressed tar, each file copied out or viewed is unpacked from the start of the
-  archive, so copying many files out of a big `.tar.gz` takes long.
+- In a compressed tar, each file viewed (F3, quick view) is unpacked from the start of the
+  archive, and so is a copy out of a hard link or of a folder whose files are spread through it.
 - The time taken of a job in the jobs panel includes the time it was paused.
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
