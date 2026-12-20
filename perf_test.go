@@ -12,8 +12,9 @@ package main
 // (TWIN_PERF_REQUIRED=1): best of 5 under 250 ms, or TWIN_PERF_LIMIT_MS. The counting
 // gates (TestPerf*) run in every `go test`: they count calls rather than time them, so
 // they never flake, except TestPerfRenderFlat, which compares two renders' best times by
-// a ratio far from what they are. The 100k on-disk cases of the counting gates run only
-// with TWIN_PERF=1 (or TWIN_PERF_REQUIRED=1); the in-memory ones always do.
+// a ratio far from what they are (about 1; the limit 3, 5 under -race). The 100k on-disk
+// cases of the counting gates run only with TWIN_PERF=1 (or TWIN_PERF_REQUIRED=1); the
+// in-memory ones always do.
 
 import (
 	"fmt"
@@ -539,15 +540,10 @@ func TestPerfOwnerLookupOncePerUID(t *testing.T) {
 // Drawing a pane of 100,000 entries takes about as long as one of 1,000: under three
 // times, by the best of many renders each. In memory, so the disk plays no part.
 //
-// At 8.6 the ratio is 2.5 to 2.9: the key bar asks every F-key action whether it is
-// available (keyBarView → hasTargets → pane.targets → selectedFiles), which scans every
-// entry, and a frame draws the key bar twice (bars draws it for its height). 8.7 takes
-// that out; this gate keeps it out. Until then it runs only in the perf step of CI
-// (TWIN_PERF=1, no -race), which may fail.
+// The ratio is about 1 (2.5 to 2.9 before 8.7, when the key bar's hasTargets made the list
+// of targets, scanning every entry, for every F-key action, and bars drew the key bar for
+// its height). It runs in every `go test`, -race included (limit 5× there).
 func TestPerfRenderFlat(t *testing.T) {
-	if !perfOnDisk() || raceEnabled {
-		t.Skip("wall-clock ratio, near its limit until 8.7: TWIN_PERF=1, no -race")
-	}
 	ls := perfLSColors(t)
 	small, _, _ := firstPaint(perfModel(newPerfSource("/perf", 1000), "/perf", ls))
 	big, _, _ := firstPaint(perfModel(newPerfSource("/perf", perfEntries), "/perf", ls))
@@ -566,7 +562,11 @@ func TestPerfRenderFlat(t *testing.T) {
 		bestBig = best(big, bestBig)
 	}
 	t.Logf("render: 1k %v, 100k %v", bestSmall, bestBig)
-	if bestBig > 3*bestSmall {
-		t.Errorf("rendering 100k entries took %v, 1k %v: more than three times", bestBig, bestSmall)
+	limit := 3 // -race slows both alike, but a shared runner may slow one of them more
+	if raceEnabled {
+		limit = 5
+	}
+	if bestBig > time.Duration(limit)*bestSmall {
+		t.Errorf("rendering 100k entries took %v, 1k %v: more than %d times", bestBig, bestSmall, limit)
 	}
 }

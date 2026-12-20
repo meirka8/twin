@@ -26,6 +26,9 @@ func (m model) View() tea.View {
 // statusBarHeight is the height of the status bar: one line, even when it is empty.
 const statusBarHeight = 1
 
+// keyBarHeight is the height of the key bar when a key fits: one line (keyBarView).
+const keyBarHeight = 1
+
 // paneBorder is the height and the width the border adds to a pane's content.
 const paneBorder = 2
 
@@ -76,8 +79,8 @@ func (m *model) bars() screenBars {
 	}
 	b.status, room = true, room-statusBarHeight
 	keys := 0
-	if bar := m.keyBarView(); bar != "" {
-		keys = lipgloss.Height(bar)
+	if len(m.keyBarHints()) > 0 { // The key bar is one line (keyBarView), not drawn here
+		keys = keyBarHeight
 	}
 	if n := len(m.stripJobs()); n > 0 && room >= 1 {
 		b.strip = 1

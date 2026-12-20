@@ -270,7 +270,8 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 	id, spec := p.id, p.sort
 	return func() tea.Msg {
 		msg := directoryLoadedMsg{paneID: id, seq: seq, source: src, requested: dir, path: dir, focusPath: focusPath, sort: spec}
-		msg.files, msg.listed, msg.realDir, msg.err = listReal(src, dir, spec)
+		var listedID fileID // The identity of the folder read, if the source tells it
+		msg.files, msg.listed, msg.realDir, listedID, msg.err = listReal(src, dir, spec)
 		msg.complete = msg.listed && msg.err == nil
 		if _, remote := src.(*sftpSource); remote && !msg.listed && transportError(msg.err) {
 			msg.keepShown = true
@@ -280,8 +281,9 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 			if !ok {
 				break
 			}
-			files, listed, real, err := listReal(src, parent, spec)
+			files, listed, real, id, err := listReal(src, parent, spec)
 			if listed {
+				listedID = id
 				gone := fmt.Errorf("%s is gone, so the pane went up to %s", dir, parent)
 				msg.path, msg.files, msg.listed, msg.err, msg.focusPath = parent, files, true, errors.Join(gone, err), at
 				msg.realDir = real
@@ -292,6 +294,16 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 		}
 		if s, ok := src.(dirIdentifier); ok && msg.listed {
 			msg.dirID = s.DirID(msg.path) // Only to recognise the directory under another path
+			if listedID.known() {
+				// The folder whose entries these are. If the path leads to another one now,
+				// it was swapped while it was read: the listing is of the old one, under
+				// its own identity, so no operation takes it for the new one.
+				if !listedID.same(msg.dirID) {
+					msg.complete = false
+					msg.err = errors.Join(msg.err, fmt.Errorf("%s changed while it was listed; Ctrl+R lists it again", msg.path))
+				}
+				msg.dirID = listedID
+			}
 		}
 		if s, ok := src.(spaceReporter); ok && msg.listed {
 			free, err := s.FreeSpace(msg.path)
@@ -318,39 +330,51 @@ func listDir(src Source, dir string, spec sortSpec) (files []file, listed bool, 
 // listing; when it did not, the listing still stands, with a note. A connection's failure
 // on the first REALPATH is the result at once, not listed (the pane keeps what it shows);
 // any other error of it, or of the second, is said with the listing.
-func listReal(src Source, dir string, spec sortSpec) (files []file, listed bool, real string, err error) {
+// For an identifiedLister, id is the identity of the folder read (see listCmd).
+func listReal(src Source, dir string, spec sortSpec) (files []file, listed bool, real string, id fileID, err error) {
 	rd, ok := src.(realDirSource)
 	if !ok {
-		files, listed, err = listDir(src, dir, spec)
-		return files, listed, "", err
+		files, listed, id, err = listDirID(src, dir, dir, spec)
+		return files, listed, "", id, err
 	}
 	before, berr := rd.RealDir(dir)
 	if berr != nil {
 		if transportError(berr) {
-			return nil, false, "", berr
+			return nil, false, "", fileID{}, berr
 		}
 		files, listed, err = listDir(src, dir, spec) // Gone, say: the listing says so
 		if listed {
 			err = errors.Join(err, berr)
 		}
-		return files, listed, "", err
+		return files, listed, "", fileID{}, err
 	}
 	files, listed, err = listDirAs(src, before, dir, spec)
 	if !listed {
-		return files, false, "", err
+		return files, false, "", fileID{}, err
 	}
 	after, aerr := rd.RealDir(dir)
 	if aerr == nil && after == before {
-		return files, true, before, err
+		return files, true, before, fileID{}, err
 	}
-	return files, true, "", errors.Join(err, aerr, fmt.Errorf("%s changed while it was listed; Ctrl+R lists it again", dir))
+	return files, true, "", fileID{}, errors.Join(err, aerr, fmt.Errorf("%s changed while it was listed; Ctrl+R lists it again", dir))
 }
 
 // listDirAs is listDir of the directory real of src, shown as dir: its entries' paths are
 // dir's, and ".." is dir's parent (real is where dir led when it was resolved: see
 // realDirSource).
 func listDirAs(src Source, real, dir string, spec sortSpec) (files []file, listed bool, err error) {
-	files, err = src.List(real)
+	files, listed, _, err = listDirID(src, real, dir, spec)
+	return files, listed, err
+}
+
+// listDirID is listDirAs, and for an identifiedLister the identity of the folder it read
+// (zero otherwise).
+func listDirID(src Source, real, dir string, spec sortSpec) (files []file, listed bool, id fileID, err error) {
+	if il, ok := src.(identifiedLister); ok {
+		files, id, err = il.ListID(real)
+	} else {
+		files, err = src.List(real)
+	}
 	if real != dir {
 		for i := range files {
 			files[i].Path = filepath.Join(dir, files[i].Name)
@@ -358,18 +382,20 @@ func listDirAs(src Source, real, dir string, spec sortSpec) (files []file, liste
 	}
 	var note listNote
 	listed = err == nil || len(files) > 0 || errors.As(err, &note)
-	files = sortFiles(files, spec)
-	if parent, ok := src.Parent(dir); ok {
-		dotdot := file{Name: "..", Path: parent, IsDir: true, IsParent: true, Mode: os.ModeDir}
-		if s, ok := src.(statSource); ok {
-			// The time and mode are only shown: without them the status bar shows neither.
-			if info, err := s.Stat(parent); err == nil {
-				dotdot.ModTime, dotdot.Mode, dotdot.Owner = info.ModTime(), info.Mode(), ownerOf(info)
-			}
-		}
-		files = append([]file{dotdot}, files...)
+	parent, hasParent := src.Parent(dir)
+	if !hasParent {
+		return sortFiles(files, spec), listed, id, err
 	}
-	return files, listed, err
+	files = sortFilesAfter(files, spec, 1) // Room for ".." in front
+	dotdot := file{Name: "..", Path: parent, IsDir: true, IsParent: true, Mode: os.ModeDir}
+	if s, ok := src.(statSource); ok {
+		// The time and mode are only shown: without them the status bar shows neither.
+		if info, err := s.Stat(parent); err == nil {
+			dotdot.ModTime, dotdot.Mode, dotdot.Owner = info.ModTime(), info.Mode(), ownerOf(info)
+		}
+	}
+	files[0] = dotdot
+	return files, listed, id, err
 }
 
 // applyListing installs a listing from loadDirectoryCmd and reports whether it did, and
@@ -518,6 +544,25 @@ func (p pane) targets() []file {
 		files = []file{f}
 	}
 	return files
+}
+
+// hasTargets is len(p.targets()) > 0 || p.hiddenSelected() > 0 without making the list,
+// for the key bar, which asks it for every action at every frame: a cursor on an entry
+// always gives a target (the entry, the selection, or a hidden selection the action then
+// refuses), and on ".." or nothing, a selected entry of the listing, shown or not, does.
+func (p pane) hasTargets() bool {
+	if f, ok := p.cursorFile(); ok && !f.IsParent {
+		return true
+	}
+	if len(p.selected) == 0 {
+		return false
+	}
+	for i := range p.all {
+		if _, ok := p.selected[p.all[i].Path]; ok && !p.all[i].IsParent {
+			return true
+		}
+	}
+	return false
 }
 
 // paneKeys are the keys update moves around the pane with. The config cannot give them to

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -81,53 +83,98 @@ func (s sortSpec) label(ascii bool) string {
 //
 // The keys are worked out once per entry, not at every comparison: a pane may list a
 // hundred thousand entries, and sorts them again at every Ctrl+F3 to Ctrl+F6.
-func sortFiles(files []file, spec sortSpec) []file {
+func sortFiles(files []file, spec sortSpec) []file { return sortFilesAfter(files, spec, 0) }
+
+// sortFilesAfter is sortFiles with lead zero entries in front of the sorted ones, for the
+// caller to fill (listDir's ".."), so the listing is not copied again to make room.
+func sortFilesAfter(files []file, spec sortSpec, lead int) []file {
 	if c := perfHooks.Load(); c != nil {
 		c.sorts.Add(1)
 	}
 	// The comparisons read only items, small and side by side, never the files.
 	type item struct {
-		group     int   // ".." 0, then with dirsFirst the directories 1 and the files 2
-		key       int64 // The time or the size, turned around for the reverse order
+		group     int       // ".." 0, then with dirsFirst the directories 1 and the files 2
+		key       int64     // The time or the size, turned around for the reverse order
+		head      [2]uint64 // The first 16 bytes of name, padded with zeros (see keyHead)
 		name, ext string
-	}
-	keyOf := func(s string) string { return s }
-	if spec.natural {
-		keyOf = naturalKey
 	}
 	flip := spec.key.descending() != spec.reverse
 	items := make([]item, len(files))
-	for i := range files {
-		f := &files[i]
-		it := item{group: 2, name: keyOf(f.shownName())} // A search result by its path
-		switch {
-		case f.IsParent:
-			it.group = 0
-		case spec.dirsFirst && f.IsDir:
-			it.group = 1
+	// A part of the items at a time, the parts side by side for a long listing. The
+	// natural keys of a part are written one after the other into one buffer, and each
+	// item's key is a slice of it: a few allocations a sort rather than two an entry. The
+	// keys live only as long as the sort.
+	inParts(len(files), func(lo, hi int) {
+		type span struct{ name, ext [2]int32 }
+		var arena []byte
+		var spans []span
+		if spec.natural {
+			arena = make([]byte, 0, 32*(hi-lo))
+			spans = make([]span, hi-lo)
 		}
-		switch spec.key {
-		case sortExt:
-			it.ext = keyOf(extOf(*f))
-		case sortTime:
-			it.key = timeKey(f.ModTime)
-		case sortSize:
-			it.key = f.Size
-			if f.IsDir {
-				it.key = -1
+		for i := lo; i < hi; i++ {
+			f := &files[i]
+			it := item{group: 2, name: f.shownName()} // A search result by its path
+			if spec.natural {
+				start := len(arena)
+				arena = appendNaturalKey(arena, it.name)
+				spans[i-lo].name = [2]int32{int32(start), int32(len(arena))}
+			}
+			switch {
+			case f.IsParent:
+				it.group = 0
+			case spec.dirsFirst && f.IsDir:
+				it.group = 1
+			}
+			switch spec.key {
+			case sortExt:
+				it.ext = extOf(*f)
+				if spec.natural {
+					start := len(arena)
+					arena = appendNaturalKey(arena, it.ext)
+					spans[i-lo].ext = [2]int32{int32(start), int32(len(arena))}
+				}
+			case sortTime:
+				it.key = timeKey(f.ModTime)
+			case sortSize:
+				it.key = f.Size
+				if f.IsDir {
+					it.key = -1
+				}
+			}
+			if flip {
+				it.key = -it.key - 1 // Never overflows, unlike -key
+			}
+			items[i] = it
+		}
+		if spec.natural {
+			keys := string(arena)
+			for i := lo; i < hi; i++ {
+				sp := &spans[i-lo]
+				items[i].name = keys[sp.name[0]:sp.name[1]]
+				items[i].ext = keys[sp.ext[0]:sp.ext[1]]
 			}
 		}
-		if flip {
-			it.key = -it.key - 1 // Never overflows, unlike -key
+		for i := lo; i < hi; i++ {
+			items[i].head = keyHead(items[i].name)
 		}
-		items[i] = it
+	})
+	// byName compares the names of a and b as strings.Compare does, mostly by their heads.
+	byName := func(a, b *item) int {
+		if c := cmp.Compare(a.head[0], b.head[0]); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.head[1], b.head[1]); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
 	}
 	// Sorted by index, which moves four bytes an entry rather than the items.
 	order := make([]int32, len(items))
 	for i := range order {
 		order[i] = int32(i)
 	}
-	slices.SortFunc(order, func(i, j int32) int {
+	sortInParts(order, func(i, j int32) int {
 		a, b := &items[i], &items[j]
 		if a.group != b.group {
 			return cmp.Compare(a.group, b.group)
@@ -139,7 +186,7 @@ func sortFiles(files []file, spec sortSpec) []file {
 		case sortTime, sortSize:
 			c = cmp.Compare(a.key, b.key)
 		default:
-			c = strings.Compare(a.name, b.name)
+			c = byName(a, b)
 		}
 		if flip && (spec.key == sortExt || spec.key == sortName) {
 			c = -c
@@ -148,7 +195,7 @@ func sortFiles(files []file, spec sortSpec) []file {
 			return c
 		}
 		if spec.key != sortName { // By name, a to z, whichever way the key goes
-			if c := strings.Compare(a.name, b.name); c != 0 {
+			if c := byName(a, b); c != 0 {
 				return c
 			}
 		}
@@ -156,11 +203,104 @@ func sortFiles(files []file, spec sortSpec) []file {
 		fa, fb := &files[i], &files[j]
 		return cmp.Or(strings.Compare(fa.Name, fb.Name), strings.Compare(fa.Path, fb.Path))
 	})
-	out := make([]file, len(order))
-	for j, i := range order {
-		out[j] = files[i]
-	}
+	out := make([]file, lead+len(order))
+	inParts(len(order), func(lo, hi int) {
+		for j := lo; j < hi; j++ {
+			out[lead+j] = files[order[j]]
+		}
+	})
 	return out
+}
+
+// sortPartMin is the least entries a part of a sort has (see inParts), and sortParts how
+// many parts at most. Tests change sortPartMin, to sort small listings in parts too.
+var (
+	sortPartMin = 8192
+	sortParts   = min(runtime.GOMAXPROCS(0), 8)
+)
+
+// inParts calls f for the ranges lo to hi that make up 0 to n, side by side in goroutines
+// when n is large (sortPartMin), and returns once every call has.
+func inParts(n int, f func(lo, hi int)) {
+	parts := min(sortParts, n/max(sortPartMin, 1))
+	if parts <= 1 {
+		f(0, n)
+		return
+	}
+	per := (n + parts - 1) / parts
+	var wg sync.WaitGroup
+	for lo := 0; lo < n; lo += per {
+		wg.Go(func() { f(lo, min(lo+per, n)) })
+	}
+	wg.Wait()
+}
+
+// sortInParts sorts order by compare, which must be a total order: in parts side by side
+// for a long one (see inParts), merged two by two, so the result is the one a single sort
+// gives.
+func sortInParts(order []int32, compare func(i, j int32) int) {
+	parts := min(sortParts, len(order)/max(sortPartMin, 1))
+	if parts <= 1 {
+		slices.SortFunc(order, compare)
+		return
+	}
+	per := (len(order) + parts - 1) / parts
+	var bounds []int // Where each sorted run starts, and the end
+	for lo := 0; lo < len(order); lo += per {
+		bounds = append(bounds, lo)
+	}
+	bounds = append(bounds, len(order))
+	var wg sync.WaitGroup
+	for k := 0; k+1 < len(bounds); k++ {
+		wg.Go(func() { slices.SortFunc(order[bounds[k]:bounds[k+1]], compare) })
+	}
+	wg.Wait()
+	buf := make([]int32, len(order))
+	src, dst := order, buf
+	for len(bounds) > 2 {
+		var next []int
+		for k := 0; k+1 < len(bounds); k += 2 {
+			next = append(next, bounds[k])
+			if k+2 >= len(bounds) { // An odd run out: copied as it is
+				copy(dst[bounds[k]:bounds[k+1]], src[bounds[k]:bounds[k+1]])
+				continue
+			}
+			lo, mid, hi := bounds[k], bounds[k+1], bounds[k+2]
+			wg.Go(func() { mergeRuns(dst[lo:hi], src[lo:mid], src[mid:hi], compare) })
+		}
+		wg.Wait()
+		next = append(next, len(order))
+		bounds = next
+		src, dst = dst, src
+	}
+	if &src[0] != &order[0] {
+		copy(order, src)
+	}
+}
+
+// mergeRuns merges the sorted runs a and b into out, a's first where they compare equal.
+func mergeRuns(out, a, b []int32, compare func(i, j int32) int) {
+	k := 0
+	for len(a) > 0 && len(b) > 0 {
+		if compare(b[0], a[0]) < 0 {
+			out[k], b = b[0], b[1:]
+		} else {
+			out[k], a = a[0], a[1:]
+		}
+		k++
+	}
+	k += copy(out[k:], a)
+	copy(out[k:], b)
+}
+
+// keyHead is the first 16 bytes of s as two numbers, big-endian, padded with zeros: when
+// the heads of two strings differ, they compare as the strings do, since a zero is the
+// smallest byte and a string that runs out before another is the smaller. Equal heads
+// say nothing, and the strings are compared.
+func keyHead(s string) [2]uint64 {
+	var b [16]byte
+	copy(b[:], s)
+	return [2]uint64{binary.BigEndian.Uint64(b[:8]), binary.BigEndian.Uint64(b[8:])}
 }
 
 // timeKey is t as a number that orders times as they go, the zero time first.
@@ -187,8 +327,10 @@ func extOf(f file) string {
 // value in four bytes and the value's digits, so it compares with a run of digits at the
 // same place by length and then digit by digit, and with any other character as a digit
 // does. A byte that is not UTF-8 is kept, after the replacement character.
-func naturalKey(s string) string {
-	b := make([]byte, 0, len(s)+8)
+func naturalKey(s string) string { return string(appendNaturalKey(make([]byte, 0, len(s)+8), s)) }
+
+// appendNaturalKey appends the naturalKey of s to b.
+func appendNaturalKey(b []byte, s string) []byte {
 	for i := 0; i < len(s); {
 		c := s[i]
 		switch {
@@ -216,7 +358,7 @@ func naturalKey(s string) string {
 			i += size
 		}
 	}
-	return string(b)
+	return b
 }
 
 // naturalCompare compares names in natural order (see naturalKey). It returns 0 for names
@@ -389,10 +531,10 @@ const (
 // while hidden files are; and with a quick filter, a name that does not match it hidden,
 // a directory too: the filter is for finding names, not for walking. The filter is
 // prepared once, for every entry of the listing.
-func (p pane) hider() func(f file) hideCause {
+func (p pane) hider() func(f *file) hideCause {
 	hideDot, q := p.hideHidden, p.filter.Value()
 	fm := newFilterMatcher(q)
-	return func(f file) hideCause {
+	return func(f *file) hideCause {
 		switch {
 		case f.IsParent:
 			return shown
@@ -409,9 +551,9 @@ func (p pane) hider() func(f file) hideCause {
 func (p pane) visible(all []file) []file {
 	hide := p.hider()
 	out := make([]file, 0, len(all))
-	for _, f := range all {
-		if hide(f) == shown {
-			out = append(out, f)
+	for i := range all {
+		if hide(&all[i]) == shown {
+			out = append(out, all[i])
 		}
 	}
 	return out
@@ -516,9 +658,9 @@ func (p pane) hiddenSelection() (n int, causes map[hideCause]bool) {
 	}
 	hide := p.hider()
 	causes = make(map[hideCause]bool)
-	for _, f := range p.all {
-		if _, ok := p.selected[f.Path]; ok {
-			if c := hide(f); c != shown {
+	for i := range p.all {
+		if _, ok := p.selected[p.all[i].Path]; ok {
+			if c := hide(&p.all[i]); c != shown {
 				n++
 				causes[c] = true
 			}
@@ -549,7 +691,7 @@ func (p pane) hiddenFocus(path string) string {
 	if i < 0 {
 		return ""
 	}
-	c := p.hider()(p.all[i])
+	c := p.hider()(&p.all[i])
 	if c == shown {
 		return ""
 	}

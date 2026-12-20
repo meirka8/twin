@@ -154,6 +154,16 @@ var (
 
 func (localFS) List(dir string) ([]file, error) { return readDirectory(dir) }
 
+// ListID is List, and the identity of the folder read (see identifiedLister).
+func (localFS) ListID(dir string) ([]file, fileID, error) { return readDirectoryID(dir) }
+
+// identifiedLister is an optional Source interface: ListID lists a directory as List does
+// and also gives the identity of the directory it read, which listCmd records rather than
+// DirID's of the path afterwards.
+type identifiedLister interface {
+	ListID(dir string) ([]file, fileID, error)
+}
+
 func (localFS) Stat(path string) (fs.FileInfo, error) { return os.Stat(path) }
 
 func (localFS) DirID(path string) fileID { return localID(path, true) }
