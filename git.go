@@ -39,6 +39,9 @@ package main
 //     git until gitTimeout.
 //   - sets core.hooksPath=/dev/null, so that no hook of the repository's could run even if
 //     a command did write the index (post-index-change) or ran one;
+//   - is found over PATH's absolute entries only and gets a PATH of those only
+//     (absoluteEnv), so neither git nor a program git starts through a shell (the user's
+//     own git-lfs filter) is looked for in the repository through a relative PATH entry;
 //   - drops GIT_CONFIG from the environment: with it, `git config --list` reads that file
 //     alone, so the repository's filters would go unseen and unpinned while the command
 //     itself still reads .git/config (see gitEnv).
@@ -124,10 +127,22 @@ var runGit = func(ctx context.Context, dir string, args ...string) ([]byte, erro
 	return gitCommand(ctx, dir, args...).Output()
 }
 
-// gitCommand is the command runGit runs: git with gitSafeArgs, in dir, with gitEnv.
+// gitCommand is the command runGit runs: git with gitSafeArgs, in dir, with gitEnv. git is
+// found over the absolute entries of PATH only (absoluteLookPath), and its environment keeps
+// only those (absoluteEnv): git runs in the browsed repository, and so do the programs it
+// starts through a shell (the user's filter.lfs.clean `git-lfs clean -- %f`, say), which a
+// relative PATH entry would find there (see Trust).
 func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append(append(append([]string{}, gitSafeArgs...), "-C", dir), args...)...)
-	cmd.Env = gitEnv(os.Environ(), gitCeiling(dir))
+	argv := append(append(append([]string{}, gitSafeArgs...), "-C", dir), args...)
+	prog, lookErr := absoluteLookPath("git")
+	if lookErr != nil {
+		prog = "/nonexistent/git" // Never looked up: cmd.Err makes Start fail
+	}
+	cmd := exec.CommandContext(ctx, prog, argv...)
+	if lookErr != nil {
+		cmd.Err = lookErr // An *exec.Error wrapping exec.ErrNotFound: no git status
+	}
+	cmd.Env = absoluteEnv(gitEnv(os.Environ(), gitCeiling(dir)))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 500 * time.Millisecond

@@ -67,6 +67,16 @@ Phase 8, to be released as 1.0.0.
   Delete, Rename, Multi-Rename and Pack refuse and ask to press again, so a key pressed at that
   instant does not act on what the plugin chose.
 
+### Security
+
+- Git runs with only the absolute entries of `PATH`, and is itself found through them: with a
+  relative entry such as `.`, the user's own git-lfs filter, which git runs through a shell in
+  the browsed repository, could start a `git-lfs` program the repository holds just by browsing
+  it (status and diff alike).
+- The half second after a plugin's reply moved the panes now also holds the user menu (opening
+  it and running an entry), every plugin action, Permissions and Owner, checked where each
+  chooses its work and not only by action name.
+
 ## 0.9.0 - Virtual filesystems
 
 - Archives as folders: zip, tar (gzip, bzip2, xz, zstd) and 7z (through 7-Zip) browse like

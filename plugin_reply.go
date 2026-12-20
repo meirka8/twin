@@ -33,8 +33,11 @@ import (
 //     a dialog may open in between. A reload, which keeps the folder, still applies.
 //   - Once a focus, select or goto has moved a pane, the operations that act on the
 //     cursor's entry or the selection (pluginGuarded: copy, move, trash, delete, rename,
-//     pack) refuse for pluginMoveGuard, by keyClock, with "press again": a key pressed in
-//     the instant the plugin moved things is not taken for a choice of what it moved to.
+//     pack, the user menu, permissions, owner, and every plugin) refuse for
+//     pluginMoveGuard, by keyClock, with "press again": a key pressed in the instant the
+//     plugin moved things is not taken for a choice of what it moved to. action.do checks
+//     by name, and the places that choose the work check again (pluginHeld:
+//     openUserMenu, runMenuEntry, runPlugin, chmodTargets, chownTargets).
 //   - Names are matched byte for byte against the entries the pane shows; "..", a name the
 //     pane hides (a filter, hidden files), a name it does not list and a name two entries
 //     have (search results) are never taken, and the notice counts what was left out.
@@ -260,15 +263,37 @@ func (m *model) heldGoto(msg directoryLoadedMsg) (held bool, note string) {
 const pluginMoveGuard = 500 * time.Millisecond
 
 // pluginGuarded are the actions that act on the cursor's entry or the selection, which a
-// plugin's reply may just have changed.
+// plugin's reply may just have changed. A plugin's own action (pluginPrefix) is one too
+// (isPluginGuarded). The places that choose the work check again (pluginHeld): opening the
+// user menu and running its entry, running a plugin, opening Permissions and Owner, so
+// that a way there other than the action (the menu's own keys, the palette) is held too.
 var pluginGuarded = map[string]bool{
 	"copy": true, "move": true, "trash": true, "trash_ask": true, "delete_permanently": true,
 	"rename": true, "multi_rename": true, "pack": true,
+	"user_menu": true, "chmod": true, "chown": true,
+}
+
+// isPluginGuarded reports whether the action called name refuses for pluginMoveGuard after
+// a plugin moved the panes.
+func isPluginGuarded(name string) bool {
+	return pluginGuarded[name] || strings.HasPrefix(name, pluginPrefix)
 }
 
 // pluginJustMoved reports whether a plugin moved the panes less than pluginMoveGuard ago.
 func (m *model) pluginJustMoved() bool {
 	return !m.pluginMoved.IsZero() && m.keyClock().Sub(m.pluginMoved) < pluginMoveGuard
+}
+
+// pluginHeldNotice is what a guarded operation says while pluginJustMoved.
+const pluginHeldNotice = "A plugin just changed the panes; press again"
+
+// pluginHeld is the guard where an operation chooses its work: while pluginJustMoved it
+// shows pluginHeldNotice and returns true, and the caller returns cmd and does nothing.
+func (m *model) pluginHeld() (cmd tea.Cmd, held bool) {
+	if !m.pluginJustMoved() {
+		return nil, false
+	}
+	return m.notify(pluginHeldNotice), true
 }
 
 // applyMoves does the reply's moves on the panes still on what the request described (see

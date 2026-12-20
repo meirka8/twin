@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1030,5 +1031,82 @@ func TestGitStatusRefusesAColonInTheCeiling(t *testing.T) {
 	}
 	if _, err := loadGitStatus(context.Background(), root); !errors.Is(err, errNoGitStatus) {
 		t.Errorf("loadGitStatus under a ':' path = %v, want errNoGitStatus", err)
+	}
+}
+
+// TestGitRunsNothingFromTheRepositoryThroughPATH: with a relative entry in PATH, the user's
+// own git-lfs filter (`git-lfs clean -- %f`, run by sh in the repository) would find a
+// ./git-lfs the repository holds. Neither the status nor the diff may run it.
+func TestGitRunsNothingFromTheRepositoryThroughPATH(t *testing.T) {
+	isolateGit(t)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	mustWrite(t, global, "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	root := filepath.Join(t.TempDir(), "repo")
+	mustMkdir(t, root)
+	marker := filepath.Join(t.TempDir(), "PWNED")
+	gitCmd(t, root, "init", "-q")
+	mustWrite(t, filepath.Join(root, "a.txt"), "a\n")
+	gitCmd(t, root, "add", "a.txt")
+	gitCmd(t, root, "commit", "-q", "-m", "init")
+	// The attributes and the program come after the commit, as a checkout would bring them:
+	// committing them here would run the program as the test's own doing.
+	mustWrite(t, filepath.Join(root, ".gitattributes"), "* filter=lfs\n")
+	lfs := filepath.Join(root, "git-lfs")
+	mustWrite(t, lfs, "#!/bin/sh\ntouch '"+marker+"'\ncat\n")
+	if err := os.Chmod(lfs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustChange(t, filepath.Join(root, "a.txt"), "b\n")
+	t.Setenv("PATH", ".:"+os.Getenv("PATH"))
+
+	ran := func(what string) bool {
+		t.Helper()
+		_, err := os.Stat(marker)
+		if err == nil {
+			if rerr := os.Remove(marker); rerr != nil {
+				t.Fatal(rerr)
+			}
+			return true
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return false
+	}
+	_, _ = gitTry(root, "status", "--porcelain")
+	if !ran("plain git status") {
+		t.Fatal("plain git status did not run ./git-lfs, so this test checks nothing")
+	}
+	_, _ = gitTry(root, "diff-files", "-p")
+	if !ran("plain git diff-files") {
+		t.Fatal("plain git diff-files did not run ./git-lfs, so this test checks nothing")
+	}
+
+	s, err := loadGitStatus(t.Context(), root)
+	if err != nil || s == nil {
+		t.Fatalf("loadGitStatus = %+v, %v", s, err)
+	}
+	if ran("loadGitStatus") {
+		t.Error("reading the status ran ./git-lfs from the repository through a relative PATH entry")
+	}
+	if _, _, err := gitDiff(t.Context(), gitDiffSpec{root: root, rel: "a.txt", mode: diffWorktree}); err != nil {
+		t.Logf("gitDiff: %v", err) // Whatever its result, it must not have run the program
+	}
+	if ran("gitDiff") {
+		t.Error("the diff ran ./git-lfs from the repository through a relative PATH entry")
+	}
+}
+
+func TestGitCommandEnvironmentHasAnAbsolutePATH(t *testing.T) {
+	t.Setenv("PATH", ".:bin::/usr/bin")
+	cmd := gitCommand(t.Context(), t.TempDir(), "status")
+	for _, kv := range cmd.Env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok && v != "/usr/bin" {
+			t.Errorf("PATH = %q, want /usr/bin", v)
+		}
+	}
+	if cmd.Err == nil && !filepath.IsAbs(cmd.Path) {
+		t.Errorf("git = %q, want an absolute path", cmd.Path)
 	}
 }

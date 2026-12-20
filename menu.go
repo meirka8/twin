@@ -573,6 +573,9 @@ func menuConfigured(entries []menuEntry, e menuEntry) bool {
 // openUserMenu opens the user menu on the active pane, which must be on the local
 // filesystem: its commands are given paths.
 func (m *model) openUserMenu() tea.Cmd {
+	if cmd, held := m.pluginHeld(); held { // A plugin just moved what it would act on
+		return cmd
+	}
 	if err := localOnly(menuAction, m.activePane().source); err != nil {
 		return m.reportError(err)
 	}
@@ -583,6 +586,9 @@ func (m *model) openUserMenu() tea.Cmd {
 // runMenuEntry runs entry e on the active pane: after asking, if it says to confirm. The
 // values of its placeholders are taken now.
 func (m *model) runMenuEntry(e menuEntry) tea.Cmd {
+	if cmd, held := m.pluginHeld(); held {
+		return cmd
+	}
 	what := fmt.Sprintf("%s %s", menuAction, e.Title)
 	p, other := m.activePane(), m.inactivePane()
 	if err := localOnly(menuAction, p.source); err != nil {
