@@ -221,6 +221,10 @@ func TestHostileNamesRenderInert(t *testing.T) {
 			{"symlink prompt", runAction(t, one, "symlink"), func(md modal) bool { _, ok := md.(inputModal); return ok }},
 			{"hard link question", runAction(t, two, "hardlink"),
 				func(md modal) bool { _, ok := md.(confirmModal); return ok }},
+			{"pack dialog", runAction(t, one, "pack"), func(md modal) bool { _, ok := md.(packModal); return ok }},
+			{"pack dialog of two", runAction(t, two, "pack"), func(md modal) bool { _, ok := md.(packModal); return ok }},
+			{"pack dialog, name refused", send(t, send(t, runAction(t, one, "pack"), tea.PasteMsg{Content: "/\x1b[2J\u202e"}), press(tea.KeyEnter)),
+				func(md modal) bool { _, ok := md.(packModal); return ok }},
 		} {
 			if !d.opened(top(d.m)) {
 				t.Fatalf("%s for %q: %T opened, log %q", d.what, name, top(d.m), logText(d.m))

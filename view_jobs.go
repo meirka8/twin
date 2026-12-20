@@ -194,7 +194,7 @@ func (m *model) jobRow(in jobInfo) stripRow {
 	}
 	switch {
 	case in.dest == "":
-	case in.kind == jobCopy || in.kind == jobMove:
+	case in.kind == jobCopy || in.kind == jobMove || in.kind == jobPack:
 		row.what += g.arrow
 		row.where = m.displayPath(in.dest)
 	case in.kind == jobTrash: // Each item goes to the trash of its own filesystem

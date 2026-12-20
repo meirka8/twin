@@ -1052,8 +1052,13 @@ func readlinkIn(d *dirHandle, name string) (string, error) {
 // writing, and returns it with its name in d and its device and inode. Not named after what
 // it will become: a long name plus a suffix could exceed NAME_MAX.
 func createTempIn(d *dirHandle) (*os.File, string, fileKey, error) {
+	return createTempNamed(d, ".twin-copy-")
+}
+
+// createTempNamed is createTempIn with names that start with prefix.
+func createTempNamed(d *dirHandle, prefix string) (*os.File, string, fileKey, error) {
 	for range 100 {
-		name := ".twin-copy-" + rand.Text()[:12]
+		name := prefix + rand.Text()[:12]
 		var fd int
 		err := ignoringEINTR(func() (err error) {
 			fd, err = unix.Openat(d.fd(), name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
