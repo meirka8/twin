@@ -28,31 +28,34 @@ Type "src"
 Enter
 Sleep 400ms
 Type "main"
-F3
+Alt+v
 Sleep 2500ms
 Escape
-Backspace
+Home
+Enter
 Sleep 400ms
 Type "docs"
 Enter
 Sleep 400ms
 Type "README"
-F3
+Alt+v
 Sleep 3s
 Escape
-Backspace
+Home
+Enter
 Sleep 400ms
 Type "images"
 Enter
 Sleep 400ms
 Type "gradient"
-F3
+Alt+v
 Sleep 3s
 Escape
-Backspace
+Home
+Enter
 Sleep 400ms
 Type "project"
-F3
+Alt+v
 Sleep 3s
 Escape
 Sleep 1s

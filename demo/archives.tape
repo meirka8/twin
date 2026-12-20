@@ -33,7 +33,7 @@ Sleep 1s
 Down
 Insert
 Sleep 500ms
-F5
+Alt+c
 Sleep 2500ms
 Backspace
 Sleep 1s
