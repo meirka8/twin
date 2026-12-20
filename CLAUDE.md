@@ -26,12 +26,13 @@ go test ./...         # run the tests
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push and must stay green: fix lint
 findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs so
-`TestMoveAcrossRealDevices` runs a real cross-filesystem move, and fails if that test skips. It installs zsh, fish, ksh, mksh and tmux, and sets `TWIN_SHELLS_REQUIRED=1`
+`TestMoveAcrossRealDevices` runs a real cross-filesystem move, and fails if that test skips. It installs zsh, fish, ksh, mksh, tmux and 7-Zip (`p7zip-full`), and sets `TWIN_SHELLS_REQUIRED=1`
 (`TestQuoteRoundTripRealShells` fails instead of skipping when sh, dash, bash, zsh, fish, ksh or mksh is
-missing) and `TWIN_TMUX_REQUIRED=1` (the real tmux tests fail without tmux 3.0 or GNU `env -C`). A last
+missing) and `TWIN_TMUX_REQUIRED=1` (the real tmux tests fail without tmux 3.0 or GNU `env -C`) and
+`TWIN_7Z_REQUIRED=1` (`TestSevenZipRealProgram` fails without 7zz, 7z or 7za). A last
 step fails the run unless `TestMoveAcrossRealDevices`, `TestTrashAcrossRealDevices`,
 `TestTrashKeyAcrossRealDevices`, `TestQuoteRoundTripRealShells`, `TestRealTmuxSplit`,
-`TestRealTmuxDetection` and `TestRealTmuxSplitFolderGone` passed in the log.
+`TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone` and `TestSevenZipRealProgram` passed in the log.
 
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`. `update_test.go` drives
 `Update` with key messages and runs the returned commands (see its `send` helper; `sendDropping` does the same but skips the messages a callback names), which is
@@ -225,8 +226,26 @@ responsibility rather than by feature:
 - `preview_archive.go` — archive listings (`archiveKind`, `bySize`), read in-process and never
   unpacked to disk: a zip by its central directory, a tar as a stream (`namedTar`), single
   compressed files, at most `archiveMaxEntries`; `archiveColumnsFor` fits the columns;
-  `guardArchive` turns a decoder's panic into a note. 7z is named only. Its reading code is
+  `guardArchive` turns a decoder's panic into a note. A 7z is listed by 7-Zip
+  (`sevenZipStages`, `list7zPreview`: local files only, within `archiveTimeBudget`, a transient
+  note without the program or with `[preview] programs` off). Its reading code is
   shared with the archive source, in `archive_read.go`.
+- `archive_7z.go` — 7z archives through the installed 7-Zip program (the header comment has the
+  rules): `sevenZipTool` (7zz, 7z, 7za; tests replace it, and `TestMain` makes it missing through
+  `lookTool`) runs `sevenZipListArgs` (`l -slt`) and `sevenZipReadArgs` (`x -so`, `-spd -ssc -r-`,
+  the member as one argument after `--` and `/proc/self/fd/3`), both pinned by a test, through
+  `start7z`: the archive as fd 3, an environment of `LC_ALL`, `TZ=UTC0` and `PATH`
+  (`sevenZipEnvExtra` is for the fake), its own process group, `sevenZipLimits` (`RLIMIT_FSIZE`
+  0). `parse7zListing` reads the technical listing as it comes (`sevenZipItem`, `sevenZipHead`:
+  solid, error lines); `build7zIndex` feeds it to the same `archiveIndex` (`memberAt.sz`, a
+  `sevenZipMember`: the name as listed, CRC, encrypted, `why` it cannot be asked for:
+  `errSevenZipInexact`, `errSevenZipTwice`; a folder with data is left out, `errSevenZipDirData`)
+  and reads up to `sevenZipLinkReads` link targets (`sevenZipSolidLinkReads` in a solid archive).
+  `open7zMember` returns a `checkedMember` over `sevenZipOutput` (size and CRC checked, the
+  program's failure is the read's error, Close kills it). `errSevenZipLocked` is an archive with
+  encrypted names. The fake program is the test binary (`fake7z`, `archive_7z_test.go`,
+  `TWIN_FAKE_7Z` in `TestMain`); it logs its argv by datagram, since `RLIMIT_FSIZE` 0 keeps it
+  from writing a file.
 - `archive_read.go` — what the preview and the archive source share: `archiveEntry` (with
   `zipMember`, where a zip member's data is: local header offset, sizes, method, flags, CRC),
   `sniffArchive` / `isTarHeader` / `namedTar` (formats by magic, then extension),

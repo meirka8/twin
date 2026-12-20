@@ -1146,8 +1146,10 @@ to the outer archive; at most four archives deep.
 - What Enter enters. A file named as a zip or a tar, whose content is one; a compressed file
   (`.gz`, `.bz2`, `.xz`, `.zst`) with a tar inside; or a file with no such name whose content
   is a plain zip or tar. A `.jar` and the documents that are zips inside (`.docx`, `.odt`,
-  `.epub`) open with their program, and so do a single compressed file (`notes.txt.gz`) and,
-  for now, a 7-Zip archive. Inside an archive, a file is entered by its name alone. An
+  `.epub`) open with their program, and so does a single compressed file (`notes.txt.gz`). A
+  7-Zip archive (`.7z`) is entered when 7-Zip is installed (`7zz`, or `7z` / `7za` from p7zip);
+  without it, it opens with its program and a notice says what to install. Inside an archive,
+  a file is entered by its name alone. An
   `[[open]]` rule whose `match` names the file and that has no `mime` opens it instead (a rule
   with a `mime` does not), and `[archives] enter = false` turns entering off.
 - Reading. Twin reads the archive's list of files once, in a job: a compressed tar is unpacked
@@ -1177,6 +1179,16 @@ to the outer archive; at most four archives deep.
 - An archive inside an archive is copied to an unnamed temporary file (in `$XDG_RUNTIME_DIR`,
   else the temporary folder), at most 1 GiB, which goes when you leave it and Twin no longer
   holds it.
+- 7-Zip archives are read by the 7-Zip program, never by Twin itself: it gets the archive as an
+  open file, not a path, writes nothing to disk (files are only written by Twin's copy out),
+  runs with no shell, in its own process group, with memory and CPU limits, and is stopped on
+  a cancel. Each file is asked for by its exact name and checked against the size and checksum
+  the listing gave. A file that 7-Zip cannot be asked for alone (stored under a path such as
+  `./a` or `/a`, or a name stored twice) is listed but cannot be read, and so are encrypted
+  files, and so is a name with a carriage return; an archive whose names are encrypted is
+  refused. An entry marked as a folder that has data is left out, and the archive's top says
+  so. The targets of the first 64 symlinks (8 in a solid archive) are read; later ones are
+  listed with no target and are not copied.
 
 ### Shell
 
@@ -1516,7 +1528,8 @@ inactive pane's place as the cursor moves. What a preview shows depends on what 
 | zip (also `.jar`, `.docx`, `.epub` and other zip formats), tar, `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, and one file compressed with gzip, bzip2, xz or zstd | The entries in stored order, with mode, size, time and link target, under their count and total size |
 | An empty file | `(empty file)` |
 
-FIFOs, sockets and device files are never opened. A 7-Zip archive is named, not listed. Text
+FIFOs, sockets and device files are never opened. A 7-Zip archive on a local file is listed by
+7-Zip when it is installed (and `[preview] programs` is on), else named. Text
 that is not valid UTF-8, or that holds a NUL byte, is shown as hex. Whatever the file holds,
 only text and colours reach the terminal: control characters are drawn as `?`, and the colours
 of a renderer are kept but nothing else it writes.
@@ -2270,6 +2283,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - The trash panes are not watched: after a change from outside, press Ctrl+R.
 - In a compressed tar, each file viewed (F3, quick view) is unpacked from the start of the
   archive, and so is a copy out of a hard link or of a folder whose files are spread through it.
+- In a 7-Zip archive every file viewed or copied out runs 7-Zip once, and in a solid archive
+  (the usual kind) that unpacks its block up to the file: copying many small files out of a big
+  solid archive is slow. The preview lists only a 7z archive on a local file.
 - The time taken of a job in the jobs panel includes the time it was paused.
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved

@@ -33,6 +33,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fakeSSHEnv) == "1" { // Re-executed as ssh by an SFTP test (sftp_fake_test.go)
 		os.Exit(fakeSSH())
 	}
+	if os.Getenv(fake7zEnv) == "1" { // Re-executed as 7-Zip by a 7z test (archive_7z_test.go)
+		os.Exit(fake7z())
+	}
 	// Markdown renders in this process: the tests' frames never wait for a child. One test
 	// runs the real child (TestMarkdownChild).
 	renderMarkdownFunc = renderInProcess
