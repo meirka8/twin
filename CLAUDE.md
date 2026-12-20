@@ -34,9 +34,9 @@ step fails the run unless `TestMoveAcrossRealDevices`, `TestTrashAcrossRealDevic
 `TestTrashKeyAcrossRealDevices`, `TestQuoteRoundTripRealShells`, `TestRealTmuxSplit`,
 `TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone` and `TestSevenZipRealProgram` passed in the log.
 The tmpfs has `nr_inodes` for `perf_test.go`'s folder of 100,000 entries: a separate step, without
-`-race`, runs `TWIN_PERF_REQUIRED=1 go test -run TestFirstPaint100k .` (the first paint, best of 5,
-under 250 ms or `TWIN_PERF_LIMIT_MS`; skipped under `-race`). Until step 8.7 makes it pass, that step
-is `continue-on-error` and the last step only checks the test ran (passed or failed), not skipped.
+`-race`, runs `TWIN_PERF_REQUIRED=1 go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' .` (the
+first paint, best of 5, under 250 ms or `TWIN_PERF_LIMIT_MS`; skipped under `-race`), and the last
+step also fails the run unless both passed in that step's log.
 The counting gates of `perf_test.go` (`TestPerf*`: styles and icons only for the rows shown, one sort a
 listing, one statx an entry, one owner lookup a uid, a 100k render under 3× a 1k one) run in every
 `go test`; they count through `perfHooks` (`perf_hooks.go`), nil outside them. `TWIN_PERF=1` adds their
@@ -698,7 +698,13 @@ responsibility rather than by feature:
   by `Update` for every result. `msg_test.go` fails for any `XxxMsg` struct in the package
   without a value-receiver `apply`, so a new result cannot be forgotten.
 - `fs.go` — local filesystem helpers with no Bubble Tea dependency: `readDirectory` (the raw
-  entries of `localFS.List`, symlinks resolved), the copy/move plan (`planBatch(from, files, destDir)`, which refuses a batch with two equal destination names, as
+  entries of `localFS.List`, symlinks resolved: the folder opened once `O_DIRECTORY`, read by
+  `getdents`, each entry a statx relative to its descriptor (`describeEntry`, `statxNul`); from
+  `listParallelMin` entries a `dirLister` hands `listChunk`s to `listWorkers` while it reads, and
+  `assembleListing` puts them back in the order read; `readDirectoryID` also gives the identity of
+  the folder opened, which `localFS.ListID` (`identifiedLister`) hands to `listCmd`: the listing's
+  `dirID` is that folder's, and one swapped while read is said and not `complete`; `entryFiles` is
+  the same by path for a few entries found elsewhere), the copy/move plan (`planBatch(from, files, destDir)`, which refuses a batch with two equal destination names, as
   `transferBatchAt` does; for a source that is not `readsLocal` it checks names with
   `checkImported` instead of the identity and same-file checks, which look at OS paths), `getMountedDrives` (returns an error; reads
   `mountsFile`, `/proc/mounts` unless a test points it elsewhere, and `parseMounts` filters to
@@ -1031,7 +1037,9 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   (`groupSame`, `groupDifferent`, `groupOneSide`) decide what is shown and so what runs. `syncGlyphs`
   has the Unicode and ASCII marks; `overwritesNewer` marks a copy over a file that is not older.
 - `sort.go` — `sortSpec` and `sortFiles`, which sorts by keys computed once per entry
-  (`naturalKey` makes the natural order a plain string comparison); `newFilterMatcher` (substring
+  (`naturalKey` makes the natural order a plain string comparison; `keyHead` compares the first 16
+  bytes as numbers; from `sortPartMin` entries `inParts` / `sortInParts` work in parts side by side,
+  merged to the order one sort gives; `sortFilesAfter` leaves room for `..`); `newFilterMatcher` (substring
   or glob, case-insensitive); `panesConfig` (`[panes]`, applied by `applyPanes` at start and on a
   change of the config, which touches a pane only for a setting that changed); `hideCause` and
   `pane.hider` say why an entry is not shown (filter or hidden file), for `leftOut`,

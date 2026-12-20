@@ -258,10 +258,7 @@ func onDirectory(m *model) bool {
 
 // hasTargets: there is something to act on, or a selection whose every entry is hidden,
 // for checkSelection to say so.
-func hasTargets(m *model) bool {
-	p := m.activePane()
-	return len(p.targets()) > 0 || p.hiddenSelected() > 0
-}
+func hasTargets(m *model) bool { return m.activePane().hasTargets() }
 
 // opens returns the run function of an action that opens md.
 func opens(md modal) func(*model) tea.Cmd {

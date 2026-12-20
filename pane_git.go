@@ -27,10 +27,10 @@ func (m *model) gitCmd(p *pane, refresh bool) tea.Cmd {
 		p.git, p.gitMarks, p.gitRoot = nil, nil, ""
 		return nil
 	}
-	var names []string
-	for _, f := range p.all { // Hidden ones too, for when they are shown
-		if !f.IsParent {
-			names = append(names, f.Name)
+	names := make([]string, 0, len(p.all))
+	for i := range p.all { // Hidden ones too, for when they are shown
+		if !p.all[i].IsParent {
+			names = append(names, p.all[i].Name)
 		}
 	}
 	known := p.gitRoot

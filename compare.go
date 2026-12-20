@@ -162,7 +162,7 @@ func (p *pane) selectCompared(picks map[string]compareReason) compareCount {
 		if !ok || f.IsParent {
 			continue
 		}
-		if why := hide(f); why != shown {
+		if why := hide(&f); why != shown {
 			c.hidden++
 			c.causes[why] = true
 			continue

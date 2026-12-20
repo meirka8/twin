@@ -64,11 +64,7 @@ jobs:
           TWIN_7Z_REQUIRED: "1" # TestSevenZipRealProgram fails rather than skips without 7zz, 7z or 7za
         run: go test -race -count=1 -v ./... | tee "$RUNNER_TEMP/test.log"
       - name: First paint of 100,000 entries under 250 ms (wall clock, no -race)
-        # TODO(8.7 perf-listing): the first paint takes about 460 ms today (8.6 measured it),
-        # so this step may fail without failing the run. 8.7 removes continue-on-error and
-        # makes the last step require "--- PASS: TestFirstPaint100k".
-        continue-on-error: true
-        shell: bash
+        shell: bash # Runs with pipefail, so a failing gate fails the step despite tee
         env:
           TWIN_XDEV_DIR: /mnt/twin-xdev
           TWIN_PERF_REQUIRED: "1" # TestFirstPaint100k runs only with it; TWIN_PERF_LIMIT_MS changes the 250 ms
@@ -81,12 +77,12 @@ jobs:
               exit 1
             fi
           done
-          # TODO(8.7): require "--- PASS: " here once the first paint is under 250 ms; until
-          # then the gate only has to have run (not skipped), passing or failing.
-          if ! grep -qE -- "--- (PASS|FAIL): TestFirstPaint100k " "$RUNNER_TEMP/perf.log"; then
-            echo "::error::TestFirstPaint100k did not run (TWIN_PERF_REQUIRED unset, or built with -race)"
-            exit 1
-          fi
+          for test in TestFirstPaint100k TestPerfRenderFlat; do
+            if ! grep -q -- "--- PASS: $test " "$RUNNER_TEMP/perf.log"; then
+              echo "::error::$test did not pass in the perf step (for TestFirstPaint100k: TWIN_PERF_REQUIRED unset, or built with -race)"
+              exit 1
+            fi
+          done
 
   packages:
     # The deb and rpm of .goreleaser.yaml: built as a snapshot, so a mistake in nfpms fails here
