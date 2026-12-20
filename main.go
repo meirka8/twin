@@ -90,17 +90,23 @@ Options:
   --help              print this help
 `
 
-// parseArgs reads the command line (without the program name) and the environment through
-// getenv. An unknown flag, a stray argument or a bad value is an error; --help is
-// flag.ErrHelp.
-func parseArgs(args []string, getenv func(string) string) (cliOptions, error) {
-	var o cliOptions
+// newFlagSet is the flags of the command line, set into o. The man page is checked against it.
+func newFlagSet(o *cliOptions, getenv func(string) string) *flag.FlagSet {
 	fs := flag.NewFlagSet("twin-fm", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // The errors are returned, and main prints them
 	fs.Usage = func() {}
 	fs.BoolVar(&o.version, "version", false, "")
 	fs.StringVar(&o.shellInit, "shell-init", "", "")
 	fs.StringVar(&o.cwdFile, "cwd-file", getenv(cwdFileEnv), "")
+	return fs
+}
+
+// parseArgs reads the command line (without the program name) and the environment through
+// getenv. An unknown flag, a stray argument or a bad value is an error; --help is
+// flag.ErrHelp.
+func parseArgs(args []string, getenv func(string) string) (cliOptions, error) {
+	var o cliOptions
+	fs := newFlagSet(&o, getenv)
 	if err := fs.Parse(args); err != nil {
 		return cliOptions{}, err
 	}

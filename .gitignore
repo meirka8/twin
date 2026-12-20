@@ -11,6 +11,8 @@ twin_manager
 
 # goreleaser output
 dist/
+# the gzipped man page the release hook makes
+twin-fm.1.gz
 
 # nix build output
 result

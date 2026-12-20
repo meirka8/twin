@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -864,13 +865,31 @@ func TestSpaceInTheTrashCountsNothing(t *testing.T) {
 	}
 }
 
-func TestOldSelectSizeKeyNameIsExplained(t *testing.T) {
+func TestOldSelectSizeKeyNameStillWorks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte("[keys]\nselect_size = [\"ctrl+x\"]\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	_, actions, err := loadConfig(path)
-	if actions != nil || err == nil || !strings.Contains(err.Error(), `no action is called "select_size" any more; it is now "folder_size"`) {
+	c, actions, err := loadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(actions, func(a action) bool { return a.name == "folder_size" })
+	if i < 0 || !slices.Equal(actions[i].keys, []string{"ctrl+x"}) {
+		t.Errorf("folder_size = %+v; want it on ctrl+x", actions[i])
+	}
+	if want := []string{"action select_size is now called folder_size; the old name in [keys] still works for now"}; !slices.Equal(c.renamed, want) {
+		t.Errorf("notices %q; want %q", c.renamed, want)
+	}
+}
+
+func TestOldAndNewActionNamesTogetherAreAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[keys]\nselect_size = [\"ctrl+x\"]\nfolder_size = [\"ctrl+y\"]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := loadConfig(path)
+	if err == nil || !strings.Contains(err.Error(), `no action is called "select_size" any more; it is now "folder_size"`) {
 		t.Errorf("error %v", err)
 	}
 }
