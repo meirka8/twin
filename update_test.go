@@ -2217,3 +2217,17 @@ func TestFolderBranchesConfig(t *testing.T) {
 		t.Error("folder_branches unset reads as on")
 	}
 }
+
+// F10 quits at a terminal of 20×5, where the key bar that shows it is gone.
+func TestF10QuitsAtTheSmallestSize(t *testing.T) {
+	dir := t.TempDir()
+	m := send(t, newTestModel(t, dir, dir), tea.WindowSizeMsg{Width: 20, Height: 5})
+	_ = m.render()
+	next, cmd := m.Update(press(tea.KeyF10))
+	if !next.(model).quitting || cmd == nil {
+		t.Fatalf("F10: quitting %v", next.(model).quitting)
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("F10 did not return tea.Quit")
+	}
+}

@@ -120,7 +120,7 @@ func TestPresetKeys(t *testing.T) {
 		{"vim", "half_page_up", []string{"ctrl+u"}},
 		{"vim", "swap_panes", nil},
 		{"vim", "command_line", []string{":", "alt+x"}},
-		{"vim", "trash", []string{"alt+d", "f8", "delete"}},
+		{"vim", "trash", []string{"f8", "delete"}},
 		{"vim", "trash_ask", []string{"d"}},
 		{"vim", "delete_permanently", []string{"shift+f8", "shift+delete"}},
 	}
@@ -567,6 +567,89 @@ func TestVimTrash(t *testing.T) {
 	if got := trashPrompt([]file{{Name: "a"}, {Name: "b"}}); got != "Move 2 items to the trash?" {
 		t.Errorf("prompt %q", got)
 	}
+}
+
+// The sequence of a QA report, in the vim preset: h, l into an unreadable folder, h, then
+// "/", d, Esc, d, a second, Esc. Nothing is trashed: the d typed into the search types, the
+// second d asks, and Esc says no. Nor when the terminal reads the Esc and the d after it as
+// one key, Alt+D (a quick hand, tmux, ssh): in the vim preset Alt+D is no key, where it
+// was Trash, which asks nothing. Esc then d one by one, at once, asks and answers nothing.
+func TestVimEscDNeverTrashes(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder of mode 000")
+	}
+	homeTrash(t)
+	base := realDir(t, t.TempDir())
+	work := filepath.Join(base, "work")
+	mkdirs(t, work, "tree/sub", "locked")
+	writeFiles(t, filepath.Join(work, "tree"), "data", "f")
+	locked := filepath.Join(work, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	m := withPreset("vim")(t, newTestModel(t, filepath.Join(work, "tree"), base))
+	now := time.Unix(1000, 0)
+	m.keyClock = func() time.Time { return now }
+	step := func(msgs ...tea.Msg) {
+		t.Helper()
+		for _, msg := range msgs {
+			now = now.Add(150 * time.Millisecond) // A quick hand
+			m = send(t, m, msg)
+		}
+	}
+	step(key('h'))
+	m = cursorTo(t, m, "locked")
+	step(key('l'), key('h'))
+	if m.activePane().path != base || len(m.errLog) == 0 {
+		t.Fatalf("h l h: at %s, log %+v", m.activePane().path, m.errLog)
+	}
+	step(key('l'))
+	m = cursorTo(t, m, "tree")
+	stillThere := func(when string) {
+		t.Helper()
+		for _, name := range []string{"tree", "locked"} {
+			if _, err := os.Lstat(filepath.Join(work, name)); err != nil {
+				t.Fatalf("%s: %s trashed (%v); jobs %d", when, name, err, len(m.jobs.list()))
+			}
+		}
+		if len(m.jobs.list()) != 0 || lastTrashed(m) != nil {
+			t.Fatalf("%s: %d jobs", when, len(m.jobs.list()))
+		}
+	}
+
+	step(key('/'), key('d'), press(tea.KeyEscape), key('d'))
+	if _, ok := top(m).(confirmModal); !ok {
+		t.Fatalf("/ d Esc d: %T on top", top(m))
+	}
+	now = now.Add(time.Second)
+	step(press(tea.KeyEscape))
+	if top(m) != nil {
+		t.Fatalf("Esc left %T open", top(m))
+	}
+	stillThere("/ d Esc d, Esc")
+
+	m = cursorTo(t, m, "tree")
+	step(key('/'), key('d'), alt('d'), press(tea.KeyEscape))
+	stillThere("/ d Alt+D Esc")
+	step(alt('d'), alt('d'))
+	stillThere("Alt+D")
+	if top(m) != nil || m.activePane().typing() {
+		t.Fatalf("Alt+D: %T on top, typing %v", top(m), m.activePane().typing())
+	}
+
+	m = cursorTo(t, m, "tree")
+	m = send(t, m, press(tea.KeyEscape))
+	m = send(t, m, key('d')) // At once: the clock does not move
+	m = send(t, m, key('y'))
+	m = send(t, m, key('d'))
+	if _, ok := top(m).(confirmModal); !ok {
+		t.Fatalf("Esc d y d: %T on top", top(m))
+	}
+	stillThere("Esc d y d")
+	now = now.Add(time.Second)
+	step(key('n'))
+	stillThere("n")
 }
 
 // r renames, v selects and moves down, o opens the folder in the other pane, q quits.

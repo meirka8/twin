@@ -267,7 +267,7 @@ column.
 | | | | | | Make a symlink holding the relative path, in the other pane's folder, to the entry under the cursor or each selected one | `symlink_relative` |
 | | | | | | Make a hard link in the other pane's folder to the file under the cursor or each selected one; same filesystem only, never a folder | `hardlink` |
 | `Alt+F5` | | | | | Pack the selection or the entry under the cursor into a new archive (zip, tar.gz, tar.zst or tar) in the other pane's folder; never over an existing name | `pack` |
-| `Alt+D` `Delete` | `F8` | | | | Move to the trash; asks first for more than 100 items | `trash` |
+| `Alt+D` `Delete` | `F8` | | | `F8` `Delete` | Move to the trash; asks first for more than 100 items | `trash` |
 | | | | | `d` | Move to the trash after asking, always: vim's d, so that dd asks once (the second d answers nothing) | `trash_ask` |
 | `Shift+F8` `Shift+Delete` | | | | | Delete permanently, after asking | `delete_permanently` |
 | `Ctrl+Z` | | | | | Undo the last move, rename, trash, new folder or links made, after asking | `undo` |
@@ -358,9 +358,10 @@ type_to_search = true            # Typing starts the quick search (the vim prese
   to actions that ask first or can be undone: `d` is Trash (Ask) (`trash_ask`), which always
   asks before moving to the trash (undone by Ctrl+Z), and holds the question back for a
   moment, so a reflexive `dd` asks once and its second `d` answers nothing (y answers, once
-  the keys have been still for half a second); F8, Alt+D and Delete still trash without
-  asking. `r` renames, `v` selects, `o` opens the folder in the other pane, and `q` quits at
-  once, as in ranger and lf, asking only while jobs run (Alt+Q, F10 and Ctrl+C still quit). Every action keeps its
+  the keys have been still for half a second); F8 and Delete still trash without asking.
+  Alt+D does not trash here: a terminal sends Alt+D as Esc and then d, so an Esc pressed just
+  before `d` and read with it (a quick hand, tmux, ssh) would trash without asking. `r` renames, `v` selects, `o` opens the folder in the other pane, and `q` quits at
+  once, as in ranger and lf, asking only while jobs run (Alt+Q, F10 and Ctrl+C still quit). Every other action keeps its
   default keys, and `:` is the command line as in every preset. It also sets
   `type_to_search = false`: a letter no action has does nothing, so `/` is how a search starts.
   Inside the search every key that types types, `j`, `d`, Space and Delete too, until Esc,

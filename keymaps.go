@@ -28,7 +28,10 @@ import (
 // actions: the pane's keys stay its own. Beyond that it gives letters only to actions that
 // ask first or can be undone (d trash_ask, which always asks, with a guard so that a
 // reflexive dd asks once and answers nothing; r rename, v select, o open in other; q quits
-// at once, as in ranger and lf, asking only while jobs run). It also implies type_to_search = false: a letter no action has does
+// at once, as in ranger and lf, asking only while jobs run). Trash gives up Alt+D (F8 and
+// Delete stay): a terminal sends Alt+D as Esc then d, so the Esc a vim hand presses before
+// d, read with it at once (a quick hand, tmux, ssh), was Alt+D and trashed without asking.
+// It also implies type_to_search = false: a letter no action has does
 // nothing rather than start a quick search, which "/" (quick_search) opens; inside the
 // search every key that types types, as in any preset (runKey).
 
@@ -118,6 +121,7 @@ var presetKeys = map[string]map[string][]string{
 		"quick_search":   {"/"},
 		"quit":           {"alt+q", "f10", "ctrl+c", "q"},
 		"trash_ask":      {"d"},
+		"trash":          {"f8", "delete"}, // Not Alt+D, which Esc then d arrives as: see above
 		"rename":         {"shift+f6", "alt+r", "r"},
 		"select":         {"insert", "v"},
 		"open_in_other":  {"alt+o", "o"},
