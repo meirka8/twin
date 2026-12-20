@@ -8,9 +8,9 @@ each tag also carries the list of merged pull requests, which goreleaser writes.
 
 The versions before 1.0 are one per phase of the roadmap, so each entry is a summary.
 
-## Unreleased
+## 1.0.0 - 2026-12-20
 
-Phase 8, to be released as 1.0.0.
+Phase 8, Ecosystem and 1.0.
 
 ### Added
 
