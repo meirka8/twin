@@ -32,6 +32,63 @@ archives:
       - src: DOCUMENTATION*
       - src: LICENSE*
 
+# deb and rpm packages. The package and the command are both twin-fm, so nothing conflicts with
+# Debian's unrelated `twin` package or /usr/bin/twin. The programs Twin can use are recommended
+# (deb) or weak dependencies (rpm), never required: every one of them is optional.
+nfpms:
+  - id: twin-fm
+    ids:
+      - twin-fm
+    package_name: twin-fm
+    file_name_template: "twin-fm_{{ .Version }}_{{ .Arch }}"
+    vendor: meirka8
+    maintainer: "meirka8 <67155085+meirka8@users.noreply.github.com>"
+    homepage: https://github.com/meirka8/twin
+    license: MIT
+    description: Two-pane terminal file manager
+    formats:
+      - deb
+      - rpm
+    section: utils
+    priority: optional
+    bindir: /usr/bin
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/twin-fm/copyright
+        packager: deb
+      - src: LICENSE
+        dst: /usr/share/licenses/twin-fm/LICENSE
+        packager: rpm
+      - src: README.md
+        dst: /usr/share/doc/twin-fm/README.md
+      - src: DOCUMENTATION.md
+        dst: /usr/share/doc/twin-fm/DOCUMENTATION.md
+    overrides:
+      deb:
+        recommends:
+          - git
+          - openssh-client
+          - udisks2
+          - 7zip | p7zip-full
+          - fd-find
+          - ripgrep
+          - poppler-utils
+          - ffmpeg
+          - tmux
+          - xdg-utils
+      rpm:
+        recommends:
+          - git
+          - openssh-clients
+          - udisks2
+          - p7zip
+          - fd-find
+          - ripgrep
+          - poppler-utils
+          - ffmpeg-free
+          - tmux
+          - xdg-utils
+
 checksum:
   name_template: checksums.txt
 

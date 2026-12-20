@@ -29,6 +29,21 @@ Download an archive from the [releases page](https://github.com/meirka8/twin/rel
 `twin-fm` on your `PATH`. The command is `twin-fm`, because Debian ships an unrelated `twin`;
 the config and state folders are still `twin/`.
 
+Each release also has `.deb` and `.rpm` packages for amd64 and arm64, named `twin-fm`:
+
+```bash
+sudo apt install ./twin-fm_VERSION_amd64.deb      # Debian, Ubuntu
+sudo dnf install ./twin-fm_VERSION_amd64.rpm      # Fedora
+```
+
+The programs Twin can use (git, ssh, udisks2, 7-Zip, fd, ripgrep, poppler, FFmpeg, tmux, xdg-utils)
+are recommended, not required. With Nix (flakes enabled):
+
+```bash
+nix run github:meirka8/twin                # try it
+nix profile install github:meirka8/twin   # install it
+```
+
 `go install github.com/meirka8/twin@latest` also works, but Go names the binary after the last
 element of the module path, so it installs `twin`; rename it
 to `twin-fm`, or build from a checkout with `go build -o twin-fm .`.

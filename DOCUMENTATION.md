@@ -5,6 +5,10 @@ pick files in one pane and act on them towards the other. It is Linux-focused.
 
 ## Requirements
 
+Install a release archive, a `.deb` or `.rpm` package (named `twin-fm`, which recommends the
+optional programs below but requires none) or the Nix flake (`nix run github:meirka8/twin`); see the
+README.
+
 - Linux. Mounted drives are read from `/proc/mounts`; the favorites list unmounts with
   `udisksctl`, or `umount` for a mount that `/etc/fstab` lets users unmount.
 - Optional, for the [drive picker](#drive-picker): `lsblk` (util-linux) to list the drives and
