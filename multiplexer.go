@@ -49,7 +49,9 @@ import (
 //     closes).
 //   - The program never goes through a shell. tmux runs a command of two or more
 //     arguments with execvp; zellij run takes its arguments after "--". The program is
-//     always wrapped in env, which also sets its environment: PWD is the folder, OLDPWD,
+//     always wrapped in env, which also sets its environment: PWD is the folder, PATH is
+//     Twin's with its absolute entries only (the program itself found by absoluteLookPath
+//     and given by its absolute path), so nothing is looked for in the folder; OLDPWD,
 //     CDPATH and TWIN_SHELL_LEVEL are removed (a split is beside Twin, not a Twin shell
 //     below it). The multiplexer's own environment is the base, not Twin's, as for any of
 //     its panes.
@@ -131,7 +133,7 @@ type muxProbe struct {
 func realMuxProbe() muxProbe {
 	return muxProbe{
 		getenv:       os.Getenv,
-		lookPath:     exec.LookPath,
+		lookPath:     absoluteLookPath,
 		run:          runMuxProgram,
 		ttyDevice:    controllingTTY,
 		deviceOf:     ttyDeviceOf,
@@ -311,19 +313,27 @@ func detectZellij(p muxProbe) multiplexer {
 }
 
 // envWrapped is argv run by env in dir, with the environment of the split (see the top
-// of the file): env -C dir -u OLDPWD -u CDPATH -u TWIN_SHELL_LEVEL -- PWD=dir argv...
-// envPath, dir and argv[0] are absolute paths.
-func envWrapped(envPath, dir string, argv []string) ([]string, error) {
+// of the file): env -C dir -u OLDPWD -u CDPATH -u TWIN_SHELL_LEVEL -- PWD=dir PATH=path
+// argv... envPath, dir and argv[0] are absolute paths; path is a PATH of absolute entries
+// (absolutePATH), so that neither env nor the program finds a program in dir by an empty
+// or relative entry of the multiplexer's PATH.
+func envWrapped(envPath, dir, path string, argv []string) ([]string, error) {
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("no program to run")
 	}
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("%q is not an absolute path", dir)
 	}
+	if !filepath.IsAbs(argv[0]) {
+		return nil, fmt.Errorf("the program %q is not an absolute path", argv[0])
+	}
+	if path != absolutePATH(path) {
+		return nil, fmt.Errorf("PATH %q has an entry that is not an absolute path", path)
+	}
 	if strings.ContainsRune(argv[0], '=') {
 		return nil, fmt.Errorf("the program %q has \"=\" in its path, which env takes for a variable", argv[0])
 	}
-	out := []string{envPath, "-C", dir, "-u", "OLDPWD", "-u", "CDPATH", "-u", shellLevelVar, "--", "PWD=" + dir}
+	out := []string{envPath, "-C", dir, "-u", "OLDPWD", "-u", "CDPATH", "-u", shellLevelVar, "--", "PWD=" + dir, "PATH=" + path}
 	return append(out, argv...), nil
 }
 
@@ -429,12 +439,15 @@ func (sp splitPlan) start(action, what string, argv []string, dir, note string) 
 	if err := ignoringEINTR(func() error { return unix.Access(dir, unix.X_OK) }); err != nil {
 		return fail(fmt.Errorf("cannot enter %s: %w", dir, err))
 	}
+	// Found here, over PATH's absolute entries only (absoluteLookPath), and run by its
+	// absolute path with that PATH: the multiplexer's own PATH, which env would search from
+	// dir, is not used.
 	program, err := p.lookPath(argv[0])
 	if err != nil {
 		// Not found here: not found in Twin's terminal either, which says so.
 		return fail(err)
 	}
-	wrapped, err := envWrapped(mx.env, dir, append([]string{program}, argv[1:]...))
+	wrapped, err := envWrapped(mx.env, dir, absolutePATH(p.getenv("PATH")), append([]string{program}, argv[1:]...))
 	if err != nil {
 		return fail(err)
 	}

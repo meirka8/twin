@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -320,14 +321,72 @@ func menuName(name string) string {
 	return "./" + name
 }
 
-// menuEnv is the environment a menu command runs in: Twin's without CDPATH, so that "cd
-// %f" goes to the folder in the pane and nowhere else, and without the variables of a
-// command line's command (cmdVars), which a Twin started from one would pass on.
+// menuEnv is the environment a menu command runs in (and, from it, a plugin and the
+// shell): Twin's without CDPATH, so that "cd %f" goes to the folder in the pane and nowhere
+// else, without the variables of a command line's command (cmdVars), which a Twin started
+// from one would pass on, and with PATH's empty and relative entries taken out (absolutePATH).
 func menuEnv() []string {
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	return absoluteEnv(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return name == "CDPATH" || slices.Contains(cmdVars, name)
-	})
+	}))
+}
+
+// absoluteEnv is env, an environment Twin gives a program it starts (the menu, the shell, a
+// plugin, an opener, the editor), with PATH's absolute entries only (absolutePATH), and
+// PATH=defaultPATH when it has none: a shell's built-in default may end in ".". env is
+// changed in place.
+func absoluteEnv(env []string) []string {
+	found := false
+	for i, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			env[i] = "PATH=" + absolutePATH(v)
+			found = true
+		}
+	}
+	if !found {
+		env = append(env, "PATH="+defaultPATH)
+	}
+	return env
+}
+
+// absoluteLookPath is exec.LookPath over the absolute entries of Twin's PATH only
+// (absolutePATH): a name is never found in the folder a program runs in. A name with a "/"
+// must be an absolute path.
+func absoluteLookPath(name string) (string, error) {
+	if strings.Contains(name, "/") {
+		if !filepath.IsAbs(name) {
+			return "", fmt.Errorf("%s: a relative path, which would be looked for in the folder it runs in", name)
+		}
+		return exec.LookPath(name)
+	}
+	for _, dir := range filepath.SplitList(absolutePATH(os.Getenv("PATH"))) {
+		if found, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return found, nil
+		}
+	}
+	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+}
+
+// defaultPATH is the PATH of a program whose PATH had no absolute entry.
+const defaultPATH = "/usr/local/bin:/usr/bin:/bin"
+
+// absolutePATH is the PATH v with only its absolute entries. An empty entry, ".", or any
+// relative one is the folder a program runs in: the folder a pane shows, so a "python3"
+// put there by anyone would run for "#!/usr/bin/env python3". A literal "~/bin" goes too:
+// a shell expands ~ in PATH, execvp does not. With none left, defaultPATH (an empty PATH is
+// the current folder too).
+func absolutePATH(v string) string {
+	var keep []string
+	for dir := range strings.SplitSeq(v, ":") {
+		if filepath.IsAbs(dir) {
+			keep = append(keep, dir)
+		}
+	}
+	if len(keep) == 0 {
+		return defaultPATH
+	}
+	return strings.Join(keep, ":")
 }
 
 // usesPlaceholder reports whether the parsed command has any of the placeholders whose
@@ -433,17 +492,27 @@ func checkMenu(entries []menuEntry) error {
 		} else if _, err := parseMenuCommand(e.Command); err != nil {
 			errs = append(errs, fmt.Errorf("%s: command: %w", where, err))
 		}
-		switch e.When {
-		case "", whenFile, whenDir, whenSelection:
-		default:
-			if strings.Contains(e.When, "/") {
-				errs = append(errs, fmt.Errorf("%s: when %q has a \"/\"; it is matched against the name under the cursor only", where, e.When))
-			} else if _, err := filepath.Match(e.When, ""); err != nil {
-				errs = append(errs, fmt.Errorf("%s: when %q is not %q, %q, %q or a pattern: %w", where, e.When, whenFile, whenDir, whenSelection, err))
-			}
+		if err := checkWhen(e.When); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", where, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkWhen reports a when of a [[menu]] entry or a [[plugin]] that is none of its words
+// and no pattern.
+func checkWhen(when string) error {
+	switch when {
+	case "", whenFile, whenDir, whenSelection:
+		return nil
+	}
+	if strings.Contains(when, "/") {
+		return fmt.Errorf("when %q has a \"/\"; it is matched against the name under the cursor only", when)
+	}
+	if _, err := filepath.Match(when, ""); err != nil {
+		return fmt.Errorf("when %q is not %q, %q, %q or a pattern: %w", when, whenFile, whenDir, whenSelection, err)
+	}
+	return nil
 }
 
 // menuApplies reports whether entry e can run on pane p now: its when holds, and its

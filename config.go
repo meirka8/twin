@@ -41,6 +41,8 @@ type config struct {
 	Open []openRule `toml:"open"`
 	// Menu are the [[menu]] entries: the commands of the user menu (F2); see menu.go.
 	Menu []menuEntry `toml:"menu"`
+	// Plugins are the [[plugin]] entries: programs run as actions plugin.NAME; see plugin.go.
+	Plugins []pluginEntry `toml:"plugin"`
 	// History sets where the favorites' Recent section comes from; see history.go.
 	History historyConfig `toml:"history"`
 	// Preview sets what the viewer (F3) and quick view do with a file; see preview.go.
@@ -175,6 +177,9 @@ func readConfig(path string) (config, error) {
 		return config{}, nil
 	}
 	if err != nil {
+		if dotted := dottedKeys(path); dotted != nil {
+			return config{}, dotted
+		}
 		return config{}, err
 	}
 	var errs []error
@@ -201,7 +206,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), c.Preview.check(), c.Shell.check(), c.SSH.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), checkPlugins(c.Plugins), c.Preview.check(), c.Shell.check(), c.SSH.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil
@@ -267,7 +272,7 @@ var renamedActions = map[string]string{
 // anywhere returns an error and no actions, so that the keys never end up half changed.
 // Quit must keep a key.
 func (c config) actions() ([]action, error) {
-	actions := defaultActions()
+	actions := append(defaultActions(), pluginActions(c.Plugins)...)
 	preset, err := c.Keymap.keys()
 	if err != nil {
 		return nil, err
@@ -302,6 +307,8 @@ func applyKeys(actions []action, given map[string][]string, section string) ([]a
 		if !slices.ContainsFunc(actions, func(a action) bool { return a.name == name }) {
 			if now, ok := renamedActions[name]; ok {
 				errs = append(errs, fmt.Errorf("%s: no action is called %q any more; it is now %s", section, name, now))
+			} else if plugin, ok := strings.CutPrefix(name, pluginPrefix); ok {
+				errs = append(errs, fmt.Errorf("%s: no [[plugin]] is called %q", section, plugin))
 			} else {
 				errs = append(errs, fmt.Errorf("%s: no action is called %q", section, name))
 			}

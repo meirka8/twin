@@ -250,16 +250,19 @@ func TestMuxDetectionIsCached(t *testing.T) {
 }
 
 func TestEnvWrapped(t *testing.T) {
-	got, err := envWrapped("/usr/bin/env", "/a b/$(x)", []string{"/bin/zsh", "-l"})
-	want := []string{"/usr/bin/env", "-C", "/a b/$(x)", "-u", "OLDPWD", "-u", "CDPATH", "-u", "TWIN_SHELL_LEVEL", "--", "PWD=/a b/$(x)", "/bin/zsh", "-l"}
+	got, err := envWrapped("/usr/bin/env", "/a b/$(x)", "/usr/bin:/bin", []string{"/bin/zsh", "-l"})
+	want := []string{"/usr/bin/env", "-C", "/a b/$(x)", "-u", "OLDPWD", "-u", "CDPATH", "-u", "TWIN_SHELL_LEVEL", "--", "PWD=/a b/$(x)", "PATH=/usr/bin:/bin", "/bin/zsh", "-l"}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("got %q, %v; want %q", got, err, want)
 	}
 	for _, bad := range []struct {
-		dir  string
-		argv []string
-	}{{"/d", []string{"/opt/a=b/vim"}}, {"/d", nil}, {"d", []string{"/bin/sh"}}} {
-		if got, err := envWrapped("/usr/bin/env", bad.dir, bad.argv); err == nil {
+		dir, path string
+		argv      []string
+	}{
+		{"/d", "/bin", []string{"/opt/a=b/vim"}}, {"/d", "/bin", nil}, {"d", "/bin", []string{"/bin/sh"}},
+		{"/d", "/bin", []string{"vim"}}, {"/d", "/bin:", []string{"/bin/sh"}}, {"/d", ".:/bin", []string{"/bin/sh"}},
+	} {
+		if got, err := envWrapped("/usr/bin/env", bad.dir, bad.path, bad.argv); err == nil {
 			t.Errorf("%q in %q went to env: %q", bad.argv, bad.dir, got)
 		}
 	}
@@ -378,7 +381,7 @@ func TestShellSplitInTmux(t *testing.T) {
 	m.shellLevel = 1 // Not raised in a split: removed
 	m = doAction(t, m, "shell_split")
 	want := []string{"tmux", "split-window", "-t", "%3", "-c", "/", "--",
-		"/usr/bin/env", "-C", dir, "-u", "OLDPWD", "-u", "CDPATH", "-u", "TWIN_SHELL_LEVEL", "--", "PWD=" + dir, "/bin/zsh"}
+		"/usr/bin/env", "-C", dir, "-u", "OLDPWD", "-u", "CDPATH", "-u", "TWIN_SHELL_LEVEL", "--", "PWD=" + dir, "PATH=" + defaultPATH, "/bin/zsh"}
 	if s := f.splits(); len(s) != 1 || !slices.Equal(s[0], want) {
 		t.Fatalf("split %q\nwant %q", s, want)
 	}
@@ -401,7 +404,7 @@ func TestEditSplitInZellij(t *testing.T) {
 	m = doAction(t, m, "edit_split")
 	path := filepath.Join(dir, name)
 	want := []string{"zellij", "run", "--name", "Twin: Edit", "--cwd", "/", "--",
-		"/usr/bin/env", "-C", dir, "-u", "OLDPWD", "-u", "CDPATH", "-u", "TWIN_SHELL_LEVEL", "--", "PWD=" + dir, "/usr/bin/nvim", "-p", path}
+		"/usr/bin/env", "-C", dir, "-u", "OLDPWD", "-u", "CDPATH", "-u", "TWIN_SHELL_LEVEL", "--", "PWD=" + dir, "PATH=" + defaultPATH, "/usr/bin/nvim", "-p", path}
 	if s := f.splits(); len(s) != 1 || !slices.Equal(s[0], want) {
 		t.Fatalf("split %q\nwant %q", s, want)
 	}
@@ -587,7 +590,7 @@ func TestRealTmuxSplit(t *testing.T) {
 	t.Setenv(shellLevelVar, "3") // The server's environment: removed in the split
 
 	script := `{ pwd; printf '<%s>\n' "$@"; printf 'level=%s pwd=%s oldpwd=%s\n' "${TWIN_SHELL_LEVEL-unset}" "$PWD" "${OLDPWD-unset}"; } > "$0"`
-	program, err := envWrapped(envPath, dir, []string{"/bin/sh", "-c", script, fifo, "$(touch pwned)", "a b", "", "-x", "#{pane_id}", "x;y"})
+	program, err := envWrapped(envPath, dir, absolutePATH(os.Getenv("PATH")), []string{"/bin/sh", "-c", script, fifo, "$(touch pwned)", "a b", "", "-x", "#{pane_id}", "x;y"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,7 +634,7 @@ func TestRealTmuxSplitFolderGone(t *testing.T) {
 	tmux("set-hook", "-g", "pane-died", "wait-for -S died")
 
 	marker := filepath.Join(base, "ran")
-	program, err := envWrapped(envPath, dir, []string{"/bin/sh", "-c", `pwd > "$0"`, marker})
+	program, err := envWrapped(envPath, dir, absolutePATH(os.Getenv("PATH")), []string{"/bin/sh", "-c", `pwd > "$0"`, marker})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -767,5 +770,87 @@ func TestSplitRefusesAFolderItCannotEnter(t *testing.T) {
 	}
 	if len(f.splits()) != 0 {
 		t.Errorf("split %q", f.splits())
+	}
+}
+
+// A split never finds its program, nor lets it find one, in the folder it runs in: the
+// program is looked for over PATH's absolute entries, given by its absolute path, and run
+// with that PATH, whatever the multiplexer's is.
+func TestSplitPATH(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SHELL", "/bin/zsh")
+	stubExec(t, nil)
+	f := inTmux()
+	f.env["PATH"] = ":/usr/bin:.:bin:~/bin:/bin:"
+	m := withMux(newTestModel(t, dir, dir), f)
+	doAction(t, m, "shell_split")
+	if s := f.splits(); len(s) != 1 || !slices.Contains(s[0], "PATH=/usr/bin:/bin") || s[0][len(s[0])-1] != "/bin/zsh" {
+		t.Fatalf("split %q", s)
+	}
+
+	// absoluteLookPath: a program planted in the working folder is not found through "."
+	// or an empty entry; one in an absolute entry is.
+	planted, bin := t.TempDir(), t.TempDir()
+	for _, d := range []string{planted, bin} {
+		writeFiles(t, d, "#!/bin/sh\n", "twin-prog")
+		if err := os.Chmod(filepath.Join(d, "twin-prog"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(planted)
+	t.Setenv("PATH", ".::bin")
+	if got, err := absoluteLookPath("twin-prog"); err == nil {
+		t.Errorf("found %s", got)
+	}
+	if _, err := absoluteLookPath("./twin-prog"); err == nil {
+		t.Error("a relative path was taken")
+	}
+	t.Setenv("PATH", ".:"+bin)
+	if got, err := absoluteLookPath("twin-prog"); err != nil || got != filepath.Join(bin, "twin-prog") {
+		t.Errorf("%s, %v", got, err)
+	}
+}
+
+// A real tmux server whose PATH searches the folder ("." and an empty entry): the split's
+// program runs with Twin's absolute PATH, and a program planted in the folder never runs.
+func TestRealTmuxSplitPATH(t *testing.T) {
+	envPath := realTmuxEnv(t)
+	base := t.TempDir()
+	dir := filepath.Join(base, "work")
+	mkdirs(t, base, "work")
+	marker := filepath.Join(base, "planted-ran")
+	writeFiles(t, dir, "#!/bin/sh\ntouch "+marker+"\n", "twin-planted")
+	if err := os.Chmod(filepath.Join(dir, "twin-planted"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(base, "fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	twinPATH := os.Getenv("PATH")
+	t.Setenv("PATH", ".::"+twinPATH) // The server's
+	sock, pane := tmuxServer(t, base)
+	t.Setenv("TMUX", sock+",0,0")
+	t.Setenv("PATH", twinPATH+":") // Twin's, with an empty entry
+
+	script := `twin-planted 2>/dev/null; printf %s "$PATH" > "$0"`
+	program, err := envWrapped(envPath, dir, absolutePATH(os.Getenv("PATH")), []string{"/bin/sh", "-c", script, fifo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, err := splitArgv(multiplexer{kind: muxTmux, pane: pane}, "t", program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), muxTimeout)
+	defer cancel()
+	if _, err := runMuxProgram(ctx, argv); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFIFO(t, fifo); got != absolutePATH(twinPATH) {
+		t.Errorf("PATH in the split %q, want %q", got, absolutePATH(twinPATH))
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the program planted in the folder ran")
 	}
 }

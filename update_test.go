@@ -1617,6 +1617,9 @@ func TestHelpIsGeneratedFromTheActions(t *testing.T) {
 		}
 	}
 	for _, g := range helpGroups {
+		if g == groupPlugins {
+			continue // Only with [[plugin]] entries: see TestPluginActions
+		}
 		if !strings.Contains(text, g) {
 			t.Errorf("the help lacks the group %s", g)
 		}

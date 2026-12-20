@@ -509,7 +509,7 @@ responsibility rather than by feature:
   only if its `$TMUX_PANE`'s tty is its own, in zellij only if its session leader is a child of the
   session's server; both need `env -C`. `splitPlan(always)` is the plan for Ctrl+O and F4 (`[shell]
   split = "auto"`) or for `shell_split` and `edit_split`; `splitPlan.start` runs the program as
-  `env -C DIR ... argv` in a new pane, never through a shell, and refuses a tmux argument ending in `;`.
+  `env -C DIR ... PWD=DIR PATH=… /abs/argv0 …` in a new pane (`envWrapped`; the program found by `absoluteLookPath`, the probe's `lookPath`, over PATH's absolute entries, and PATH set to `absolutePATH` of Twin's), never through a shell, and refuses a tmux argument ending in `;`.
   The real tmux tests re-execute the test binary in a pane (`reportMux`, `multiplexer_test.go`, handled first in `TestMain`).
 - `cwdfile.go` / `shell_init.go` — cd-on-exit. `main.go`'s `parseArgs` (std `flag`: `--cwd-file`,
   `--shell-init`, `--version`, `--help`; `TWIN_CWD_FILE`, absolute, unset in Twin's own environment)
@@ -535,10 +535,44 @@ responsibility rather than by feature:
   `expandMenuCommand` writes `"${N}"` references for each placeholder occurrence and returns the
   values, which never enter the command text; `menuArgv` makes `/bin/sh -c` of it, under the
   constant `menuPauseScript` when pausing. `menuName` always puts `./` before a name; `menuEnv`
-  drops `CDPATH`. `menuApplies` is the `when` and placeholder check; `runMenuEntry` takes the
+  (also the shell's and plugins') keeps only PATH's absolute entries (`absoluteEnv`: `absolutePATH`, `defaultPATH` when PATH is unset; also what `runWith` with a nil env and open.go's `startDetached` give a program) and drops `CDPATH`. `menuApplies` is the `when` and placeholder check; `runMenuEntry` takes the
   values from the pane and, with `confirm`, asks through an armed `confirmModal` (`keyGuard`);
   `menuRunCmd` checks `dirID` and `unchanged` right before running through `runWith`.
 - `modal_menu.go` — `menuModal`, the F2 list of the entries that apply, a `paneView`.
+- `plugin.go` — plugins (the header comment has the rules): `pluginEntry` is a `[[plugin]]` entry
+  (`name`, `title`, `help`, `program` argv, `when` as the menu's through `checkWhen`, `timeout`
+  seconds 1–120, `sources` "local"/"any"), checked by `checkPlugins` (errors read `plugin[N]`;
+  title, help and when must be `pluginText`: no control, Cf or unsafe character).
+  `pluginActions` makes each the action `plugin.NAME` (`pluginPrefix`, group `groupPlugins`, keys only
+  from `[keys]`; `config.actions()` appends them to `defaultActions()` as its base list, an unknown
+  `plugin.*` name is an error, and `dottedKeys` explains an unquoted `plugin.NAME` that TOML read as a
+  table), enabled by `pluginApplies` with `pluginNeeds`. The palette, help and key bar draw titles and
+  help through `safeText`. `m.runPlugin` refuses a pane `pluginPaneOf` cannot describe and a lost
+  selection (either pane), and builds the `pluginRun` (request, folder, the entries to re-check) in
+  Update; `pluginJob` (`jobPlugin`, "plugin", no paths, `dest` the folder) runs `runPluginProgram`:
+  `unchanged` / `checkResult` of each entry, `openRunDir`, real_dir by `pluginFolderPath` of the
+  opened folder (the other pane's opened against its `dirID`; "" for " (deleted)"),
+  `openPluginProgram` (`pluginLookPath`, `O_PATH` following symlinks, `checkPluginProgram`: regular,
+  executable, the user's or root's, not group/other-writable; `pluginChecked` is the tests' seam), run
+  as `/proc/self/fd/3` (the checked descriptor in `ExtraFiles`, argv as configured, no shell),
+  `pluginEnv` (menuEnv without PWD/OLDPWD, `PWD`, `TWIN_PLUGIN_API`), own process group,
+  `pluginLimits` through `pluginLimit`, killed at the timeout, on cancel or past `pluginOutputLimit`
+  (`killGroup` only while the leader is not reaped); once the leader exits, `waitExit` (waitid
+  `WNOWAIT`) and the group is killed before `cmd.Wait` reaps it; `exec.ErrWaitDelay` (a program that
+  left the group holds the output) has its own message. A cancel is `cancelLine`. stderr is kept by a
+  `tailBuffer` and added by `withStderr` on failure. `pluginRequestMax` (8 MiB) is a variable.
+  `pluginDoneMsg` shows the notice (`m.notify`) and reports the error. Non-local panes run in
+  `pane.backDir()`. Twin never does a file operation on a plugin's say. Tests run the test binary as
+  the plugin (`fakePlugin`, `TWIN_FAKE_PLUGIN` in `TestMain`, `plugin_test.go`).
+- `plugin_contract.go` — the JSON contract (`pluginAPIVersion` 1, frozen; the header comment has
+  the rules, DOCUMENTATION.md "Plugins" documents it): `pluginRequest` (`active`, `other` or null),
+  `pluginPane` (source kind from `pluginSourceKind`, `folder` or `folder_location`, `real_dir`,
+  `cursor`, `selected` = `selectedFiles()`, `targets` = `targets()`), `pluginFile` (`path` only for an
+  OS path, else `location`), `pluginLocation` (separate fields, never a string to parse: sftp
+  `server` + `path`; archive the `archive` chain + `member`, `server` when the outermost is on SFTP),
+  `pluginLocationOf`, `pluginPaneOf` (pure), `checkUTF8` (a name that is not UTF-8 refuses the run),
+  `parseReply` (one object, `version` required, unknown fields ignored, `notice` and `error` cut by
+  `pluginReplyLines` / `pluginReplyRunes`; empty output is no reply). Size, mode, mtime are lstat's.
 - `find.go` — Find files (the header comment has the rules). `findSpec` is what to look for
   (`compile` gives a `findMatch`); `runFind` runs `fd`/`fdfind` (names) or `rg` (content) when
   `lookTool` finds them, else `walkFind`, a walk on the `fdwalk.go` helpers. Programs start through
@@ -1058,8 +1092,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
-  it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies the
+- `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[[plugin]]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+  it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`); the `Plugins` field holds the `[[plugin]]` entries, checked by `checkPlugins` (`plugin.go`), whose actions `pluginActions` appends to `defaultActions()` before the keys. `config.actions()` applies the
   `[keymap]` preset (keymaps.go) and then its `[keys]` to `defaultActions()`, both through
   `applyKeys` (`renamedActions` gives the error for an old action name, `delete`): a named action gets exactly the listed keys, and other actions
   lose those keys; quit must keep one. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press

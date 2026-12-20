@@ -186,7 +186,7 @@ func runInTerminal(what string, argv []string, dir string, paneID int, focus str
 
 // runOptions are what runWith may change about how a program runs in Twin's terminal.
 type runOptions struct {
-	env   []string // The program's environment; nil for Twin's
+	env   []string // The program's environment; nil for Twin's, with absoluteEnv applied
 	shown bool     // A failing exit status is only logged (see programExitedMsg.shown)
 	// tooBig, if set, is what a failure to start for too long an argument list (E2BIG)
 	// says, after what.
@@ -209,6 +209,9 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Dir = dir
 	c.Env = opts.env
+	if c.Env == nil { // Twin's, but never a PATH that searches the folder it runs in
+		c.Env = absoluteEnv(os.Environ())
+	}
 	if f := opts.dirFile; f != nil {
 		// The child changes to it after the fork, where it still has the descriptor.
 		c.Dir = fmt.Sprintf("/proc/self/fd/%d", f.Fd())
