@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // packModal is the Pack dialog, in place of the active pane: the archive's name and its
@@ -140,28 +142,46 @@ func (c packModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	return c, cmd
 }
 
-// paneView draws the dialog. The name is drawn through safeText, as inputModal draws its
-// field: a name offered from a hostile file name keeps its bytes for the job but never
-// draws them.
+// The labels of the fields, after the two cells of the focus mark.
+const packNameLabel, packFormatLabel = "Name:   ", "Format: "
+
+// packNameWidth is the width of the name field in a box room cells wide inside: what the
+// mark and the label leave, less the cell the field draws its cursor in after the text.
+func packNameWidth(room int) int {
+	return max(room-len("> ")-len(packNameLabel)-1, 1)
+}
+
+// resized gives the name field the width of the active pane's box, so that the field
+// scrolls its text as it is drawn (the dialog is opened through it too).
+func (c packModal) resized(m *model) modal {
+	width, _ := m.activePane().boxSize()
+	c.name.SetWidth(packNameWidth(max(width-m.pickerBox().GetHorizontalFrameSize(), 0)))
+	c.name.SetCursor(c.name.Position())
+	return c
+}
+
+// paneView draws the dialog in a box the size of the pane's, as the drives and Connect
+// dialogs are drawn (pickerBox), every line cut to the box. The name is drawn through
+// safeText, as inputModal draws its field: a name offered from a hostile file name keeps
+// its bytes for the job but never draws them.
 func (c packModal) paneView(m *model, width, height int) string {
-	room := max(width-m.styles.popup.GetHorizontalFrameSize(), 0)
-	var s strings.Builder
-	s.WriteString(truncateMiddle(safeText(fmt.Sprintf("Pack %s into %s", countItems(c.req.files), c.req.dest)), room) + "\n\n")
-	in := c.name
-	in.SetWidth(max(room-10, 1))
-	in.SetStyles(m.styles.input)
-	if v := in.Value(); !isSafe(v) {
-		pos := in.Position()
-		in.SetValue(safeText(v))
-		in.SetCursor(pos)
-	}
+	box := m.pickerBox()
+	room := max(width-box.GetHorizontalFrameSize(), 0)
+	rows := max(height-box.GetVerticalFrameSize(), 0)
 	mark := func(i int) string {
 		if c.focus == i {
 			return "> "
 		}
 		return "  "
 	}
-	s.WriteString(mark(packFieldName) + "Name:   " + in.View() + "\n")
+	in := c.name
+	in.SetWidth(packNameWidth(room)) // As resized set it, for the box drawn
+	in.SetStyles(m.styles.input)
+	if v := in.Value(); !isSafe(v) {
+		pos := in.Position()
+		in.SetValue(safeText(v))
+		in.SetCursor(pos)
+	}
 	formats := make([]string, len(packFormats))
 	for i, f := range packFormats {
 		formats[i] = " " + f.String() + " "
@@ -169,14 +189,54 @@ func (c packModal) paneView(m *model, width, height int) string {
 			formats[i] = m.styles.cursor.Render(formats[i])
 		}
 	}
-	s.WriteString(truncateMiddle(mark(packFieldFormat)+"Format: ", room) + strings.Join(formats, " ") + "\n")
-	if c.note != "" {
-		s.WriteString(m.styles.note.Width(room).Render(safeText(c.note)) + "\n")
-	} else {
-		s.WriteString(m.styles.secondary.Render("A new archive; nothing is overwritten") + "\n")
+	// The items get half the line at most, the folder the rest
+	what := truncateMiddle(safeText(countItems(c.req.files)), max(room/2-len("Pack "), 1))
+	title := "Pack " + what + " into "
+	// The destination is local (packTargets refuses another), so "~" is the home
+	crumb, _ := breadcrumb(c.req.dest, m.home, max(room-ansi.StringWidth(title), 1))
+	lines := []string{
+		title + crumb,
+		"",
+		mark(packFieldName) + packNameLabel + in.View(),
 	}
-	s.WriteString("\n" + strings.Join(wrapHints(room, "[Tab] Next", "[←→] Format", "[Enter] Pack", "[Esc] Cancel"), "\n"))
-	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, m.styles.popup.Render(s.String()))
+	// The formats go on as many lines as the box needs, under one another after the label
+	indent := strings.Repeat(" ", len("> ")+len(packFormatLabel))
+	line := mark(packFieldFormat) + packFormatLabel
+	for i, f := range formats {
+		if i > 0 && ansi.StringWidth(line)+1+ansi.StringWidth(f) > room {
+			lines = append(lines, line)
+			line = indent + f
+			continue
+		}
+		if i > 0 {
+			line += " "
+		}
+		line += f
+	}
+	lines = append(lines, line)
+	var notice []string // A refusal is always kept; the reminder goes when rows run short
+	if c.note != "" {
+		lines = append(lines, strings.Split(m.styles.note.Width(room).Render(safeText(c.note)), "\n")...)
+	} else {
+		notice = strings.Split(m.styles.secondary.Width(room).Render("A new archive; nothing is overwritten"), "\n")
+	}
+	hints := wrapHints(room, "[Tab] Next", "[←→] Format", "[Enter] Pack", "[Esc] Cancel")
+	switch {
+	case len(lines)+len(notice)+1+len(hints) <= rows:
+		lines = append(append(append(lines, notice...), ""), hints...)
+	case len(lines)+len(notice)+len(hints) <= rows: // Short of rows: the blank line goes first,
+		lines = append(append(lines, notice...), hints...)
+	default: // then the reminder, then the last lines
+		lines = append(lines, hints...)
+	}
+	if len(lines) > rows {
+		lines = slices.DeleteFunc(lines, func(l string) bool { return l == "" })
+		lines = lines[:min(len(lines), rows)]
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, room, "")
+	}
+	return box.Width(max(width, 0)).Height(max(height, 0)).Render(strings.Join(lines, "\n"))
 }
 
 func (packModal) statusView(*model) string { return "" }

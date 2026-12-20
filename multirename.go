@@ -648,7 +648,7 @@ func multiRenameJob(paneID int, src Source, dir string, dirID fileID, items []re
 		title = fmt.Sprintf("Rename %s to %s", items[0].file.Name, items[0].to)
 	}
 	return jobSpec{
-		kind:     jobMove,
+		kind:     jobRename,
 		title:    title,
 		dest:     dir,
 		paths:    paths,
@@ -712,7 +712,7 @@ func multiRenameBackJob(items []placedItem, what string) jobSpec {
 	dir := filepath.Dir(items[0].src)
 	total := len(items)
 	return jobSpec{
-		kind:     jobMove,
+		kind:     jobRename,
 		title:    "Undo: " + what,
 		dest:     dir,
 		paths:    paths,

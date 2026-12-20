@@ -44,11 +44,12 @@ import (
 //     RLIMIT_FSIZE 0 stops one that tried.
 //   - Run as runPreviewTool runs a program: argv, no shell, standard input the null device,
 //     working directory "/", an environment of LC_ALL=C.UTF-8 (names in UTF-8), TZ=UTC0 (the
-//     times it prints are UTC) and PATH, its own process group killed (SIGKILL) on a cancel or
-//     when Twin stops reading, Pdeathsig, and sevenZipLimits (address space, CPU time, no core,
-//     no data written to a file) set right after it starts. A listing gets sevenZipListCPU
-//     seconds of CPU, a member sevenZipReadCPU; a job's listing has no wall-clock bound (it can
-//     be paused and cancelled), the preview's stops at archiveTimeBudget.
+//     times it prints are UTC; parse7zTime shows them in local time) and PATH, its own process
+//     group killed (SIGKILL) on a cancel or when Twin stops reading, Pdeathsig, and
+//     sevenZipLimits (address space, CPU time, no core, no data written to a file) set right
+//     after it starts. A listing gets sevenZipListCPU seconds of CPU, a member
+//     sevenZipReadCPU; a job's listing has no wall-clock bound (it can be paused and
+//     cancelled), the preview's stops at archiveTimeBudget.
 //   - The listing is read as it comes, line by line (at most sevenZipLineMax bytes a line),
 //     into the same index as a zip or a tar (archive_index.go: the same name cleaning, the
 //     same bounds, which stop the program once reached). An entry is "Path = " and the
@@ -378,12 +379,15 @@ func scanLinesKeepCR(data []byte, atEOF bool) (advance int, token []byte, err er
 	return 0, nil, nil
 }
 
-// parse7zTime reads a time 7-Zip printed in UTC ("2006-01-02 15:04:05.1234567"); zero
-// when it is none.
+// parse7zTime reads a time 7-Zip printed in UTC ("2006-01-02 15:04:05.1234567") and
+// gives it in time.Local, as a zip, a tar and the local filesystem give theirs, since the
+// views write a time in its own location; zero when it is none. TZ=UTC0 stays: 7-Zip turns
+// a time into local time by the offset in force now, not the one of that date, so a summer
+// time read in winter would be an hour off.
 func parse7zTime(s string) time.Time {
 	for _, layout := range []string{"2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
 		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
-			return t
+			return t.Local()
 		}
 	}
 	return time.Time{}

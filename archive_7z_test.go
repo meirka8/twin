@@ -875,3 +875,71 @@ func TestSevenZipPreviewNotCachedWhenCut(t *testing.T) {
 		t.Error("a listing cut by the budget was cached")
 	}
 }
+
+// inBerlin makes time.Local a zone east of UTC with summer time for the test, as a user's
+// would be: 7-Zip prints UTC (TZ=UTC0), and the pane must show it in local time.
+func inBerlin(t *testing.T) {
+	t.Helper()
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		loc = time.FixedZone("CEST", 2*60*60) // No tzdata: the summer offset, all the dates below are in summer
+	}
+	old := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = old })
+}
+
+// A 7z member's time is the instant 7-Zip printed in UTC, given in local time as a tar's
+// is, so the pane shows the same wall clock for both.
+func TestSevenZipTimesLocal(t *testing.T) {
+	inBerlin(t)
+	local := t.TempDir()
+	fake7zArchive(t, "", false, sz{path: "f", data: "x"})
+	files, err := readArchiveAt(t, a7z(t, local, "a.7z")).List("/")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("lists %+v, %v", files, err)
+	}
+	f := files[0]
+	if want := time.Date(2024, 5, 6, 7, 8, 9, 123456700, time.UTC); !f.ModTime.Equal(want) {
+		t.Errorf("time %v, want %v", f.ModTime, want)
+	}
+	if got := f.ModTime.Format("2006-01-02 15:04:05"); got != "2024-05-06 09:08:09" {
+		t.Errorf("shows %s, want the local 09:08:09", got)
+	}
+	tf, _ := readArchiveAt(t, writeArchive(t, local, "a.tar", tarBytes(t, uncompressed, tm{name: "f", body: "x"}))).List("/")
+	if got, want := f.ModTime.Location(), tf[0].ModTime.Location(); got != want {
+		t.Errorf("7z time in %v, tar time in %v", got, want)
+	}
+}
+
+// The real program: a file's modification time lists as the same instant in local time,
+// whatever the zone Twin runs in (7-Zip runs with TZ=UTC0).
+func TestSevenZipRealTimes(t *testing.T) {
+	tool := realSevenZip(t)
+	old := sevenZipTool
+	sevenZipTool = func() string { return tool }
+	t.Cleanup(func() { sevenZipTool = old })
+	inBerlin(t)
+	src, work := t.TempDir(), t.TempDir()
+	when := time.Date(2024, 6, 1, 4, 10, 49, 0, time.UTC) // 06:10:49 in Berlin
+	p := filepath.Join(src, "f")
+	if err := os.WriteFile(p, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, when, when); err != nil {
+		t.Fatal(err)
+	}
+	arc := filepath.Join(work, "a.7z")
+	cmd := exec.Command(tool, "a", "-bd", "--", arc, "f")
+	cmd.Dir = src
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("7z a: %v\n%s", err, out)
+	}
+	files, err := readArchiveAt(t, arc).List("/")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("lists %+v, %v", files, err)
+	}
+	if f := files[0]; !f.ModTime.Equal(when) || f.ModTime.Format("15:04:05") != "06:10:49" {
+		t.Errorf("time %v (shows %s), want %v (06:10:49)", f.ModTime, f.ModTime.Format("15:04:05"), when)
+	}
+}
