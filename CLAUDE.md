@@ -616,7 +616,12 @@ responsibility rather than by feature:
   is gone), `m.holdsFocus` (a focus or select is held to more: dropped with a modal open, a quick
   search, or the cursor or selection changed since the request; reload still applies),
   `m.applyMoves` (stale: `logNotice`; `gotoMove` through `loadDirectoryCmd(localFS{}, …)`, dropped
-  with a note while a modal is open or the pane has a quick search). After a
+  with a note while a modal is open or the pane has a quick search; its listing carries a
+  `pluginGoto` in `directoryLoadedMsg.byPlugin`, and `m.heldGoto` checks the same again, plus the
+  pane's `loadSeq` and `stillOn`, when it lands). A focus, select or goto that applies sets
+  `m.pluginMoved` (by `keyClock`); for `pluginMoveGuard` (0.5 s) `action.do` refuses the
+  `pluginGuarded` actions (copy, move, trash, trash_ask, delete_permanently, rename,
+  multi_rename, pack) with "press again" (`pluginJustMoved`). After a
   terminal plugin `m.startMoves` asks for the gotos, then lists the other shown panes in one command,
   `pluginRelistedMsg`, whose `apply` installs the listings and then does the focus and select and
   the notice. `pane.namedEntry` (exact name among `files`: twice, hidden, missing), `focusNamed`,

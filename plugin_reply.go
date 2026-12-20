@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -27,8 +28,13 @@ import (
 //     selection is not what it was when the plugin started (pluginTarget.cursor, selected,
 //     lost): the user moved on, and a selection appearing under the next key would act on
 //     what the user never chose. A goto is dropped the same way while a dialog is open or
-//     the pane has a quick search: the pane would move under the next key. A reload, which
-//     keeps the folder, still applies.
+//     the pane has a quick search: the pane would move under the next key. It is checked
+//     twice, when the reply comes and when its listing does (pluginGoto, heldGoto), since
+//     a dialog may open in between. A reload, which keeps the folder, still applies.
+//   - Once a focus, select or goto has moved a pane, the operations that act on the
+//     cursor's entry or the selection (pluginGuarded: copy, move, trash, delete, rename,
+//     pack) refuse for pluginMoveGuard, by keyClock, with "press again": a key pressed in
+//     the instant the plugin moved things is not taken for a choice of what it moved to.
 //   - Names are matched byte for byte against the entries the pane shows; "..", a name the
 //     pane hides (a filter, hidden files), a name it does not list and a name two entries
 //     have (search results) are never taken, and the notice counts what was left out.
@@ -196,7 +202,73 @@ func (m *model) gotoMove(what string, i int, t pluginTarget, mv paneMoves) (cmd 
 	if mv.gotoName != "" {
 		focus = filepath.Join(mv.gotoPath, mv.gotoName)
 	}
-	return p.loadDirectoryCmd(localFS{}, mv.gotoPath, focus), ""
+	list := p.loadDirectoryCmd(localFS{}, mv.gotoPath, focus)
+	g := &pluginGoto{what: what, pane: i, target: t, seq: p.loadSeq}
+	return func() tea.Msg {
+		out := list()
+		if msg, ok := out.(directoryLoadedMsg); ok {
+			msg.byPlugin = g
+			return msg
+		}
+		return out
+	}, ""
+}
+
+// pluginGoto marks the listing of a plugin's goto (directoryLoadedMsg.byPlugin). The check
+// of gotoMove is made again when the listing comes (heldGoto), since the user may have
+// opened a dialog meanwhile: the pane moves only if no dialog is open, the pane has no
+// quick search, it is still on what the request described, and the listing is still the
+// last it asked for.
+type pluginGoto struct {
+	what   string
+	pane   int // replyActive or replyOther
+	target pluginTarget
+	seq    int // The pane's loadSeq for the listing
+}
+
+// heldGoto reports whether msg is a plugin's goto that may not move its pane now, and the
+// notice to show then ("" when the pane simply moved on, which the log says).
+func (m *model) heldGoto(msg directoryLoadedMsg) (held bool, note string) {
+	g := msg.byPlugin
+	if g == nil {
+		return false, ""
+	}
+	p := m.shownPane(msg.paneID)
+	why := ""
+	switch {
+	case p == nil || p.loadSeq != g.seq || !g.target.stillOn(p):
+		m.logNotice(fmt.Sprintf("%s: its goto of the %s pane was dropped: the pane moved on before the folder was listed", g.what, replyPaneNames[g.pane]))
+		if p != nil && p.loadSeq == g.seq {
+			p.pending = 0
+		}
+		return true, ""
+	case len(m.modals) > 0:
+		why = "a dialog is open"
+	case p.typing():
+		why = "the pane has a quick search"
+	default:
+		return false, ""
+	}
+	p.pending = 0
+	note = fmt.Sprintf("%s: the %s pane stayed where it is: %s", g.what, replyPaneNames[g.pane], why)
+	m.logNotice(note)
+	return true, note
+}
+
+// pluginMoveGuard is how long after a plugin moved the panes the operations of
+// pluginGuarded refuse (see model.pluginMoved).
+const pluginMoveGuard = 500 * time.Millisecond
+
+// pluginGuarded are the actions that act on the cursor's entry or the selection, which a
+// plugin's reply may just have changed.
+var pluginGuarded = map[string]bool{
+	"copy": true, "move": true, "trash": true, "trash_ask": true, "delete_permanently": true,
+	"rename": true, "multi_rename": true, "pack": true,
+}
+
+// pluginJustMoved reports whether a plugin moved the panes less than pluginMoveGuard ago.
+func (m *model) pluginJustMoved() bool {
+	return !m.pluginMoved.IsZero() && m.keyClock().Sub(m.pluginMoved) < pluginMoveGuard
 }
 
 // applyMoves does the reply's moves on the panes still on what the request described (see
@@ -228,6 +300,7 @@ func (m *model) applyMoves(what string, targets [2]pluginTarget, moves pluginMov
 				m.logNotice(what + ": " + line)
 				notes = append(notes, line)
 			} else {
+				m.pluginMoved = m.keyClock() // See pluginGuarded
 				if mv.selecting {
 					notes = append(notes, p.selectNamed(mv.names, mv.selectAdd)...)
 				}

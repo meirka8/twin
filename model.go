@@ -185,6 +185,10 @@ type model struct {
 	// that a key typed for something else does not answer it (see conflictGuard): time.Now,
 	// a clock that steps on at every reading in tests. It times double clicks too.
 	keyClock func() time.Time
+	// pluginMoved is when a plugin's reply last moved a cursor, a selection or a pane, by
+	// keyClock: the operations of pluginGuarded refuse for pluginMoveGuard after it, so a
+	// key pressed in that instant never acts on what the plugin chose (plugin_reply.go).
+	pluginMoved time.Time
 	// lastClick is the last click of the mouse, to tell a double click (see mouse.go).
 	lastClick clickMemo
 

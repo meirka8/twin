@@ -423,6 +423,77 @@ func TestPluginReplyGuards(t *testing.T) {
 	}
 }
 
+// The auditor's case: the reply comes, then the palette opens, then the goto's listing
+// lands. The pane must not move under the palette (Trash there would act on the plugin's
+// entry in the plugin's folder).
+func TestPluginGotoListingUnderDialog(t *testing.T) {
+	dir, there := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	writeFiles(t, dir, "data", "mine")
+	writeFiles(t, there, "data", "victim")
+	m := cursorTo(t, newTestModel(t, dir, dir), "mine")
+	reply := replyFor(t, m, `{"version":1,"goto":{"path":`+strconv.Quote(there)+`,"name":"victim"}}`, false)
+	next, cmd := m.Update(reply) // The goto is asked for: no dialog yet
+	if cmd == nil {
+		t.Fatal("no listing asked for")
+	}
+	m = sendKeepingNotice(t, next.(model), ctrl('p'))
+	m = sendKeepingNotice(t, m, cmd()) // The listing lands under the palette
+	if f, _ := m.leftPane.cursorFile(); m.leftPane.path != dir || f.Name != "mine" || m.leftPane.pending != 0 {
+		t.Errorf("pane on %s, cursor on %q, pending %d", m.leftPane.path, f.Name, m.leftPane.pending)
+	}
+	if !strings.Contains(m.notice, "the active pane stayed where it is: a dialog is open") || !strings.Contains(logText(m), "stayed where it is") {
+		t.Errorf("notice %q, log %q", m.notice, logText(m))
+	}
+
+	// A quick search started in the gap holds it too; a pane that went elsewhere drops it.
+	next, cmd = cursorTo(t, newTestModel(t, dir, dir), "mine").Update(reply)
+	typing := next.(model)
+	typing.leftPane.searching = true
+	if typing = sendKeepingNotice(t, typing, cmd()); typing.leftPane.path != dir || !strings.Contains(typing.notice, "quick search") {
+		t.Errorf("quick search: pane on %s, notice %q", typing.leftPane.path, typing.notice)
+	}
+	next, cmd = cursorTo(t, newTestModel(t, dir, dir), "mine").Update(reply)
+	moved := send(t, next.(model), ctrl('r')) // A later listing of its own
+	if moved = send(t, moved, cmd()); moved.leftPane.path != dir || !strings.Contains(logText(moved), "moved on before the folder was listed") {
+		t.Errorf("moved on: pane on %s, log %q", moved.leftPane.path, logText(moved))
+	}
+	// With nothing in the way it goes.
+	free := newTestModel(t, dir, dir)
+	if went := send(t, free, replyFor(t, free, `{"version":1,"goto":{"path":`+strconv.Quote(there)+`}}`, false)); went.leftPane.path != there {
+		t.Errorf("pane on %s", went.leftPane.path)
+	}
+}
+
+// Right after a plugin moved the panes, the operations on the cursor's entry and the
+// selection refuse once: a key pressed in that instant is not a choice of what it chose.
+func TestPluginMoveGuard(t *testing.T) {
+	dir, there := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	writeFiles(t, dir, "data", "a", "b")
+	writeFiles(t, there, "data", "c")
+	m := cursorTo(t, newTestModel(t, dir, there), "a")
+	now := goldenNow()
+	m.keyClock = func() time.Time { return now }
+	m = sendKeepingNotice(t, m, replyFor(t, m, `{"version":1,"focus":{"name":"b"}}`, false))
+	for _, key := range []tea.KeyPressMsg{press(tea.KeyF8), press(tea.KeyF5), press(tea.KeyF6), alt('d')} {
+		next, _ := m.Update(key)
+		got := next.(model)
+		if len(got.jobs.list()) != 0 || len(got.modals) != 0 || got.notice != "A plugin just changed the panes; press again" {
+			t.Errorf("%s: jobs %d, modals %d, notice %q", key, len(got.jobs.list()), len(got.modals), got.notice)
+		}
+	}
+	now = now.Add(pluginMoveGuard)
+	next, _ := m.Update(press(tea.KeyF8))
+	if got := next.(model); len(got.jobs.list()) != 1 {
+		t.Errorf("trash after the guard: jobs %d, notice %q", len(got.jobs.list()), got.notice)
+	}
+	// A goto arms it when its listing lands.
+	now = now.Add(time.Hour)
+	g := send(t, m, replyFor(t, m, `{"version":1,"goto":{"path":`+strconv.Quote(there)+`,"name":"c"}}`, false))
+	if next, _ := g.Update(press(tea.KeyF8)); next.(model).notice != "A plugin just changed the panes; press again" {
+		t.Errorf("after a goto: notice %q", next.(model).notice)
+	}
+}
+
 // A reply for a pane that moved on, or whose folder was replaced, is dropped.
 func TestPluginReplyStale(t *testing.T) {
 	dir := realDir(t, t.TempDir())
