@@ -209,6 +209,7 @@ func loadConfig(path string) (config, []action, error) {
 	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), checkPlugins(c.Plugins), c.Preview.check(), c.Shell.check(), c.SSH.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
+	c.Theme.eza = c.Theme.loadEza(os.Getenv) // Its mistakes are its own: see eza_theme.go
 	return c, actions, nil
 }
 
@@ -224,6 +225,7 @@ func (m *model) setConfig(c config, actions []action) {
 	}
 	m.applyPanes(m.cfg.Panes, c.Panes)
 	m.cfg = c
+	m.ezaNotices()
 	m.jobs.setLimit(c.Jobs.concurrency())
 	m.setHistoryLimit()
 	m.setActions(actions)
@@ -493,7 +495,11 @@ func stampOf(path string) fileStamp {
 // since the last check; if it did and has a mistake, err says which and the config stays as
 // it was.
 type configMsg struct {
-	stamp   fileStamp
+	stamp fileStamp
+	eza   ezaStamp // The eza theme file's, with [theme] eza
+	// ezaOnly: only the eza theme file changed, so a mistake in config.toml is the one
+	// reported already, and is not reported again.
+	ezaOnly bool
 	changed bool
 	cfg     config
 	actions []action // The actions with the keys cfg gives them
@@ -503,26 +509,31 @@ type configMsg struct {
 // apply takes the new config, or reports its mistake, and schedules the next check.
 func (msg configMsg) apply(m *model) tea.Cmd {
 	var cmd tea.Cmd
-	if msg.err != nil {
+	if msg.err != nil && !msg.ezaOnly {
 		cmd = m.reportError(msg.err)
-	} else if msg.changed {
+	} else if msg.err == nil && msg.changed {
 		was, watched, branches := m.cfg.View.gitOn(), m.cfg.View.watchOn(), m.cfg.View.folderBranchesOn()
 		m.setConfig(msg.cfg, msg.actions)
-		cmd = tea.Batch(m.setGit(was), m.setWatch(watched), m.setFolderBranches(branches), m.importZoxide(), m.cellSizeCmd())
+		cmd = tea.Batch(m.setGit(was), m.setWatch(watched), m.setFolderBranches(branches), m.importZoxide(), m.cellSizeCmd(),
+			m.reportError(msg.cfg.Theme.eza.err))
 	}
-	m.configStamp = msg.stamp // A mistake is reported once, not at every check
-	return tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp))
+	m.configStamp, m.ezaStamp = msg.stamp, msg.eza // A mistake is reported once, not at every check
+	return tea.Batch(cmd, watchConfigCmd(m.configPath, m.configStamp, m.ezaStamp))
 }
 
-// watchConfigCmd checks the config file at path after configPollInterval and reads it
-// again if it changed since stamp. Update applies the result and starts the next check.
-func watchConfigCmd(path string, stamp fileStamp) tea.Cmd {
+// watchConfigCmd checks the config file at path, and the eza theme file of eza, after
+// configPollInterval, and reads the config again if either changed since its stamp. Update
+// applies the result and starts the next check.
+func watchConfigCmd(path string, stamp fileStamp, eza ezaStamp) tea.Cmd {
 	return tea.Tick(configPollInterval, func(time.Time) tea.Msg {
-		now := stampOf(path)
-		if now == stamp {
-			return configMsg{stamp: stamp}
+		now, ezaNow := stampOf(path), eza.now()
+		if now == stamp && ezaNow == eza {
+			return configMsg{stamp: stamp, eza: eza}
 		}
 		c, actions, err := loadConfig(path)
-		return configMsg{stamp: now, changed: true, cfg: c, actions: actions, err: err}
+		if err == nil {
+			ezaNow = c.Theme.eza.stamp // The paths the new config looks at
+		}
+		return configMsg{stamp: now, eza: ezaNow, ezaOnly: now == stamp, changed: true, cfg: c, actions: actions, err: err}
 	})
 }

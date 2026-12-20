@@ -332,6 +332,23 @@ responsibility rather than by feature:
   picks the style as ls does (link, directory bits, setuid/setgid/execute, suffix, `fi`) and
   says whether LS_COLORS has one. `lsFallThrough` lists the types that, empty or `0`, fall
   through to the next rule.
+- `eza_theme.go` — `[theme] eza` (`themeConfig.Eza`: true, false or a path; `checkEza`), eza's
+  `theme.yml` (the header comment has the rules). `loadConfig` calls `themeConfig.loadEza(getenv)`,
+  which finds the file (`ezaCandidates`: `$EZA_CONFIG_DIR`, else the XDG config folder's `eza/`,
+  `theme.yml` then `theme.yaml`), reads it with `readEzaFile` (regular only, `O_NONBLOCK`,
+  `ezaThemeMax` 64 KiB, which bounds the parser's memory) and parses it with `parseEzaTheme` (go.yaml.in/yaml/v3 into a `yaml.Node`,
+  `countNodes` under `ezaNodeMax`, then read by hand: `deref` follows an alias a few hops, never
+  expands a tree), giving an `ezaTheme`: `tokens` by token name (`ezaTokens` is the mapping),
+  `names` (`ezaNames`: whole names and lower-case extensions, foreground, bold and italic only)
+  and `ignored` (eza's keys Twin leaves out; unknown keys are not listed). The result is
+  `themeConfig.eza` (`ezaLoad`: theme, path, `ezaStamp`, `err`, `none`); a theme file's mistake is
+  `ezaLoad.err`, reported by `initialModel` and `configMsg.apply`, never a refusal of the config.
+  `m.ezaStamp` is watched with the config (`watchConfigCmd(path, stamp, eza)`), and
+  `m.ezaNotices` (from `setConfig`) logs the ignored keys or the missing file. Precedence, as eza's:
+  a token is `[theme.colors]`, else theme.yml, else the theme (`pick`); with `ls_colors`, LS_COLORS
+  comes over that in `styles.entry`, its types over the kinds and its suffixes, su and sg over
+  `styles.eza` (`lsColors.beforeNames`), but not its fi; `themeConfig.ownColors` drops it with `[theme.colors]`. `FuzzEzaTheme`
+  fuzzes the parser.
 - `source.go` — the `Source` interface (`List`, `Parent`, `Open`) and `localFS`; the other
   implementations are the trash, search results, archives and SFTP. A pane reads only through
   its source. `List` may return entries together with an error (some could
@@ -1171,7 +1188,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   no watcher, so tests never start one. Ctrl+R (`reread`) is the manual path.
 - `theme.go` — a `palette` of semantic colours (`tokens()` names them for `[theme.colors]`), the
   built-in `themes` in a dark and a light mode, and `themeConfig` (`[theme]`: `name`, `mode`,
-  `colors`, parsed by `check`). `themeConfig.pick` chooses the palette for the terminal's colour
+  `colors`, parsed by `check`; `eza`, see `eza_theme.go`). `themeConfig.pick` chooses the palette for the terminal's colour
   profile and background: 16 colours gives the ansi theme, none (or `mono`) no colour, and both
   leave out the config's colours. `m.restyle()` rebuilds `m.styles` from it (and bumps `m.styleGen`, which keys the preview cache), and
   `terminalEnv` (`m.env`: `nerdFont`, `lsColors`) is the terminal's environment, read by
