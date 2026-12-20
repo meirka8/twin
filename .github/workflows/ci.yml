@@ -46,10 +46,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Mount a tmpfs for the cross-device move test
+      - name: Mount a tmpfs for the cross-device move test and the first-paint gate
         run: |
           sudo mkdir -p /mnt/twin-xdev
-          sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/twin-xdev
+          # nr_inodes: room for the first-paint folder of 100,000 entries (sparse files, no space); tmpfs usually has that many already
+          sudo mount -t tmpfs -o size=64m,nr_inodes=400k,mode=1777 tmpfs /mnt/twin-xdev
       - name: Install the shells the quoting is checked against, tmux for the splits and 7-Zip
         run: |
           sudo apt-get update
@@ -62,6 +63,16 @@ jobs:
           TWIN_TMUX_REQUIRED: "1" # The real tmux tests fail rather than skip without tmux 3.0 or GNU env -C
           TWIN_7Z_REQUIRED: "1" # TestSevenZipRealProgram fails rather than skips without 7zz, 7z or 7za
         run: go test -race -count=1 -v ./... | tee "$RUNNER_TEMP/test.log"
+      - name: First paint of 100,000 entries under 250 ms (wall clock, no -race)
+        # TODO(8.7 perf-listing): the first paint takes about 460 ms today (8.6 measured it),
+        # so this step may fail without failing the run. 8.7 removes continue-on-error and
+        # makes the last step require "--- PASS: TestFirstPaint100k".
+        continue-on-error: true
+        shell: bash
+        env:
+          TWIN_XDEV_DIR: /mnt/twin-xdev
+          TWIN_PERF_REQUIRED: "1" # TestFirstPaint100k runs only with it; TWIN_PERF_LIMIT_MS changes the 250 ms
+        run: go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' -count=1 -v . | tee "$RUNNER_TEMP/perf.log"
       - name: Check the cross-device, shell, tmux and 7-Zip tests ran
         run: |
           for test in TestMoveAcrossRealDevices TestTrashAcrossRealDevices TestTrashKeyAcrossRealDevices TestQuoteRoundTripRealShells TestRealTmuxSplit TestRealTmuxDetection TestRealTmuxSplitFolderGone TestSevenZipRealProgram; do
@@ -70,3 +81,9 @@ jobs:
               exit 1
             fi
           done
+          # TODO(8.7): require "--- PASS: " here once the first paint is under 250 ms; until
+          # then the gate only has to have run (not skipped), passing or failing.
+          if ! grep -qE -- "--- (PASS|FAIL): TestFirstPaint100k " "$RUNNER_TEMP/perf.log"; then
+            echo "::error::TestFirstPaint100k did not run (TWIN_PERF_REQUIRED unset, or built with -race)"
+            exit 1
+          fi

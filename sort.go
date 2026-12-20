@@ -82,6 +82,9 @@ func (s sortSpec) label(ascii bool) string {
 // The keys are worked out once per entry, not at every comparison: a pane may list a
 // hundred thousand entries, and sorts them again at every Ctrl+F3 to Ctrl+F6.
 func sortFiles(files []file, spec sortSpec) []file {
+	if c := perfHooks.Load(); c != nil {
+		c.sorts.Add(1)
+	}
 	// The comparisons read only items, small and side by side, never the files.
 	type item struct {
 		group     int   // ".." 0, then with dirsFirst the directories 1 and the files 2

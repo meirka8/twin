@@ -33,6 +33,15 @@ missing) and `TWIN_TMUX_REQUIRED=1` (the real tmux tests fail without tmux 3.0 o
 step fails the run unless `TestMoveAcrossRealDevices`, `TestTrashAcrossRealDevices`,
 `TestTrashKeyAcrossRealDevices`, `TestQuoteRoundTripRealShells`, `TestRealTmuxSplit`,
 `TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone` and `TestSevenZipRealProgram` passed in the log.
+The tmpfs has `nr_inodes` for `perf_test.go`'s folder of 100,000 entries: a separate step, without
+`-race`, runs `TWIN_PERF_REQUIRED=1 go test -run TestFirstPaint100k .` (the first paint, best of 5,
+under 250 ms or `TWIN_PERF_LIMIT_MS`; skipped under `-race`). Until step 8.7 makes it pass, that step
+is `continue-on-error` and the last step only checks the test ran (passed or failed), not skipped.
+The counting gates of `perf_test.go` (`TestPerf*`: styles and icons only for the rows shown, one sort a
+listing, one statx an entry, one owner lookup a uid, a 100k render under 3× a 1k one) run in every
+`go test`; they count through `perfHooks` (`perf_hooks.go`), nil outside them. `TWIN_PERF=1` adds their
+100k on-disk cases. `TWIN_XDEV_DIR=/dev/shm go test -run '^$' -bench FirstPaint100k -benchtime 10x .`
+gives the time of each stage (the goal: 100 ms on a desktop, warm).
 
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`. `update_test.go` drives
 `Update` with key messages and runs the returned commands (see its `send` helper; `sendDropping` does the same but skips the messages a callback names), which is

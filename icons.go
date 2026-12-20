@@ -153,6 +153,9 @@ var extIcons = func() map[string]string {
 // iconOf returns the icon of f: by its kind for a directory or a link, then by its name,
 // its extension, and whether it can be run.
 func iconOf(f file) string {
+	if c := perfHooks.Load(); c != nil {
+		c.icons.Add(1)
+	}
 	lower := strings.ToLower(f.Name)
 	switch {
 	case f.IsParent:
