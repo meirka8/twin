@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -62,6 +63,15 @@ import (
 // The whole tree of each item is listed first, before anything is written: for the totals
 // of the progress and the free-space check, and so that a folder whose listing fails is
 // not made at all.
+//
+// Order. A source that reads its files fastest one after the other (a compressed tar, one
+// stream: streamSource) gives a fileStream, and the batch is written in its order where the
+// tree allows: the items, and the entries of each folder, sorted by the first place in the
+// stream of a file below them (orderTrees). A tree written as tar writes one (a folder's
+// entries together) is then read in one pass; a folder whose files are spread through the
+// stream, or a hard link (the data of an entry before it), makes the stream start over.
+// Only where the data is read from changes: every rule above holds as it is, and what the
+// stream unpacks to get to a file (the members not copied) counts in the progress.
 //
 // What a failed or cancelled batch leaves: as a copy (see the top of copy.go). Every
 // destination file is the old one or the whole new one; the temporary file of the file being
@@ -210,6 +220,9 @@ type importNode struct {
 	// incomplete: some of the folder's entries are refused or could not be listed, each a
 	// line of the batch's errors already.
 	incomplete bool
+	// at is where the first file of n's tree is in the source's order (orderTrees):
+	// math.MaxInt64 for none, or no order.
+	at int64
 }
 
 // rel is n relative to the batch's folder, for messages and progress.
@@ -220,14 +233,42 @@ func (n *importNode) rel() string {
 	return filepath.Join(n.parent.rel(), n.f.Name)
 }
 
+// A streamSource is an importSource whose files read fastest in one order, one after the
+// other: a compressed tar, which is one stream. The import engine reads a batch through
+// the fileStream it gives (see "Order" at the top).
+type streamSource interface {
+	importSource
+	// openStream returns a reading of the source's files in its order, stopping once ctx
+	// ends and pausing in prog.wait, or nil when its files read as fast on their own (a
+	// zip). Nothing is opened until the first open.
+	openStream(ctx context.Context, prog progress) fileStream
+}
+
+// A fileStream reads files of its source in the source's order, one at a time: the reader
+// open returned is closed before the next open. A file before the last one opened (in the
+// order) is still read, by starting over.
+type fileStream interface {
+	// at is where the file p comes in the order; math.MaxInt64 for one that is not a file.
+	at(p string) int64
+	// unpacks reports whether getting to a file reads through what comes before it, which
+	// open counts as the job's bytes (and the engine adds to the total, streamSkips).
+	unpacks() bool
+	// open opens the file p as Open would, checking the source is still the one listed.
+	// label names it in the progress while open unpacks up to it.
+	open(p, label string) (io.ReadCloser, error)
+	// close lets go of what the stream holds.
+	close() error
+}
+
 // importer runs one import batch. It borrows a copier for what is the same as a copy: the
 // reading in chunks, verify, the error lines and what the batch put in place (mine).
 type importer struct {
 	*copier
 	src       Source
-	entries   int      // Entries listed in the batch so far
-	pathBytes int      // Bytes of their paths
-	notes     []string // What listings said besides (listNote), for the notice
+	entries   int        // Entries listed in the batch so far
+	pathBytes int        // Bytes of their paths
+	notes     []string   // What listings said besides (listNote), for the notice
+	stream    fileStream // The source's reading in order, nil for none (see "Order")
 }
 
 // importBatch copies items of src, an importSource, into the local folder destDir, only if
@@ -306,11 +347,31 @@ func importBatchAt(ctx context.Context, items []transferItem, src Source, dst *d
 		im.errs = append(im.errs, err)
 		return done()
 	}
-	prog.start(total.bytes*opts.byteFactor(), total.files)
+	order := make([]int, len(items)) // The items in the order they are written
+	for i := range order {
+		order[i] = i
+	}
+	var skips int64
+	if ss, ok := src.(streamSource); ok {
+		if im.stream = ss.openStream(ctx, prog); im.stream != nil {
+			defer func() {
+				if err := guardSource("close", im.stream.close); errors.Is(err, errImportPanicked) {
+					im.errs = append(im.errs, err) // Else: of a stream read as far as needed, no matter
+				}
+			}()
+			order = orderTrees(trees, im.stream)
+			if im.stream.unpacks() {
+				skips = streamSkips(trees, order)
+			}
+		}
+	}
+	base := total.bytes * opts.byteFactor() // At most math.MaxInt64 - 1 (importMaxBytes)
+	prog.start(base+min(skips, math.MaxInt64-base), total.files)
 
-	for i, it := range items {
+	for k, i := range order {
+		it := items[i]
 		if prog.wait(ctx) != nil { // Blocks while the job is paused
-			im.cancelled(false, i, len(items))
+			im.cancelled(false, k, len(items))
 			break
 		}
 		if trees[i] == nil {
@@ -324,13 +385,85 @@ func importBatchAt(ctx context.Context, items []transferItem, src Source, dst *d
 			if err != ctx.Err() {
 				im.fail(it.label(), err) // Something went wrong besides
 			}
-			im.cancelled(false, i, len(items))
+			im.cancelled(false, k, len(items))
 			return done()
 		default:
 			im.fail(it.label(), err)
 		}
 	}
 	return done()
+}
+
+// orderTrees sorts the entries of every folder of trees by where the first file of each
+// is in the order of stream, and returns the order of the items (indexes of trees, a nil
+// one, refused, anywhere): so a tree read as a stream is read in one pass where its files
+// are together (see "Order" at the top). Entries that are no files, and trees of none,
+// keep their order after the others.
+func orderTrees(trees []*importNode, stream fileStream) []int {
+	order := make([]int, len(trees))
+	for i, n := range trees {
+		order[i] = i
+		if n != nil {
+			orderTree(n, stream)
+		}
+	}
+	at := func(i int) int64 {
+		if trees[i] == nil {
+			return math.MaxInt64
+		}
+		return trees[i].at
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(at(a), at(b)) })
+	return order
+}
+
+// orderTree sets n.at and sorts the entries of the folder n, as orderTrees says.
+func orderTree(n *importNode, stream fileStream) {
+	n.at = math.MaxInt64
+	switch importKindOf(n.f) {
+	case entryFile:
+		n.at = stream.at(n.f.Path)
+	case entryDir:
+		for _, c := range n.children {
+			orderTree(c, stream)
+			n.at = min(n.at, c.at)
+		}
+		slices.SortStableFunc(n.children, func(a, b *importNode) int { return cmp.Compare(a.at, b.at) })
+	}
+}
+
+// streamSkips is how many bytes a stream unpacks besides the files of trees to get to
+// them, written in order: the gaps between one file's end and the next one's start, and
+// the start of a file the stream must start over for. It saturates rather than overflow.
+func streamSkips(trees []*importNode, order []int) int64 {
+	var skips, pos int64
+	started := false
+	add := func(n int64) { skips = min(skips+n, math.MaxInt64/4) } // Both are at most that
+	var walk func(n *importNode)
+	walk = func(n *importNode) {
+		switch importKindOf(n.f) {
+		case entryFile:
+			if n.at == math.MaxInt64 || n.at < 0 || n.f.Size <= 0 { // An empty one is not read
+				return
+			}
+			if !started || n.at < pos {
+				add(n.at) // From the start
+			} else {
+				add(n.at - pos)
+			}
+			started, pos = true, n.at+max(n.f.Size, 0)
+		case entryDir:
+			for _, c := range n.children {
+				walk(c)
+			}
+		}
+	}
+	for _, i := range order {
+		if trees[i] != nil {
+			walk(trees[i])
+		}
+	}
+	return skips
 }
 
 // importMaxErrLines is the most error lines an import reports one by one; a source can
@@ -516,7 +649,11 @@ func (im *importer) importFile(n *importNode, dst *dirHandle, dstName string, t 
 	}
 	var in io.ReadCloser
 	if err := guardSource("open", func() (err error) {
-		in, err = openIn(im.ctx, im.src, n.f.Path)
+		if im.stream != nil {
+			in, err = im.stream.open(n.f.Path, rel)
+		} else {
+			in, err = openIn(im.ctx, im.src, n.f.Path)
+		}
 		return err
 	}); err != nil {
 		return err
