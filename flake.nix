@@ -23,7 +23,7 @@
 
           # The hash of the vendored modules. When go.mod or go.sum changes, the `nix` job of CI
           # fails and prints the new one ("got: sha256-..."): paste it here.
-          vendorHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+          vendorHash = "sha256-phSs/sBD5p2P5dthlk1RTjk7t/5bHGkV3vcgvL4scMU=";
 
           env.CGO_ENABLED = "0";
           ldflags = [
