@@ -29,6 +29,7 @@ type pane struct {
 	height    int             // Height of the pane's content, inside its border
 	width     int             // Width of the pane's content, inside its border
 	search    textinput.Model // Quick-search query
+	searching bool            // Opened by quick_search: takes typed keys while empty (typing)
 	loadSeq   int             // Number of the last listing asked for; see loadDirectoryCmd
 	pending   int             // loadSeq of a listing asked for and not answered yet; 0 if none
 	// pendingSrc is the source of the listing pending asks for.
@@ -545,7 +546,7 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 		}
 		switch msg.String() {
 		case "shift+up", "shift+down": // Select or deselect a range; see rangeStep
-			p.search.Reset() // Clear search on navigation
+			p.stopSearch() // Clear search on navigation
 			if msg.String() == "shift+up" {
 				p.rangeStep(-1)
 			} else {
@@ -556,18 +557,18 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 		case "end":
 			p.cursor = max(len(p.files)-1, 0)
 		case "up":
-			p.search.Reset() // Clear search on navigation
+			p.stopSearch() // Clear search on navigation
 			if p.cursor > 0 {
 				p.cursor--
 			}
 		case "down":
-			p.search.Reset() // Clear search on navigation
+			p.stopSearch() // Clear search on navigation
 			if p.cursor < len(p.files)-1 {
 				p.cursor++
 			}
 		case "left", "right": // A column over, in Brief mode; nothing in Full mode
 			if p.mode == listingBrief {
-				p.search.Reset() // Clear search on navigation
+				p.stopSearch() // Clear search on navigation
 				step := max(p.listRows(), 1)
 				if msg.String() == "left" {
 					step = -step
@@ -575,13 +576,13 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 				p.cursor = clampIndex(p.cursor+step, len(p.files))
 			}
 		case "pgup":
-			p.search.Reset() // Clear search on navigation
+			p.stopSearch() // Clear search on navigation
 			p.cursor = max(p.cursor-p.pageSize(), 0)
 		case "pgdown":
-			p.search.Reset() // Clear search on navigation
+			p.stopSearch() // Clear search on navigation
 			p.cursor = clampIndex(p.cursor+p.pageSize(), len(p.files))
 		case "enter":
-			p.search.Reset() // Clear search on navigation
+			p.stopSearch() // Clear search on navigation
 			if f, ok := p.cursorFile(); ok {
 				switch {
 				case f.IsParent && p.leaves():
@@ -604,8 +605,8 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 		case "esc": // Clears the search, else the filter, else stops a find, else leaves the trash
 			s, finding := p.source.(*searchSource)
 			switch {
-			case p.search.Value() != "":
-				p.search.Reset()
+			case p.typing():
+				p.stopSearch()
 			case p.filter.Value() != "":
 				p.clearFilter()
 			case finding && s.running():
@@ -617,6 +618,8 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 		case "backspace":
 			if p.search.Value() != "" {
 				p = p.quickSearch(msg)
+			} else if p.searching { // An empty search opened by quick_search closes
+				p.searching = false
 			} else if p.leaves() {
 				cmd := p.leaveCmd()
 				return p, cmd
@@ -665,6 +668,29 @@ func (p *pane) leaveCmd() tea.Cmd {
 	p.loadSeq++
 	p.pending, p.pendingSrc = p.loadSeq, out
 	return p.listCmd(p.loadSeq, out, outDir, focus, true)
+}
+
+// goParent is the parent action: the active pane goes up a folder with the cursor on the
+// one it leaves, as Enter on ".." does, or leaves the nestedSource it is at the top of.
+func (m *model) goParent() tea.Cmd {
+	p := m.activePane()
+	if p.leaves() {
+		return p.leaveCmd()
+	}
+	up, ok := p.source.Parent(p.path)
+	if !ok {
+		return nil
+	}
+	return p.loadDirectoryCmd(p.source, up, p.path)
+}
+
+// startSearch is the quick_search action: the active pane's quick search opens empty and
+// takes the keys that type, those of actions too (see runKey), until it ends. With the side
+// panel holding the keyboard, the keyboard goes back to the pane first.
+func (m *model) startSearch() tea.Cmd {
+	m.panel.focused = false // The keys typed next are for the pane, not the side panel
+	m.activePane().searching = true
+	return nil
 }
 
 // backDir is the local directory leaving the pane's nestedSource goes to: pane.back, else

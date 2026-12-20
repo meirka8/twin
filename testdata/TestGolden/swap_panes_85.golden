@@ -1,0 +1,24 @@
+┌─ /home/user/backup ────────────────────┐┌─ /home/user/projects ───────────────────┐
+│ ..                                     ││ ..                                      │
+│ 2025                 -   2d drwxr-xr-x ││ docs                  -   2d drwxr-xr-x │
+│ notes.txt           10   2d -rw-r--r-- ││ locked                -   2d drwxr-xr-x │
+│                                        ││ src                   -   2d drwxr-xr-x │
+│                                        ││ go.mod               15   2d -rw-r--r-- │
+│                                        ││ notes.txt           153   2d -rw-r--r-- │
+│                                        ││ Привет мир.md         7   2d -rw-r--r-- │
+│                                        ││ שלום עולם.txt         6   2d -rw-r--r-- │
+│                                        ││ 日本語の…イル.txt     8   2d -rw-r--r-- │
+│                                        ││ 🎉 party plan.md      5   2d -rw-r--r-- │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+│                                        ││                                         │
+└────────────────────────────── 2 items ─┘└─────────────────────────────── 9 items ─┘
+ 🎉 party plan.md | -rw-r--r-- | user | 5 B | 2026-03-14 15:09:26
+1Help    2Menu    3View    4Edit    5Copy   6Move   7MkDir  8Trash  9Palette10Quit
