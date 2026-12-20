@@ -25,7 +25,8 @@ Enter
 Sleep 800ms
 Down@400ms 2
 Sleep 600ms
-Home
+PageUp
+PageUp
 Enter
 Sleep 600ms
 Tab

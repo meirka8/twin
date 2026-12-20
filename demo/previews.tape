@@ -31,7 +31,8 @@ Type "main"
 Alt+v
 Sleep 2500ms
 Escape
-Home
+PageUp
+PageUp
 Enter
 Sleep 400ms
 Type "docs"
@@ -41,7 +42,8 @@ Type "README"
 Alt+v
 Sleep 3s
 Escape
-Home
+PageUp
+PageUp
 Enter
 Sleep 400ms
 Type "images"
@@ -51,7 +53,8 @@ Type "gradient"
 Alt+v
 Sleep 3s
 Escape
-Home
+PageUp
+PageUp
 Enter
 Sleep 400ms
 Type "project"
