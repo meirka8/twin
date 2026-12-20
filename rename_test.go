@@ -933,3 +933,22 @@ func TestUndoRenameKeepsTheSelection(t *testing.T) {
 		t.Errorf("log %q, selected %+v", logText(m), m.leftPane.selectedFiles())
 	}
 }
+
+// A rename, a multi-rename and their undo are renames in the job strip, never moves: "rename
+// in DIR".
+func TestRenameJobsAreRenames(t *testing.T) {
+	m := newModel("/a", "/b")
+	for _, spec := range []jobSpec{
+		renameJobIn(0, localFS{}, file{Name: "a", Path: "/d/a"}, fileID{}, "", "b"),
+		renameBackJob(placedItem{src: "/d/a", dst: "/d/b"}, "rename"),
+		multiRenameJob(0, localFS{}, "/d", fileID{}, []renameItem{{file: file{Name: "a", Path: "/d/a"}, to: "b"}}),
+		multiRenameBackJob([]placedItem{{src: "/d/a", dst: "/d/b"}}, "rename"),
+	} {
+		if spec.kind != jobRename {
+			t.Errorf("%s: kind %v", spec.title, spec.kind)
+		}
+		if row := m.jobRow(jobInfo{kind: spec.kind, dest: spec.dest, state: jobDone}); row.what != "rename in " || row.where != "/d" {
+			t.Errorf("%s: the strip says %q %q", spec.title, row.what, row.where)
+		}
+	}
+}

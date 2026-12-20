@@ -828,6 +828,6 @@ func (m *model) packTargets() tea.Cmd {
 	if err := checkPack(files, "archive"); err != nil { // The name is the dialog's to check
 		return m.reportError(fmt.Errorf("%s: %w", packTitle, err))
 	}
-	m.openModal(newPackModal(p, dst, files))
+	m.openModal(newPackModal(p, dst, files).resized(m))
 	return nil
 }

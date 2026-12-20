@@ -22,6 +22,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/exp/golden"
 	"github.com/klauspost/compress/zstd"
 	"golang.org/x/sys/unix"
 )
@@ -845,5 +847,54 @@ func TestPackPauseAndResume(t *testing.T) {
 	}
 	if tmp := packTemps(t, dest); len(tmp) != 0 {
 		t.Errorf("temporary files left: %v", tmp)
+	}
+}
+
+// The Pack dialog fills the active pane's box as the other pane dialogs do, every line of
+// it the box's width, at a normal size, a narrow one and a tiny one; a long name is cut in
+// its middle and the folder shortened, as a header shortens it.
+func TestGoldenPackDialog(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		width, height int
+	}{
+		{"pack_dialog_120", 120, 30},
+		{"pack_dialog_50", 50, 16},
+		{"pack_dialog_tiny", 20, 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := longTempDir(t)
+			mkdirs(t, base, "src", "dst")
+			srcDir, dstDir := filepath.Join(base, "src"), filepath.Join(base, "dst")
+			report := "Annual report — Отчёт за 2026 год, the long version.pdf"
+			writeFiles(t, srcDir, "data", report, "b.txt")
+			fixLocal(t, base)
+			m := newTestModel(t, srcDir, dstDir)
+			m.home = filepath.Dir(base)
+			m = send(t, m, tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
+			m = send(t, cursorTo(t, m, report), altF5)
+			if _, ok := top(m).(packModal); !ok {
+				t.Fatalf("no Pack dialog, got %T", top(m))
+			}
+			w, h := m.activePane().boxSize()
+			box := strings.Split(top(m).paneView(&m, w, h), "\n")
+			if len(box) != h {
+				t.Errorf("%d lines, want the box's %d", len(box), h)
+			}
+			for i, line := range box {
+				if got := ansi.StringWidth(line); got != w {
+					t.Errorf("line %d is %d cells, want the box's %d: %q", i, got, w, ansi.Strip(line))
+				}
+			}
+			golden.RequireEqual(t, frame(m))
+			if tt.height < 16 {
+				return
+			}
+			c := top(m).(packModal) // A refusal stays when rows run short, the reminder does not
+			c.note = "taken.zip already exists"
+			if got := ansi.Strip(c.paneView(&m, w, h)); !strings.Contains(got, "already") || strings.Contains(got, "nothing is") {
+				t.Errorf("with a note:\n%s", got)
+			}
+		})
 	}
 }

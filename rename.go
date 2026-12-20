@@ -273,7 +273,7 @@ func renameJobIn(paneID int, src Source, f file, dirID fileID, listed, name stri
 		sources, where = []Source{src}, s.where(dir)
 	}
 	return jobSpec{
-		kind:     jobMove,
+		kind:     jobRename,
 		title:    fmt.Sprintf("Rename %s to %s", f.Name, name),
 		dest:     where,
 		paths:    paths,
@@ -496,7 +496,7 @@ func backIn(items []placedItem) string {
 func renameBackJob(it placedItem, what string) jobSpec {
 	name := filepath.Base(it.src)
 	return jobSpec{
-		kind:     jobMove,
+		kind:     jobRename,
 		title:    "Undo: " + what,
 		dest:     filepath.Dir(it.src),
 		paths:    []string{it.src, it.dst},

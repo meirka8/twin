@@ -69,6 +69,11 @@ func TestSFTPRename(t *testing.T) {
 	if f, ok := m.leftPane.cursorFile(); !ok || f.Name != "g" || len(m.undo.entries) != 0 {
 		t.Errorf("cursor on %+v, undo %+v", f, m.undo.entries)
 	}
+	if jobs := m.jobs.list(); len(jobs) == 0 || jobs[len(jobs)-1].kind != jobRename {
+		t.Errorf("jobs %+v, want a rename", jobs)
+	} else if row := m.jobRow(jobs[len(jobs)-1]); row.what != "rename in " || !strings.HasSuffix(row.where, ":/") {
+		t.Errorf("the strip says %q %q, want rename in host:/", row.what, row.where)
+	}
 
 	s := m.leftPane.source.(*sftpSource)
 	g := remoteEntry(t, m.leftPane, "g")

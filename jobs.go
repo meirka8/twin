@@ -76,6 +76,7 @@ const (
 	jobSync    // Runs a plan of Synchronize Directories: copies both ways, trashes
 	jobPack    // Makes a new archive (pack.go)
 	jobIndex   // Reads an archive's index, to enter it (archive_source.go)
+	jobRename  // Renames in place, in one folder (rename.go, multirename.go)
 )
 
 func (k jobKind) String() string {
@@ -104,6 +105,8 @@ func (k jobKind) String() string {
 		return "pack"
 	case jobIndex:
 		return "read"
+	case jobRename:
+		return "rename"
 	default:
 		return "delete"
 	}
