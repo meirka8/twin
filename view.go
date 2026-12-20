@@ -365,7 +365,7 @@ func (m model) keyBarView() string {
 	var bar strings.Builder
 	for _, h := range m.keyBarHints() {
 		labelWidth := h.width - len(h.number)
-		label := ansi.Truncate(h.action.title, labelWidth, "")
+		label := ansi.Truncate(safeText(h.action.title), labelWidth, "") // A plugin's comes from the config
 		label += strings.Repeat(" ", max(labelWidth-ansi.StringWidth(label), 0))
 		key, labelStyle := m.styles.hintKey, m.styles.hintLabel
 		if !h.action.available(&m) {

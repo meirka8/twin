@@ -128,7 +128,7 @@ func (m *model) helpSections() []helpSection {
 		s := helpSection{title: g}
 		for _, a := range m.actions {
 			if a.group == g || (g == "Other" && !slices.Contains(helpGroups, a.group)) {
-				s.entries = append(s.entries, helpEntry{keys: keysLabel(a), text: a.help})
+				s.entries = append(s.entries, helpEntry{keys: keysLabel(a), text: safeText(a.help)})
 			}
 		}
 		if len(s.entries) > 0 {

@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fake7zEnv) == "1" { // Re-executed as 7-Zip by a 7z test (archive_7z_test.go)
 		os.Exit(fake7z())
 	}
+	if mode := os.Getenv(fakePluginEnv); mode != "" { // Re-executed as a plugin (plugin_test.go)
+		os.Exit(fakePlugin(mode))
+	}
 	// Markdown renders in this process: the tests' frames never wait for a child. One test
 	// runs the real child (TestMarkdownChild).
 	renderMarkdownFunc = renderInProcess

@@ -162,9 +162,9 @@ func (p paletteModal) paneView(m *model, width, height int) string {
 	footer, footerStyle := "", st.secondary
 	switch {
 	case p.note != "":
-		footer, footerStyle = p.note, st.note
+		footer, footerStyle = safeText(p.note), st.note
 	case len(matches) > 0:
-		footer = m.actions[matches[cursor]].help
+		footer = safeText(m.actions[matches[cursor]].help) // A plugin's comes from the config
 	}
 	footerLines := calculateWrappedLines(footer, inner)
 	if len(footerLines) > paletteFooter {
@@ -187,14 +187,15 @@ func (p paletteModal) paneView(m *model, width, height int) string {
 func paletteRow(m *model, a action, onCursor bool, width int) string {
 	st := &m.styles
 	keys := keysLabel(a)
-	fits := func() bool { return ansi.StringWidth(a.title)+1+ansi.StringWidth(keys) <= width }
+	name := safeText(a.title) // A plugin's comes from the config
+	fits := func() bool { return ansi.StringWidth(name)+1+ansi.StringWidth(keys) <= width }
 	if !fits() && len(a.keys) > 0 {
 		keys = keyLabel(a.keys[0])
 	}
 	if !fits() {
 		keys = ""
 	}
-	title := ansi.Truncate(a.title, width, "…")
+	title := ansi.Truncate(name, width, "…")
 	gap := strings.Repeat(" ", max(width-ansi.StringWidth(title)-ansi.StringWidth(keys), 0))
 	available := a.available(m)
 	switch {

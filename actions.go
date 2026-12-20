@@ -135,10 +135,12 @@ const (
 	groupPanes  = "Panes"
 	groupPlaces = "Favorites and drives"
 	groupTwin   = "Twin"
+	// groupPlugins are the [[plugin]] entries of the config (plugin.go).
+	groupPlugins = "Plugins"
 )
 
 // helpGroups are the groups the help screen lists actions under, in its order.
-var helpGroups = []string{groupFiles, groupPanes, groupPlaces, groupTwin}
+var helpGroups = []string{groupFiles, groupPanes, groupPlaces, groupTwin, groupPlugins}
 
 // needsTargets is what copy, move, trash and delete need.
 const needsTargets = "selected files, or a file or folder under the cursor"

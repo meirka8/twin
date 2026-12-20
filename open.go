@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -176,6 +177,7 @@ const launchGrace = time.Second
 func startDetached(dir string, argv []string) error {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Dir = dir
+	c.Env = absoluteEnv(os.Environ()) // No PATH entry that is the folder it runs in (a pane's)
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// Stdin, Stdout and Stderr are nil: the null device.
 	if err := c.Start(); err != nil {

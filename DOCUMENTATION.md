@@ -1226,6 +1226,13 @@ noticed. A rule with `terminal = true` runs in Twin's terminal instead, like the
 or a tar is entered rather than opened, unless a rule matches it by name: see
 [Archives](#archives).
 
+Every program Twin starts (an opener, the editor, the user menu, the shell, a plugin,
+`udisksctl` in the terminal) gets Twin's environment with only the absolute entries of `PATH`:
+an empty entry, `.` or any relative one would be the folder the pane shows, so a program left
+there by anyone (a `grep`, an `exo-open`) would run in place of yours. Without `PATH` they get
+`/usr/local/bin:/usr/bin:/bin`. A literal `~/bin` is dropped too (a shell expands `~` in `PATH`,
+the system's program lookup does not): write it as `$HOME/bin` where you set your `PATH`.
+
 F4 and Alt+E edit the file under the cursor with `$VISUAL`, else `$EDITOR`, else `vi`. The editor
 runs in Twin's terminal; Twin is suspended meanwhile, and when the editor exits Twin comes back
 and reads both panes again. A non-zero exit is reported in the error log.
@@ -1311,8 +1318,8 @@ config, else `$SHELL`, else `/bin/sh`.
 - On the trash or on search results, which are not folders on disk, it starts in the local
   folder the pane came from (in your home folder if the pane was never on a local folder), and
   the status bar says so when Twin returns. Any other source is refused.
-- Its environment is Twin's without `CDPATH`, with `PWD` set to the folder and
-  `TWIN_SHELL_LEVEL` one more than Twin's (1 in a shell of a Twin started from a plain
+- Its environment is Twin's without `CDPATH`, with only the absolute entries of `PATH`, with
+  `PWD` set to the folder and `TWIN_SHELL_LEVEL` one more than Twin's (1 in a shell of a Twin started from a plain
   terminal). A Twin started with `TWIN_SHELL_LEVEL` set says once that it runs inside a Twin
   shell: exit that shell to get back to the Twin below rather than starting another.
 - The shell's exit status (that of the last command in it) goes to the error log only.
@@ -1339,7 +1346,9 @@ Twin is in a multiplexer's pane, and run in Twin's terminal as before when it is
   listed; on the trash or search results the shell starts in the folder the pane came from).
 - The program runs with its arguments as they are, never through a shell, with the
   multiplexer's own environment, `PWD` set to the folder and no `OLDPWD`, `CDPATH` or
-  `TWIN_SHELL_LEVEL`: a split is next to Twin, not a Twin shell below it.
+  `TWIN_SHELL_LEVEL`: a split is next to Twin, not a Twin shell below it. Twin finds the program
+  itself, over the absolute entries of its own `PATH`, runs it by its full path and gives it that
+  `PATH`, so the multiplexer's `PATH` never finds a program in the folder.
 - tmux reads an argument that ends in `;` as the end of a command, so a folder or a file whose
   name ends in `;` cannot go to a tmux split: Edit Split and Shell Split refuse it, and with
   `auto` the program runs in Twin's terminal.
@@ -1525,7 +1534,8 @@ says what they act on (a name, or `3 selected`).
 | Esc, F2 | close the menu |
 
 The command runs as `/bin/sh -c` in the active pane's folder, in Twin's terminal, with Twin
-suspended meanwhile and without `CDPATH` in its environment. Both panes are read again when it
+suspended meanwhile and without `CDPATH` in its environment; its `PATH` keeps only the
+absolute entries (an empty entry or `.` would be the folder the pane shows). Both panes are read again when it
 ends. It needs the active pane to be on the local filesystem, and `%D` the other pane too. Right
 before it runs, Twin checks that the folder and the files it is given are still the ones that
 were listed, and refuses otherwise.
@@ -1599,6 +1609,167 @@ placeholder's word, or any of the words `eval`, `trap`, `alias`, `let`, `declare
 are refused anywhere in the command, even as a plain argument: `mv %s export` is refused too,
 the price of not telling a command from its arguments. The error suggests a script. This list is
 not the protection (the argument passing is), and it cannot catch everything.
+
+### Plugins
+
+A plugin is a program of yours that Twin runs on what the panes show, as an action of its own.
+Each `[[plugin]]` entry of the config (see [Plugin entries](#plugin-entries)) becomes the action
+`plugin.NAME`: it is in the command palette and on the help screen under "Plugins", and runs from
+a key only when `[keys]` gives it one: `"plugin.wordcount" = ["alt+g"]`, in quotes, since TOML
+reads `plugin.wordcount` without them as a table `plugin`. Twin never looks for
+plugins anywhere else: no plugin folder, nothing from a folder you browse.
+
+The plugin runs as a job (`plugin` in the job strip): Twin goes on, and Alt+J cancels it. Twin
+writes a JSON request to its standard input, describing the panes, and reads a JSON reply from
+its standard output, which may show a notice or report an error. Twin never changes a file
+because a plugin said so; what the plugin itself does is up to the plugin, as for any program you
+run.
+
+How it runs:
+
+- `program` is the argv, with no shell: `["/usr/local/bin/wc-plugin", "--json"]`. The first word
+  is an absolute path or a name looked up in `$PATH` when the plugin runs. Twin follows symlinks to
+  the file and refuses it unless it is a regular file with an execute bit, owned by you or root,
+  and writable by neither its group nor others. The file checked is the file run: Twin opens it
+  first and runs it through that descriptor (`/proc/self/fd/3`), so a program put at its path in
+  between never runs. A script's `$0` is therefore `/proc/self/fd/3`; a binary's `argv[0]` is the
+  program as written. Fd 3 stays open in the plugin (read-only, no data); ignore it.
+- It runs in the active pane's folder, when it is local and still the one listed. On the trash,
+  search results, an archive or an SFTP folder it runs in the local folder the pane came from
+  (else your home).
+- Its environment is Twin's, without `CDPATH` and `OLDPWD`, with `PWD` set to its folder and
+  `TWIN_PLUGIN_API=1`, the version of the request and reply. `PATH` keeps only its absolute
+  entries, as for the user menu and the shell: an empty entry or `.` would be the folder the
+  plugin runs in, so a `python3` left in a folder you browse would run for `#!/usr/bin/env
+  python3`.
+- It is killed (its whole process group) after `timeout` seconds (10 by default, at most 120),
+  when you cancel it, or when it writes more than 1 MiB to its standard output. When it exits,
+  whatever it left running in its process group is killed too. A program it started in a group
+  of its own (`setsid`) is not, and if that program keeps the plugin's output open, Twin stops
+  waiting after half a second and reports it. A plugin may not dump core and has as many CPU
+  seconds as its timeout.
+- An exit status other than 0, a reply that is not one, or a timeout is an error; the last lines
+  of its standard error (Twin keeps its last 64 KiB) go to the error log with it.
+- Right before it starts, Twin checks that every entry the request names on a local pane is still
+  the one listed, and refuses otherwise ("changed since it was listed"). It refuses a selection
+  that changed on disk, in either pane, and a name or path that is not UTF-8, which JSON cannot
+  carry as it is.
+
+#### The request
+
+```json
+{
+  "version": 1,
+  "plugin": "wordcount",
+  "twin_version": "v1.0.0",
+  "active": {
+    "source": "local",
+    "folder": "/home/me/notes",
+    "folder_location": null,
+    "real_dir": "/data/notes",
+    "cursor": {"name": "todo.md", "path": "/home/me/notes/todo.md", "location": null,
+               "is_dir": false, "is_symlink": false, "size": 812, "mode": "0644",
+               "mtime": "2026-12-01T09:30:00Z"},
+    "selected": [],
+    "targets": [
+      {"name": "todo.md", "path": "/home/me/notes/todo.md", "location": null,
+       "is_dir": false, "is_symlink": false, "size": 812, "mode": "0644",
+       "mtime": "2026-12-01T09:30:00Z"}
+    ]
+  },
+  "other": {"source": "local", "folder": "/home/me", "folder_location": null, "real_dir": "/home/me",
+            "cursor": null, "selected": [], "targets": []}
+}
+```
+
+- `active` is the active pane, `other` the other one, or `null` when it is not sent (see
+  `sources`).
+- `source` is `local`, `trash`, `search` (find results), `archive` or `sftp`. No pane of another
+  kind is ever sent.
+- `folder` is the folder shown, when it is a path on this machine; for search results the folder
+  searched. It is `null` at the top of the trash, and on an archive or SFTP pane, which have
+  `folder_location` instead (else `null`).
+- `real_dir` is the folder with its symlinks resolved, for a local pane only, read from the folder
+  as it is opened when the plugin starts (and only while it is still the folder listed); `""`
+  otherwise.
+- `cursor` is the entry under the cursor, `null` on `..` or in an empty folder.
+- `selected` is the selected entries the pane shows, maybe none. `targets` is what Twin's own
+  operations would act on: the selection, or the entry under the cursor when nothing is selected
+  (`[]` on `..`). Selected entries the pane hides are in neither, and Twin says so.
+- An entry has `name`, `path`, `location`, `is_dir` (for a symlink: whether it points at a
+  folder), `is_symlink`, `size` in bytes, `mode` (the permission bits in octal, with setuid,
+  setgid and sticky: `"4755"`) and `mtime` (RFC 3339, UTC; `""` when unknown). Size, mode and
+  time are the entry's own (`lstat`'s): a symlink's are the link's, a folder's size is what the
+  filesystem gives.
+- `path` is a path on this machine, for a pane on the local filesystem, the trash or search
+  results; `location` is then `null`. Anything else has `path` `null` and a `location`, whose
+  parts are separate fields, never one string to take apart:
+  - on an SFTP server, `{"source": "sftp", "server": {"user": "me", "host": "box", "port": 2222},
+    "path": "/srv/x"}`, the server as you named it (`user` `""` and `port` `0` when ssh's own
+    configuration decides);
+  - in an archive, `{"source": "archive", "archive": ["/home/me/a.zip", "/inner/b.tar"],
+    "member": "/docs/x.txt"}`: the outermost archive's path, then the path of each archive inside
+    the one before, and the path inside the last one; with `"server"` as above when the outermost
+    archive is on an SFTP server.
+
+  Only a plugin with `sources = "any"` is sent such panes.
+- Twin may add fields to the request in a later version; ignore those you do not know.
+
+#### The reply
+
+```json
+{"version": 1, "notice": "812 words", "error": ""}
+```
+
+- `version` is required and must be `1`.
+- `notice` is shown in the status bar, after the plugin's title.
+- `error` is reported as an error: the toast and the error log, a line each (at most 20 lines,
+  500 characters each).
+- Twin ignores the fields it does not know, so later versions can add some. Nothing at all on
+  standard output is fine too: no reply, nothing shown. Anything else (not JSON, two objects, no
+  version) is an error. Every text is shown with control characters made visible.
+
+#### Example plugins
+
+A shell plugin that counts the words of the file under the cursor (it needs `jq`):
+
+```sh
+#!/bin/sh
+# wc-plugin: a Twin plugin. Reads the request on stdin, replies on stdout.
+path=$(jq -r '.active.cursor.path // empty')   # null off the local filesystem
+[ -n "$path" ] || { printf '{"version":1,"error":"no file under the cursor"}'; exit 0; }
+words=$(wc -w < "$path") || exit 1
+jq -n --arg n "$words words in ${path##*/}" '{version: 1, notice: $n}'
+```
+
+The same in Python, for every selected entry:
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+req = json.load(sys.stdin)
+total = 0
+for entry in req["active"]["targets"]:
+    if entry["path"] and not entry["is_dir"]:
+        with open(entry["path"], encoding="utf-8", errors="replace") as f:
+            total += len(f.read().split())
+json.dump({"version": 1, "notice": f"{total} words"}, sys.stdout)
+```
+
+```toml
+[[plugin]]
+name = "wordcount"
+title = "Word Count"
+help = "Count the words of the selected files"
+program = ["/home/me/bin/wc-plugin.py"]
+when = "selection"
+
+[keys]
+"plugin.wordcount" = ["alt+g"]
+```
+
+Make the script `chmod 755` (or `700`), not writable by its group or others.
 
 ### New folder
 
@@ -2299,6 +2470,39 @@ pause = false
 - A mistake (an empty title or command, a key that is not one character or is used twice, a
   command the placeholder rules refuse, an invalid `when`) is reported as `menu[N]`, N counting
   from 1, and the whole file is then ignored.
+
+#### Plugin entries
+
+`[[plugin]]` entries are the [plugins](#plugins). Each is a table:
+
+```toml
+[[plugin]]
+name = "wordcount"
+title = "Word Count"
+help = "Count the words of the file under the cursor"
+program = ["wc-plugin", "--json"]
+when = "file"
+timeout = 10
+sources = "local"
+```
+
+- `name` makes the action `plugin.NAME`, for `[keys]`. Required: letters, digits, `_` and `-`,
+  a letter or digit first, at most 64, each name once.
+- `title` is the label in the palette and the key bar; the name when left out.
+- `help` is the line of the help screen and the palette. Neither, nor `when`, may have control
+  or format characters.
+- `program` is the program and its arguments, with no shell. Required. The first word is an
+  absolute path or a name to look up in `$PATH` (a relative path with a `/` is refused).
+- `when` limits when it runs, as a [menu entry's](#menu-entries): `file`, `dir`, `selection`, or a
+  name pattern, which every entry it acts on (the selection, or the entry under the cursor) must
+  match. Without it the plugin always runs.
+- `timeout` is in seconds, 1 to 120; 10 by default.
+- `sources` is `local` (the default: the active pane is on the local filesystem, the trash or
+  search results, and the other pane is sent only when it is one of those too) or `any` (any pane,
+  with labelled paths for the others; see [The request](#the-request)).
+- A key in `[keys]` for `plugin.NAME` with no such plugin is an error. Write the name in quotes,
+  `"plugin.NAME" = ["alt+g"]`; Twin says so when they are missing. A mistake is reported as
+  `plugin[N]`, N counting from 1, and the whole file is then ignored.
 
 ## Theme
 

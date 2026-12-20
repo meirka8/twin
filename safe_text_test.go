@@ -410,6 +410,33 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		screen("info of archive member "+name, send(t, at, ctrlL))
 		screen("viewer on archive member "+name, send(t, at, press(tea.KeyF3)))
 	}
+
+	// A plugin's reply: its notice in the status bar, its error in the toast and the log,
+	// and the lines of its standard error in the log.
+	for _, name := range hostileNames {
+		noticed := m // Applied, not sent: the notice and the toast stay (toastDuration is 0)
+		pluginDoneMsg{what: "Plugin \u202ex", notice: name}.apply(&noticed)
+		if noticed.notice == "" {
+			t.Fatal("no notice")
+		}
+		screen("plugin notice "+name, noticed)
+		failed := m
+		pluginDoneMsg{what: "Plugin x", err: withStderr(errors.New(name), tailOf(name+"\n"+name))}.apply(&failed)
+		screen("plugin error "+name, failed)
+		screen("log of a plugin error "+name, send(t, failed, alt('l')))
+	}
+	// A plugin's title, help and needs (checkPlugins refuses such text, and the drawing does
+	// not rely on it): the key bar, the palette, its note, and the help screen.
+	for _, name := range hostileNames {
+		odd := m
+		odd.setActions(append([]action{{name: "plugin.x", title: name, help: name, group: groupPlugins, keys: []string{"f11"},
+			enabled: func(*model) bool { return false }, needs: name, run: func(*model) tea.Cmd { return nil }}}, defaultActions()...))
+		screen("key bar with a plugin "+name, odd)
+		palette := send(t, odd, ctrl('p'))
+		screen("palette with a plugin "+name, palette)
+		screen("palette note of a plugin "+name, send(t, palette, press(tea.KeyEnter)))
+		assertInert(t, "help with a plugin "+name, strings.Join(odd.helpLines(200), "\n"))
+	}
 }
 
 // Drawing a name safely never changes it: operations act on the real file.
