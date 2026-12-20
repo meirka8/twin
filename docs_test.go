@@ -34,13 +34,16 @@ func isFKey(key string) bool {
 // preset leaves it none), what it does and its name in the config.
 func shortcutTable(t *testing.T, actions []action) string {
 	t.Helper()
-	presets := make(map[string][]action)
+	presets := make(map[string]map[string][]string)
 	for _, name := range presetNames[1:] {
 		a, err := config{Keymap: keymapConfig{Preset: name}}.actions()
 		if err != nil {
 			t.Fatalf("preset %s: %v", name, err)
 		}
-		presets[name] = a
+		presets[name] = make(map[string][]string, len(a))
+		for _, x := range a {
+			presets[name][x.name] = x.keys
+		}
 	}
 	var s strings.Builder
 	row := func(cells ...string) {
@@ -66,7 +69,7 @@ func shortcutTable(t *testing.T, actions []action) string {
 	}
 	row(append(head, "Action", "Name")...)
 	row(append(rule, "---", "---")...)
-	for i, a := range actions {
+	for _, a := range actions {
 		var keys, fKeys []string
 		for _, k := range a.keys {
 			if isFKey(k) {
@@ -77,7 +80,7 @@ func shortcutTable(t *testing.T, actions []action) string {
 		}
 		cells := []string{labels(keys), labels(fKeys)}
 		for _, name := range presetNames[1:] {
-			switch pk := presets[name][i].keys; {
+			switch pk := presets[name][a.name]; {
 			case slices.Equal(pk, a.keys):
 				cells = append(cells, "")
 			case len(pk) == 0:

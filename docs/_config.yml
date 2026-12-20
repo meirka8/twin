@@ -1,0 +1,12 @@
+title: Twin
+description: A two-pane file manager for the terminal
+baseurl: /twin
+url: https://meirka8.github.io
+theme: jekyll-theme-minimal
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+# Only the generated pages and the demos are the site.
+exclude:
+  - README.md
