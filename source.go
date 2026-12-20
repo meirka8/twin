@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -41,6 +42,22 @@ type Source interface {
 // time of the ".." entry, which has none without it.
 type statSource interface {
 	Stat(path string) (fs.FileInfo, error)
+}
+
+// A contextOpener opens files whose reading may take long before the first byte comes (a
+// member deep in a compressed archive, unpacked from the start), so that a cancel stops it.
+// It is optional: openIn uses it where it has a context.
+type contextOpener interface {
+	// OpenContext is Open, whose reader stops with ctx's error once ctx ends.
+	OpenContext(ctx context.Context, path string) (io.ReadCloser, error)
+}
+
+// openIn opens the file at path of src, with ctx if src takes one (contextOpener).
+func openIn(ctx context.Context, src Source, path string) (io.ReadCloser, error) {
+	if o, ok := src.(contextOpener); ok {
+		return o.OpenContext(ctx, path)
+	}
+	return src.Open(path)
 }
 
 // A dirIdentifier can tell a directory's identity, so that a pane recognises it under

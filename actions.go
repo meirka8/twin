@@ -285,7 +285,11 @@ func (m *model) quitNow() tea.Cmd {
 // gone takes the pane up to the nearest one left. Changes the watcher misses (another
 // machine writing to an NFS share, a watcher that could not start) show this way.
 func (m *model) reread() tea.Cmd {
-	return m.activePane().refreshCmd("")
+	p := m.activePane()
+	if s, ok := p.source.(*archiveSource); ok { // Read again only if it changed
+		return rereadArchiveCmd(p.id, s)
+	}
+	return p.refreshCmd("")
 }
 
 // switchPane makes the other pane the active one; with the quick view or the info panel on,

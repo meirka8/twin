@@ -1,0 +1,24 @@
+┌─ release-1.2.tar.gz:/release-1.2 ────┐┌─ /home/user/backup ──────────────────┐
+│ ..                                   ││ ..                                   │
+│ bin                           -   2y ││ 2025                          -   2d │
+│ latest@                       0   2y ││ notes.txt                    10   2d │
+│ LICENSE                    1.0K   2y ││                                      │
+│ README.md                     7   2y ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 4 items ─┘└──────────────────────────── 2 items ─┘
+ bin | drwxr-xr-x | 2024-03-01 12:00:00
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

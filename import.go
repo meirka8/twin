@@ -516,7 +516,7 @@ func (im *importer) importFile(n *importNode, dst *dirHandle, dstName string, t 
 	}
 	var in io.ReadCloser
 	if err := guardSource("open", func() (err error) {
-		in, err = im.src.Open(n.f.Path)
+		in, err = openIn(im.ctx, im.src, n.f.Path)
 		return err
 	}); err != nil {
 		return err

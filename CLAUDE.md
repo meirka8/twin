@@ -225,7 +225,53 @@ responsibility rather than by feature:
 - `preview_archive.go` — archive listings (`archiveKind`, `bySize`), read in-process and never
   unpacked to disk: a zip by its central directory, a tar as a stream (`namedTar`), single
   compressed files, at most `archiveMaxEntries`; `archiveColumnsFor` fits the columns;
-  `guardArchive` turns a decoder's panic into a note. 7z is named only.
+  `guardArchive` turns a decoder's panic into a note. 7z is named only. Its reading code is
+  shared with the archive source, in `archive_read.go`.
+- `archive_read.go` — what the preview and the archive source share: `archiveEntry` (with
+  `zipMember`, where a zip member's data is: local header offset, sizes, method, flags, CRC),
+  `sniffArchive` / `isTarHeader` / `namedTar` (formats by magic, then extension),
+  `zipDirectory` (also the `base` of a zip with a stub in front) and `walkZip` (the central
+  directory record by record, zip64 sizes and offset), `decompressor` (gzip, bzip2, xz, zstd
+  with `xzDictMax`, `zstdWindowMax`), `overBound`, `guardArchive`. No filesystem access.
+- `archive_index.go` — the in-memory tree of an archive (the header comment has the rules):
+  `buildArchiveIndex(ctx, ra, size, name, prog)` → `*archiveIndex` of `archiveNode`s (name,
+  parent, `children` for a folder, mode, size, mtime, link, `memberAt`: a zip's `zipMember`, a
+  tar member's data offset in the unpacked stream, `sparse`). `split` cleans a stored name
+  (`..` and NUL leave the entry out, a leading `/` is read from the top, `\` separates in a
+  zip), `add` puts it in (last wins, a folder beats a file, implied folders made), `charge`
+  holds `archiveIndexMax` (1,000,000) and `archiveIndexMemMax`; `notes` / `note` give the
+  `listNote` of what was left out. A tar is read by `tar.Reader` over `streamPos` / `seekPos`
+  (a plain tar seeks over data); hard links copy their target's data (`hardMissing` else);
+  types come from the typeflag (`tarPerm`), a zip's mode keeps one type (`oneType`), a zip
+  symlink's target is its data (`archiveLinkMax`). `progressAt` reports the bytes and calls
+  `prog.wait` at every read (pause, cancel). `openZipMember` (store, deflate, bzip2, zstd, xz;
+  encrypted and unknown methods refused) and `openTarMember` (a plain tar by offset; a
+  compressed one unpacked from the start through `skipReader`, which looks at ctx every
+  `skipChunk`) return a `checkedMember`, which refuses data longer or shorter than listed and
+  a bad CRC (`errMemberLonger`, `errMemberShorter`, `errMemberDamaged`).
+- `archive_source.go` — `*archiveSource` (the header comment has the rules): `outer`,
+  `outerDir`, `path`, `name`, `file` (`archiveFile`: a local path with the `fileID` read, change
+  time included, or `spill`, the unnamed copy of a member), `idx`, `depth`, its job key. An
+  `importSource`, `nestedSource` (`Leave` at `/` gives outer, outerDir, the archive's path),
+  `jobKeyer` (the archive's key joined with the member; `outerKey`) and `contextOpener`.
+  `List` at `/` returns the index's `listNote`; `Parent("/")` is `""`; `OpenContext` reopens
+  the file (`archiveFile.open`, `errArchiveChanged` unless it is still the one read), builds
+  the decoder under `guardSource` and reads through `memberReader` (`guardedReader`), so a
+  decoder's panic is an error; `decompressor` is a variable for that test. A folder that is a
+  file now lists as `ENOTDIR` and `fs.ErrNotExist`, so the pane climbs.
+  Entering: `openFileMsg` (now with the pane, its folder and the file) calls `enterOrOpenCmd`
+  unless `[archives] enter = false` or an `[[open]]` rule with no `mime` matches by name
+  (`openedByName`); `browsable` decides from the head of a local file (`namedArchive`, a
+  compressed name with `tarInside`, or no archive name and an exact `archiveMIMEs` type; a
+  `.jar` opens) and by the name alone for a member of another source, and returns
+  `archiveEnterMsg`, which starts `archiveIndexJob` (a `jobIndex`, "read", keyed by the
+  archive's path). `readArchive` checks `unchanged`, opens the local file
+  (`openLocalArchive`) or, inside another source, spills it with `spillMember` into
+  `unnamedFile` (O_TMPFILE in `$XDG_RUNTIME_DIR` or the temp dir, `archiveSpillMax` 1 GiB,
+  `archiveMaxDepth` 4); `archiveIndexedMsg.apply` loads the pane only if it is still where Enter
+  was pressed. Ctrl+R on an archive pane is `rereadArchiveCmd` → `archiveCheckedMsg`: the
+  same file reloads, a changed one is indexed again and the pane stays in its folder (climbing).
+  The header shows `name.zip:/path` (`pane.breadcrumb`).
 - `capped_exec.go` — `cappedBuffer` (output kept to a limit, `Over`) and `limitProcess` /
   `procLimit` (resource limits set on a child from outside), shared by git, find, the Markdown
   child and the preview programs.
@@ -261,7 +307,8 @@ responsibility rather than by feature:
   An error wrapped in `listNote` is one the listing stands with, even with no entries.
   Optional interfaces: `statSource` (the time of `..`), `dirIdentifier` (`DirID`, to
   recognise a directory under another path), `folderHeadSource` (`FolderHeads`, the branches
-  of folder_branches.go) and `spaceReporter` (`FreeSpace`, for the header;
+  of folder_branches.go), `contextOpener` (`OpenContext`; `openIn(ctx, src, path)` uses it,
+  as the import engine, the previews and the spill do) and `spaceReporter` (`FreeSpace`, for the header;
   `localFS` uses `diskFree`, which tests stub). Everything that changes files or hands them to another program
   (copy, move, delete, mkdir, xdg-open, favorites) runs only on `localFS`, so a path of another
   source never reaches `os`: the shortcut refuses with `localOnly` for the user's sake, and the
@@ -664,7 +711,10 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   and waits; `main`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
   `ctx` is cancelled by SIGHUP/SIGTERM (5 s).
   `jobScan` and `jobSync` are the kinds of Synchronize Directories; `jobSpec.from` is the other
-  folder of a job between two, shown before `dest`.
+  folder of a job between two, shown before `dest`. `jobIndex` ("read") reads an archive's
+  index to enter it (archive_source.go). `job.release()` drops a job's `work`, `skipped` and
+  `morePaths` once its command is done with them, so a finished job kept in the list holds
+  nothing they captured (an archive's index).
   `jobSpec.morePaths` adds paths that take reading the disk to know: a trash job reports the
   trash directories it may use (`trashPlaces`), so a delete of a trash, or of a folder holding
   one, waits for it, and trash jobs into one trash run one after another. `trashJob` reports
@@ -793,7 +843,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]`, `[preview]` and `[shell]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]`, `[preview]`, `[shell]` and `[archives]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
@@ -807,7 +857,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   takes the result and schedules the next check. `loadConfig` returns the config with its
   actions; `m.setConfig` stores both as `m.cfg` and `m.actions` (`configMsg.changed` tells a
   reread from an unchanged file). `previewConfig` is `[preview]` (`syntax`, `markdown`, `programs`, `images`):
-  `options()` makes the `previewOptions`, `check()` refuses an unknown `images`. A new setting is a field of `config`, added
+  `options()` makes the `previewOptions`, `check()` refuses an unknown `images`. `archivesConfig`
+  is `[archives]` (`enter`, `enterOn()`: nil is true; a bool has nothing to check). A new setting is a field of `config`, added
   with the feature it sets.
 - `state.go` — `state.json` at `$XDG_STATE_HOME/twin/` (`statePath`): the favorites (nil means
   never saved, so the defaults) and the right pane's directory. Every save goes through
