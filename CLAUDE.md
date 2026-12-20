@@ -1265,7 +1265,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
   ANSI golden per theme. `styles.syntax` and `styles.markdown` colour the previews, `styles.plain`
   says there is no colour, and `styles.imageBg` is what a picture's transparent parts lie over.
-- `trash.go` — the freedesktop trash (F8, Alt+D and Delete reach it through `trashTargets` and `trashJob`; Delete stays with the quick search while it has text, `searchKeys`; a batch over `trashAskAbove` asks first):
+- `trash.go` — the freedesktop trash (F8 and Delete reach it through `trashTargets` and `trashJob`, Alt+D through `trash_ask`, which always asks, since Esc then d arrives as Alt+D; Delete stays with the quick search while it has text, `searchKeys`; a batch over `trashAskAbove` asks first):
   `trashFiles(ctx, src, files, prog)` moves items into the home trash or a filesystem's
   private `.Trash-$uid` (a shared `.Trash/$uid` only when `.Trash` is root-owned and sticky),
   always by rename, never a copy (`errNoTrashHere` means: offer to delete for good). A `*noTrashError` (`trash`, `reason`: `noTrashCrossDevice`, `noTrashNoDir` or `noTrashChecks`) is that error for an item whose filesystem genuinely has no usable trash; permissions, a full disk, quota and I/O errors are ordinary errors and never become one. `trashFilesIn(ctx, dir, files, prog)` is `trashFiles` for entries of an open `dirHandle`: `trashFileAt` renames each relative to its descriptor, only while the folder its path leads to is that folder. `trashPlaces(dir)` lists the trash directories a trash of `dir` may touch; `notInside` checks a path against them.

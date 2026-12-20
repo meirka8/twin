@@ -89,7 +89,7 @@ func trashFixture(t *testing.T, names ...string) (trash, dir string, m model) {
 }
 
 func TestTrashKeysTrashWithoutAsking(t *testing.T) {
-	for _, k := range []tea.KeyPressMsg{trashKey, alt('d'), press(tea.KeyDelete)} {
+	for _, k := range []tea.KeyPressMsg{trashKey, press(tea.KeyDelete)} {
 		t.Run(k.String(), func(t *testing.T) {
 			trash, dir, m := trashFixture(t, "a", "b")
 			m = send(t, m, k)
@@ -874,4 +874,41 @@ func TestTrashKeyAcrossRealDevices(t *testing.T) {
 		t.Errorf("trashed to %+v, want %s", it, own)
 	}
 	assertGone(t, filepath.Join(dir, "f"))
+}
+
+// Alt+D is Trash (Ask) in every preset but vim: a terminal sends Alt+D as Esc then d, so an Esc
+// pressed just before a d (ending one quick search to start the next) can arrive as Alt+D. It
+// asks, a y at once answers nothing, a y after a still moment trashes, and n says no.
+func TestAltDAlwaysAsks(t *testing.T) {
+	for _, preset := range []string{"twin", "mc", "tc"} {
+		t.Run(preset, func(t *testing.T) {
+			_, dir, m := trashFixture(t, "a", "b")
+			m = withPreset(preset)(t, m)
+			now := time.Unix(1000, 0)
+			m.keyClock = func() time.Time { return now }
+			m = send(t, m, alt('d'))
+			if c, ok := top(m).(confirmModal); !ok || c.prompt != "Move a to the trash?" {
+				t.Fatalf("Alt+D opened %#v", top(m))
+			}
+			if m = send(t, m, key('y')); top(m) == nil {
+				t.Fatal("a y at once answered the question")
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "a")); err != nil {
+				t.Fatalf("a trashed before the answer: %v", err)
+			}
+			if m = send(t, m, key('n')); top(m) != nil {
+				t.Fatalf("n left %T open", top(m))
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "a")); err != nil {
+				t.Fatalf("a trashed after n: %v", err)
+			}
+			now = now.Add(time.Second)
+			m = send(t, m, alt('d'))
+			now = now.Add(time.Second)
+			if m = send(t, m, key('y')); top(m) != nil || len(m.errLog) != 0 {
+				t.Fatalf("%T still open, log %+v", top(m), m.errLog)
+			}
+			assertGone(t, filepath.Join(dir, "a"))
+		})
+	}
 }

@@ -46,7 +46,7 @@ func TestActionsAreComplete(t *testing.T) {
 }
 
 // paletteOnly are the actions without a default key: they run from the palette.
-var paletteOnly = []string{"shell_split", "edit_split", "empty_trash", "select_extension", "select_same", "size_all", "chmod", "chown", "symlink", "symlink_relative", "hardlink", "sync_dirs", "command_history", "insert_paths", "insert_dir", "insert_other_dir", "swap_panes", "parent", "quick_search", "cursor_down", "cursor_up", "cursor_top", "cursor_bottom", "half_page_down", "half_page_up", "open", "trash_ask"}
+var paletteOnly = []string{"shell_split", "edit_split", "empty_trash", "select_extension", "select_same", "size_all", "chmod", "chown", "symlink", "symlink_relative", "hardlink", "sync_dirs", "command_history", "insert_paths", "insert_dir", "insert_other_dir", "swap_panes", "parent", "quick_search", "cursor_down", "cursor_up", "cursor_top", "cursor_bottom", "half_page_down", "half_page_up", "open"}
 
 func TestKeysReachTheirActions(t *testing.T) {
 	dir := t.TempDir()

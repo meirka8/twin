@@ -60,6 +60,9 @@ Phase 8, to be released as 1.0.0.
 
 ### Security
 
+- Alt+D is Trash (Ask) and always asks: a terminal sends Alt+D as Esc and then d, so an Esc
+  pressed just before a d could arrive as Alt+D and trash without a question. F8 and Delete
+  still trash at once.
 - Every program Twin starts in a browsed folder (openers, the editor, the user menu, Ctrl+O,
   the splits and plugins) gets only the absolute entries of `PATH`, so a program planted in the
   folder, or `.` or an empty entry in `PATH`, cannot stand in for one.
