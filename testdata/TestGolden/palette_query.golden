@@ -4,19 +4,19 @@
 │ Copy                        Alt+C F5 ││ notes.txt                    10   2d │
 │ Copy Path                      Alt+P ││                                      │
 │ Compare                     Shift+F2 ││                                      │
+│ Cursor Up                            ││                                      │
 │ Select Same as Other Pane            ││                                      │
 │ Select Group                       + ││                                      │
 │ Unselect Group                     - ││                                      │
+│ First Entry                          ││                                      │
 │ MkDir                       Alt+N F7 ││                                      │
+│ Half Page Up                         ││                                      │
+│ Half Page Down                       ││                                      │
 │ Open in Other                  Alt+O ││                                      │
 │ Sync Panes                     Alt+I ││                                      │
 │ Close Tab                     Ctrl+W ││                                      │
 │ Back                  Alt+Left Alt+Y ││                                      │
-│ Invert Selection                   * ││                                      │
-│ Rename                Shift+F6 Alt+R ││                                      │
-│ Command History                      ││                                      │
-│ Edit Split                           ││                                      │
-│ Edit                        Alt+E F4 ││                                      │
+│ Open                                 ││                                      │
 │                                      ││                                      │
 │ Copy to the other pane               ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

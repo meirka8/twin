@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // Key presets: [keymap] preset sets which keys the actions start from, before [keys].
@@ -20,17 +22,35 @@ import (
 //
 // What a preset cannot give (chords such as mc's Ctrl+X prefix, F9's menu bar, keys only
 // the Kitty keyboard protocol sends without a fallback) is listed in DOCUMENTATION.md.
-// The vim preset (Phase 8.2) adds an entry here, and with it what it needs beyond keys
-// (letters that never start a quick search; "/" is quick_search).
+//
+// The vim preset moves with letters (hjkl, g and G, Ctrl+D and Ctrl+U) through the
+// navigation actions (cursor_down and the rest, open), which are the pane's own moves as
+// actions: the pane's keys stay its own. Beyond that it gives letters only to actions that
+// ask first or can be undone (d trash_ask, which always asks, with a guard so that a
+// reflexive dd asks once and answers nothing; r rename, v select, o open in other; q quits
+// at once, as in ranger and lf, asking only while jobs run). It also implies type_to_search = false: a letter no action has does
+// nothing rather than start a quick search, which "/" (quick_search) opens; inside the
+// search every key that types types, as in any preset (runKey).
 
 // keymapConfig is the [keymap] section.
 type keymapConfig struct {
-	// Preset is the keys the actions start from: "twin" (the default), "mc" or "tc".
+	// Preset is the keys the actions start from: "twin" (the default), "mc", "tc" or "vim".
 	Preset string `toml:"preset"`
+	// TypeToSearch says whether typing a character no action has starts the quick search;
+	// nil is true, except in the vim preset.
+	TypeToSearch *bool `toml:"type_to_search"`
 }
 
 // presetNames are the presets, in the order of the documentation.
-var presetNames = []string{"twin", "mc", "tc"}
+var presetNames = []string{"twin", "mc", "tc", "vim"}
+
+// typeToSearch is TypeToSearch with its default: false for the vim preset, else true.
+func (c keymapConfig) typeToSearch() bool {
+	if c.TypeToSearch != nil {
+		return *c.TypeToSearch
+	}
+	return c.name() != "vim"
+}
 
 // name is the preset chosen, "twin" when none is.
 func (c keymapConfig) name() string {
@@ -84,4 +104,66 @@ var presetKeys = map[string]map[string][]string{
 		"insert_paths": {"ctrl+shift+enter"},
 		"parent":       {"ctrl+pgup"},
 	},
+	// vim: see the comment at the top. Ctrl+U is half a page here, not swap_panes; F10,
+	// Alt+Q and Ctrl+C still quit, and ":" is the command line as in every preset.
+	"vim": {
+		"cursor_down":    {"j"},
+		"cursor_up":      {"k"},
+		"parent":         {"h"},
+		"open":           {"l"},
+		"cursor_top":     {"g"},
+		"cursor_bottom":  {"G"},
+		"half_page_down": {"ctrl+d"},
+		"half_page_up":   {"ctrl+u"},
+		"quick_search":   {"/"},
+		"quit":           {"alt+q", "f10", "ctrl+c", "q"},
+		"trash_ask":      {"d"},
+		"rename":         {"shift+f6", "alt+r", "r"},
+		"select":         {"insert", "v"},
+		"open_in_other":  {"alt+o", "o"},
+	},
+}
+
+// cursorAction makes a navigation action of move: it moves the active pane's cursor as the
+// pane's keys do (see pane.update), keeping the cursor in view, and an entry newly under
+// the cursor ends a lost selection.
+func cursorAction(move func(p *pane)) func(m *model) tea.Cmd {
+	return func(m *model) tea.Cmd {
+		m.movePane(func(p *pane) tea.Cmd { move(p); return nil })
+		return nil
+	}
+}
+
+// movePane runs step on the active pane as pane.update runs a key: a cursor that lands on
+// another entry ends a lost selection (selectionLost), and the listing follows the cursor.
+func (m *model) movePane(step func(p *pane) tea.Cmd) tea.Cmd {
+	p := m.activePane()
+	before, _ := p.cursorFile()
+	cmd := step(p)
+	if after, _ := p.cursorFile(); after.Path != before.Path {
+		p.selectionLost = false
+	}
+	p.followCursor()
+	return cmd
+}
+
+// openEntry is the open action: Enter on the entry under the cursor (pane.openCursor).
+func (m *model) openEntry() tea.Cmd {
+	return m.movePane((*pane).openCursor)
+}
+
+// typedOff reports whether msg is text the active pane would take for a new quick search
+// while [keymap] type_to_search is off: a typed character or a paste with no search open.
+// Update drops it, so a letter no action has does nothing.
+func (m *model) typedOff(msg tea.Msg) bool {
+	if m.cfg.Keymap.typeToSearch() || m.activePane().typing() {
+		return false
+	}
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		return msg.Text != ""
+	case tea.PasteMsg:
+		return true
+	}
+	return false
 }

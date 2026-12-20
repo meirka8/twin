@@ -603,14 +603,10 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 			p.cursor = max(len(p.files)-1, 0)
 		case "up":
 			p.stopSearch() // Clear search on navigation
-			if p.cursor > 0 {
-				p.cursor--
-			}
+			p.cursorBy(-1)
 		case "down":
 			p.stopSearch() // Clear search on navigation
-			if p.cursor < len(p.files)-1 {
-				p.cursor++
-			}
+			p.cursorBy(1)
 		case "left", "right": // A column over, in Brief mode; nothing in Full mode
 			if p.mode == listingBrief {
 				p.stopSearch() // Clear search on navigation
@@ -622,30 +618,15 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 			}
 		case "pgup":
 			p.stopSearch() // Clear search on navigation
-			p.cursor = max(p.cursor-p.pageSize(), 0)
+			p.cursorBy(-p.pageSize())
 		case "pgdown":
 			p.stopSearch() // Clear search on navigation
-			p.cursor = clampIndex(p.cursor+p.pageSize(), len(p.files))
+			p.cursorBy(p.pageSize())
 		case "enter":
 			p.stopSearch() // Clear search on navigation
-			if f, ok := p.cursorFile(); ok {
-				switch {
-				case f.IsParent && p.leaves():
-					cmd := p.leaveCmd()
-					return p, cmd
-				case isSearch(p.source) && !f.IsParent: // A result: go to it, in its folder
-					cmd := p.loadDirectoryCmd(localFS{}, filepath.Dir(f.Path), f.Path)
-					return p, cmd
-				case f.IsParent: // Back up with the cursor on the directory we leave
-					// Numbers the request in p before p is returned; TestEnterInstallsTheListing
-					cmd := p.loadDirectoryCmd(p.source, f.Path, p.path)
-					return p, cmd
-				case f.IsDir:
-					cmd := p.loadDirectoryCmd(p.source, f.Path, "")
-					return p, cmd
-				default:
-					return p, openFileCmd(p.id, p.source, p.path, f)
-				}
+			// Numbers the request in p before p is returned; TestEnterInstallsTheListing
+			if cmd := p.openCursor(); cmd != nil {
+				return p, cmd
 			}
 		case "esc": // Clears the search, else the filter, else stops a find, else leaves the trash
 			s, finding := p.source.(*searchSource)
@@ -681,6 +662,33 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 
 	p.followCursor()
 	return p, nil
+}
+
+// cursorBy moves the cursor n entries, down for n > 0, and stops at the first and the
+// last entry.
+func (p *pane) cursorBy(n int) {
+	p.cursor = clampIndex(p.cursor+n, len(p.files))
+}
+
+// openCursor is Enter on the entry under the cursor: a folder (or "..") is listed, a
+// search result is shown in its folder, a file is opened (openFileCmd). Nil with no entry.
+func (p *pane) openCursor() tea.Cmd {
+	f, ok := p.cursorFile()
+	if !ok {
+		return nil
+	}
+	switch {
+	case f.IsParent && p.leaves():
+		return p.leaveCmd()
+	case isSearch(p.source) && !f.IsParent: // A result: go to it, in its folder
+		return p.loadDirectoryCmd(localFS{}, filepath.Dir(f.Path), f.Path)
+	case f.IsParent: // Back up with the cursor on the directory we leave
+		return p.loadDirectoryCmd(p.source, f.Path, p.path)
+	case f.IsDir:
+		return p.loadDirectoryCmd(p.source, f.Path, "")
+	default:
+		return openFileCmd(p.id, p.source, p.path, f)
+	}
 }
 
 // leaves reports whether the pane is at the top of a nestedSource, which Esc, Backspace and

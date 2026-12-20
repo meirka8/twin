@@ -495,6 +495,13 @@ func TestGolden(t *testing.T) {
 		// The tc preset: the key bar keeps its F-keys, the palette lists the preset's keys.
 		{name: "keybar_tc_120", width: 120, height: 30, setup: withPreset("tc")},
 		{name: "palette_tc", width: 120, height: 80, keys: []tea.Msg{press(tea.KeyF9)}, setup: withPreset("tc")},
+		// The vim preset: the palette lists the letters, j moves without searching, "/"
+		// opens the search and the letters type into it.
+		{name: "palette_vim", width: 120, height: 90, keys: []tea.Msg{press(tea.KeyF9)}, setup: withPreset("vim")},
+		{name: "vim_moves", width: 80, height: 24, keys: []tea.Msg{key('j'), key('j'), key('x')}, setup: withPreset("vim")},
+		{name: "vim_search", width: 80, height: 24, keys: []tea.Msg{key('/'), key('l'), key('o')}, setup: withPreset("vim")},
+		{name: "help_vim", width: 120, height: 30, keys: []tea.Msg{press(tea.KeyF1), press(tea.KeyDown), press(tea.KeyDown), press(tea.KeyDown), press(tea.KeyDown), press(tea.KeyDown), press(tea.KeyDown)}, setup: withPreset("vim")},
+		{name: "vim_tiny_20x5", width: 20, height: 5, keys: []tea.Msg{key('G'), ctrl('u')}, setup: withPreset("vim")},
 		// swap_panes at an odd width: the panes trade sides, the right one a cell wider.
 		{name: "swap_panes_85", width: 85, height: 24, keys: []tea.Msg{press(tea.KeyEnd), ctrl('u')}, setup: withPreset("mc")},
 		// quick_search open with nothing typed yet.

@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────╮┌─ /home/user/backup ──────────────────────────────────────┐
+│ Help                                                     ││ ..                                                       │
+│ PgDn                    Page down                        ││ 2025                                   -   2d drwxr-xr-x │
+│ Home                    First entry                      ││ notes.txt                             10   2d -rw-r--r-- │
+│ End                     Last entry                       ││                                                          │
+│ Enter                   Enter the directory, or open the ││                                                          │
+│                         file with its default            ││                                                          │
+│                         application                      ││                                                          │
+│ Esc                     Clear the quick search, else the ││                                                          │
+│                         filter                           ││                                                          │
+│ Backspace               Delete the last character of the ││                                                          │
+│                         quick search                     ││                                                          │
+│ Shift+Up                Select upwards; deselect, if the ││                                                          │
+│                         first entry was selected         ││                                                          │
+│ Shift+Down              Select downwards; deselect, if   ││                                                          │
+│                         the first entry was selected     ││                                                          │
+│ Type                    / opens the quick search, where  ││                                                          │
+│                         every key that types goes;       ││                                                          │
+│                         typing alone starts none         ││                                                          │
+│                         ([keymap] type_to_search =       ││                                                          │
+│                         false)                           ││                                                          │
+│                                                          ││                                                          │
+│ In the viewer and quick view                             ││                                                          │
+│ h F4                    Hex view of the file, text too,  ││                                                          │
+│                         and back (F4 in the viewer only) ││                                                          │
+│ d                       The git diff of a changed file   ││                                                          │
+│ [↑/↓/PgUp/PgDn] Scroll  [Esc] Close                      ││                                                          │
+╰──────────────────────────────────────────────────────────╯└──────────────────────────────────────────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help       2Menu       3View       4Edit       5Copy       6Move       7MkDir      8Trash      9Palette    10Quit

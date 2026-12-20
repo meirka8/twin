@@ -35,6 +35,9 @@ var paneKeyHelp = map[string]string{
 // typingHelp is the help line for typing in a pane, which has no key of its own.
 const typingHelp = "Quick search: typing jumps to the first name that matches, in any script; + - * select until the search has text"
 
+// typingOffHelp is typingHelp with [keymap] type_to_search off, after what opens the search.
+const typingOffHelp = " opens the quick search, where every key that types goes; typing alone starts none ([keymap] type_to_search = false)"
+
 func (h helpModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	key, ok := msg.(tea.KeyPressMsg)
 	if !ok {
@@ -105,7 +108,15 @@ func (m *model) helpSections() []helpSection {
 	for _, k := range paneKeys {
 		nav.entries = append(nav.entries, helpEntry{keys: keyLabel(k), text: paneKeyHelp[k]})
 	}
-	nav.entries = append(nav.entries, helpEntry{keys: "Type", text: typingHelp})
+	typing := typingHelp
+	if !m.cfg.Keymap.typeToSearch() {
+		opens := "Quick Search (palette)"
+		if k := m.keyOf("quick_search"); k != "" {
+			opens = keyLabel(k)
+		}
+		typing = opens + typingOffHelp
+	}
+	nav.entries = append(nav.entries, helpEntry{keys: "Type", text: typing})
 	viewer := helpSection{title: "In the viewer and quick view"}
 	for _, k := range viewerKeys {
 		viewer.entries = append(viewer.entries, helpEntry{keys: k.keys, text: k.help})

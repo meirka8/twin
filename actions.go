@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -63,6 +64,7 @@ func defaultActions() []action {
 		{name: "hardlink", title: "Hard Link", help: "Make a hard link in the other pane's folder to the file under the cursor or each selected one; same filesystem only, never a folder", group: groupFiles, enabled: hasTargets, needs: needsTargets, run: func(m *model) tea.Cmd { return m.linkTargets(linkHard) }},
 		{name: "pack", title: "Pack", help: "Pack the selection or the entry under the cursor into a new archive (zip, tar.gz, tar.zst or tar) in the other pane's folder; never over an existing name", group: groupFiles, keys: []string{"alt+f5"}, enabled: hasTargets, needs: needsTargets, run: (*model).packTargets},
 		{name: "trash", title: "Trash", help: fmt.Sprintf("Move to the trash; asks first for more than %d items", trashAskAbove), group: groupFiles, keys: []string{"alt+d", "f8", "delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).trashTargets},
+		{name: "trash_ask", title: "Trash (Ask)", help: "Move to the trash after asking, always: vim's d, so that dd asks once (the second d answers nothing)", group: groupFiles, enabled: hasTargets, needs: needsTargets, run: (*model).trashAsking},
 		{name: "delete_permanently", title: "Delete", help: "Delete permanently, after asking", group: groupFiles, keys: []string{"shift+f8", "shift+delete"}, enabled: hasTargets, needs: needsTargets, run: (*model).deleteTargets},
 		{name: "undo", title: "Undo", help: "Undo the last move, rename, trash, new folder or links made, after asking", group: groupFiles, keys: []string{"ctrl+z"}, run: (*model).undoLast},
 		{name: "restore", title: "Restore", help: "In the trash: put the items back where they were", group: groupFiles, keys: []string{"alt+z"}, enabled: inTrashPane, needs: "items in the trash pane", run: (*model).restoreTargets},
@@ -117,6 +119,13 @@ func defaultActions() []action {
 		{name: "toggle_hidden", title: "Hidden Files", help: "Show or hide the hidden files (dotfiles) in the active pane", group: groupPanes, keys: []string{"alt+."}, run: (*model).toggleHidden},
 		{name: "filter", title: "Filter", help: "Filter the active pane: show only the names that contain the text, or match a pattern like *.go; Esc clears it", group: groupPanes, keys: []string{"ctrl+f"}, run: (*model).openFilter},
 		{name: "quick_search", title: "Quick Search", help: "Start the quick search: the keys typed next go to it, even those an action has, until Esc, Backspace on an empty search or a move", group: groupPanes, run: (*model).startSearch},
+		{name: "cursor_down", title: "Cursor Down", help: "Move the cursor down an entry, as Down does", group: groupPanes, run: cursorAction(func(p *pane) { p.cursorBy(1) })},
+		{name: "cursor_up", title: "Cursor Up", help: "Move the cursor up an entry, as Up does", group: groupPanes, run: cursorAction(func(p *pane) { p.cursorBy(-1) })},
+		{name: "cursor_top", title: "First Entry", help: "Move the cursor to the first entry, as Home does", group: groupPanes, run: cursorAction(func(p *pane) { p.cursor = 0 })},
+		{name: "cursor_bottom", title: "Last Entry", help: "Move the cursor to the last entry, as End does", group: groupPanes, run: cursorAction(func(p *pane) { p.cursorBy(len(p.files)) })},
+		{name: "half_page_down", title: "Half Page Down", help: "Move the cursor down half the entries the pane shows", group: groupPanes, run: cursorAction(func(p *pane) { p.cursorBy(max(p.pageSize()/2, 1)) })},
+		{name: "half_page_up", title: "Half Page Up", help: "Move the cursor up half the entries the pane shows", group: groupPanes, run: cursorAction(func(p *pane) { p.cursorBy(-max(p.pageSize()/2, 1)) })},
+		{name: "open", title: "Open", help: "Open the entry under the cursor, as Enter does: a folder is entered, a file opened", group: groupPanes, enabled: onEntry, needs: "an entry under the cursor", run: (*model).openEntry},
 	}
 }
 
@@ -158,8 +167,12 @@ func (m *model) keyOf(name string) string {
 }
 
 // keyLabel spells a Bubble Tea key string the way the help, the palette and the
-// documentation do: "alt+c" becomes "Alt+C", "f10" "F10" and "pgdown" "PgDn".
+// documentation do: "alt+c" becomes "Alt+C", "f10" "F10" and "pgdown" "PgDn". A character
+// on its own is the one typed, so that "g" and "G" stay apart.
 func keyLabel(key string) string {
+	if utf8.RuneCountInString(key) == 1 {
+		return key
+	}
 	parts := strings.Split(key, "+")
 	for i, p := range parts {
 		switch p {
@@ -368,7 +381,14 @@ const trashAskAbove = 100
 
 // trashTargets moves the targets of the active pane to the trash, as a job, at once: it is
 // undone from the trash. Only a batch of more than trashAskAbove items asks first.
-func (m *model) trashTargets() tea.Cmd {
+func (m *model) trashTargets() tea.Cmd { return m.trashThem(false) }
+
+// trashAsking is the trash_ask action: trashTargets, but it always asks first, with an armed
+// question, so a key pressed twice (vim's dd) or held asks once and answers nothing.
+func (m *model) trashAsking() tea.Cmd { return m.trashThem(true) }
+
+// trashThem is trashTargets, asking first for any batch when ask is set.
+func (m *model) trashThem(ask bool) tea.Cmd {
 	p := m.activePane()
 	if isTrash(p.source) {
 		return m.notify(alreadyInTrash(m))
@@ -392,11 +412,25 @@ func (m *model) trashTargets() tea.Cmd {
 		m.activePane().deselect(files)
 		return tea.Batch(note, m.startJob(job))
 	}
-	if len(files) > trashAskAbove {
-		m.openModal(newConfirmModal(fmt.Sprintf("Move %d items to the trash?", len(files)), run))
+	switch {
+	case ask:
+		c := newConfirmModal(trashPrompt(files), run)
+		c.arm(m) // The key that asked, pressed again or held, must not answer it
+		m.openModal(c)
+		return nil
+	case len(files) > trashAskAbove:
+		m.openModal(newConfirmModal(trashPrompt(files), run))
 		return nil
 	}
 	return run(m)
+}
+
+// trashPrompt words the trash question: the entry's name for one, else the count.
+func trashPrompt(files []file) string {
+	if len(files) == 1 {
+		return fmt.Sprintf("Move %s to the trash?", files[0].shownName())
+	}
+	return fmt.Sprintf("Move %d items to the trash?", len(files))
 }
 
 // deleteTargets deletes the targets of the active pane for good, as a job, after asking.
