@@ -281,10 +281,12 @@ sources = "local"
 - `when` limits when it runs, as a [menu entry's](#menu-entries): `file`, `dir`, `selection`, or a
   name pattern, which every entry it acts on (the selection, or the entry under the cursor) must
   match. Without it the plugin always runs.
-- `timeout` is in seconds, 1 to 120; 10 by default.
+- `timeout` is in seconds, 1 to 120; 10 by default. Not for a terminal plugin.
 - `sources` is `local` (the default: the active pane is on the local filesystem, the trash or
   search results, and the other pane is sent only when it is one of those too) or `any` (any pane,
   with labelled paths for the others; see [The request](manual.html#the-request)).
+- `terminal = true` runs it in Twin's terminal, not as a job (see
+  [Terminal plugins](manual.html#terminal-plugins)); `false` by default.
 - A key in `[keys]` for `plugin.NAME` with no such plugin is an error. Write the name in quotes,
   `"plugin.NAME" = ["alt+g"]`; Twin says so when they are missing. A mistake is reported as
   `plugin[N]`, N counting from 1, and the whole file is then ignored.

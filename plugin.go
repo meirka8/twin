@@ -36,6 +36,7 @@ import (
 //	                                     # selection or a name pattern
 //	timeout = 10                         # optional: seconds, 1 to 120 (10)
 //	sources = "local"                    # optional: "local" (the default) or "any"
+//	terminal = false                     # optional: run in Twin's terminal (plugin_terminal.go)
 //
 // The rules (the request and the reply are plugin_contract.go's):
 //
@@ -43,9 +44,11 @@ import (
 //     folder browsed.
 //   - A plugin runs as a job (jobPlugin, cancellable from the jobs panel, in the strip),
 //     never in Update, and is given what the panes show (pluginRequest) on its standard
-//     input. Its reply may show a notice or an error; Twin never changes a file on its
-//     say. What the plugin itself does to files is its own business, as for any program
-//     the user runs: Twin's guarantees are about Twin's own writes.
+//     input. Its reply may show a notice or an error and move the panes (plugin_reply.go);
+//     Twin never changes a file on its say. What the plugin itself does to files is its
+//     own business, as for any program the user runs: Twin's guarantees are about Twin's
+//     own writes. A terminal plugin runs in Twin's terminal instead, not as a job
+//     (plugin_terminal.go).
 //   - The program. argv[0] is an absolute path or a name looked up in $PATH when it runs
 //     (exec.LookPath, which must give an absolute path). It is opened O_PATH, following
 //     symlinks, and the file reached is checked (checkPluginProgram): a regular file with an
@@ -114,6 +117,8 @@ type pluginEntry struct {
 	When    string   `toml:"when"`
 	Timeout *int     `toml:"timeout"` // Seconds; nil is pluginTimeoutDefault
 	Sources string   `toml:"sources"` // "" or "local", or "any"
+	// Terminal runs it in Twin's terminal (plugin_terminal.go), not as a job.
+	Terminal bool `toml:"terminal"`
 }
 
 // label is the entry's title, else its name.
@@ -169,7 +174,9 @@ func checkPlugins(entries []pluginEntry) error {
 				errs = append(errs, fmt.Errorf("%s: %s %q has a character that cannot be shown (a control or format character, or not UTF-8)", where, f.what, f.text))
 			}
 		}
-		if t := e.Timeout; t != nil && (*t < 1 || *t > pluginTimeoutMax) {
+		if t := e.Timeout; t != nil && e.Terminal {
+			errs = append(errs, fmt.Errorf("%s: timeout does not apply to a terminal plugin, which runs while you use it; take it out", where))
+		} else if t != nil && (*t < 1 || *t > pluginTimeoutMax) {
 			errs = append(errs, fmt.Errorf("%s: timeout %d is out of range; write seconds from 1 to %d", where, *t, pluginTimeoutMax))
 		}
 		switch e.Sources {
@@ -307,6 +314,8 @@ type pluginRun struct {
 	realActive  bool
 	realOther   string
 	realOtherID fileID
+	// targets are the request's active and other pane, for the reply's moves.
+	targets [2]pluginTarget
 }
 
 // runPlugin runs e on the panes, as a job: see the top of the file.
@@ -346,6 +355,7 @@ func (m *model) runPlugin(e pluginEntry) tea.Cmd {
 			run.realOther, run.realOtherID = other.path, other.dirID
 		}
 	}
+	run.targets = [2]pluginTarget{targetOf(p, true), targetOf(other, sendOther)}
 	if err := run.req.checkUTF8(); err != nil {
 		return m.reportError(fmt.Errorf("%s: %w", what, err))
 	}
@@ -361,21 +371,40 @@ func (m *model) runPlugin(e pluginEntry) tea.Cmd {
 			run.checks = append(run.checks, pluginCheck{src: q.source, f: f})
 		}
 	}
+	if e.Terminal {
+		return tea.Batch(m.leftOutNote(what), pluginTerminalCmd(run))
+	}
 	return tea.Batch(m.leftOutNote(what), m.startJob(pluginJob(run)))
 }
 
-// pluginDoneMsg is the end of a plugin's job: what to show.
+// pluginDoneMsg is the end of a plugin's run: what to show and what to move.
 type pluginDoneMsg struct {
 	what   string
 	notice string // The reply's notice, "" for none
 	err    error  // Why it failed, or the reply's error, with the lines of standard error
+	// moves are the reply's moves of targets, the panes the request described
+	// (plugin_reply.go).
+	moves   pluginMoves
+	targets [2]pluginTarget
+	// ran: a terminal plugin ran in Twin's terminal, so the panes are read again, as after
+	// any program run there.
+	ran bool
 }
 
-// apply shows the plugin's notice and reports its error.
+// apply shows the plugin's notice, reports its error and moves the panes as the reply
+// says.
 func (msg pluginDoneMsg) apply(m *model) tea.Cmd {
-	var cmds []tea.Cmd
+	var notes []string
 	if msg.notice != "" {
-		cmds = append(cmds, m.notify(msg.what+": "+msg.notice))
+		notes = []string{msg.notice}
+	}
+	if msg.ran { // The rest once the panes are read again (plugin_reply.go)
+		m.resendImages() // The program may have cleared them
+		return tea.Batch(m.reportError(msg.err), m.startMoves(msg, notes))
+	}
+	cmds, more := m.applyMoves(msg.what, msg.targets, msg.moves)
+	if notes = append(notes, more...); len(notes) > 0 {
+		cmds = append(cmds, m.notify(msg.what+": "+strings.Join(notes, "; ")))
 	}
 	return tea.Batch(append(cmds, m.reportError(msg.err))...) // An error's toast hides the notice
 }
@@ -392,20 +421,34 @@ func pluginJob(run pluginRun) jobSpec {
 			msg := runPluginProgram(ctx, run)
 			return msg, msg.err
 		},
-		skipped: func(err error) result { return pluginDoneMsg{what: run.what, err: err} },
+		skipped: func(err error) result { return pluginDoneMsg{what: run.what, err: err, targets: run.targets} },
 	}
 }
 
-// runPluginProgram runs the plugin of run and reads its reply: see the top of the file.
-func runPluginProgram(ctx context.Context, run pluginRun) pluginDoneMsg {
-	done := pluginDoneMsg{what: run.what}
+// pluginPrepared is what a plugin runs with, made by preparePlugin: the folder it starts
+// in, the program checked, the request. Close closes the files.
+type pluginPrepared struct {
+	dir  *os.File
+	prog *os.File
+	body []byte
+}
+
+// Close closes the folder and the program.
+func (p pluginPrepared) Close() {
+	closeDir(p.dir)
+	closeDir(p.prog)
+}
+
+// preparePlugin checks the entries of run and opens what the plugin runs with: see the top
+// of the file. run's request gets its real_dir fields (run is this run's own copy). The
+// error names run.what.
+func preparePlugin(ctx context.Context, run *pluginRun) (pluginPrepared, error) {
 	if run.req.Other != nil { // Filled in below: this run's own copy
 		o := *run.req.Other
 		run.req.Other = &o
 	}
-	fail := func(err error) pluginDoneMsg {
-		done.err = fmt.Errorf("%s: %w", run.what, err)
-		return done
+	fail := func(err error) (pluginPrepared, error) {
+		return pluginPrepared{}, fmt.Errorf("%s: %w", run.what, err)
 	}
 	for _, c := range run.checks {
 		check := unchanged
@@ -418,10 +461,14 @@ func runPluginProgram(ctx context.Context, run pluginRun) pluginDoneMsg {
 	}
 	dir, err := openRunDir(run.what, run.dir, run.dirID)
 	if err != nil {
-		done.err = err
-		return done
+		return pluginPrepared{}, err
 	}
-	defer dir.Close()
+	keep := false
+	defer func() {
+		if !keep {
+			dir.Close()
+		}
+	}()
 	if run.realActive {
 		run.req.Active.RealDir = pluginFolderPath(dir)
 	}
@@ -446,11 +493,29 @@ func runPluginProgram(ctx context.Context, run pluginRun) pluginDoneMsg {
 	if err != nil {
 		return fail(err)
 	}
-	defer prog.Close()
 	pluginChecked(prog.Name())
 	if err := ctx.Err(); err != nil {
+		prog.Close()
 		return fail(fmt.Errorf("cancelled before it started: %w", err))
 	}
+	keep = true
+	return pluginPrepared{dir: dir, prog: prog, body: body}, nil
+}
+
+// runPluginProgram runs the plugin of run and reads its reply: see the top of the file.
+func runPluginProgram(ctx context.Context, run pluginRun) pluginDoneMsg {
+	done := pluginDoneMsg{what: run.what, targets: run.targets}
+	fail := func(err error) pluginDoneMsg {
+		done.err = fmt.Errorf("%s: %w", run.what, err)
+		return done
+	}
+	prep, err := preparePlugin(ctx, &run)
+	if err != nil {
+		done.err = err
+		return done
+	}
+	defer prep.Close()
+	dir, prog, body := prep.dir, prep.prog, prep.body
 
 	timed, stop := context.WithTimeout(ctx, run.timeout)
 	defer stop()
@@ -511,9 +576,24 @@ func runPluginProgram(ctx context.Context, run pluginRun) pluginDoneMsg {
 	if err != nil {
 		return fail(withStderr(err, stderr))
 	}
+	return replied(done, reply, run.req.Other != nil)
+}
+
+// replied is done with what reply says: its notice, its error and its moves, with an error
+// line for each field of it that is refused.
+func replied(done pluginDoneMsg, reply pluginReply, other bool) pluginDoneMsg {
 	done.notice = reply.Notice
+	moves, refused := reply.moves(other)
+	done.moves = moves
+	var lines []string
 	if reply.Error != "" {
-		done.err = errors.New(run.what + ": " + strings.ReplaceAll(reply.Error, "\n", "\n"+run.what+": "))
+		lines = strings.Split(reply.Error, "\n")
+	}
+	for _, err := range refused {
+		lines = append(lines, err.Error())
+	}
+	if text := replyLines(strings.Join(lines, "\n")); text != "" { // At most pluginReplyLines in all
+		done.err = errors.New(done.what + ": " + strings.ReplaceAll(text, "\n", "\n"+done.what+": "))
 	}
 	return done
 }
@@ -562,7 +642,7 @@ func pluginLimits(timeout time.Duration) []procLimit {
 func pluginEnv(dir string) []string {
 	env := slices.DeleteFunc(menuEnv(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return name == "PWD" || name == "OLDPWD" || name == "TWIN_PLUGIN_API"
+		return name == "PWD" || name == "OLDPWD" || name == "TWIN_PLUGIN_API" || name == "TWIN_REQUEST_FD" || name == "TWIN_REPLY_FD"
 	})
 	return append(env, "PWD="+dir, fmt.Sprintf("TWIN_PLUGIN_API=%d", pluginAPIVersion))
 }

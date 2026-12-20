@@ -37,12 +37,21 @@ type fakePluginSeen struct {
 	Path   string
 	CDPath bool
 	Stdin  string
+	// A terminal plugin's: the variables naming its descriptors, the request read from fd
+	// 3, whether a write to it failed, and whether its group was the terminal's foreground.
+	RequestFD, ReplyFD string
+	Request            string
+	Sealed             bool
+	Foreground         bool
 }
 
 // fakePlugin is the test binary as a plugin, in mode: "reply" writes the text as its
 // reply, "exit" writes it to standard error and exits 3, "block" says it started and waits
 // to be killed, "flood" writes to standard output for ever.
 func fakePlugin(mode string) int {
+	if strings.HasPrefix(mode, "term") { // Terminal plugins (plugin_reply_test.go): stdin is the terminal
+		return fakeTerminalPlugin(mode)
+	}
 	stdin, _ := io.ReadAll(os.Stdin)
 	if log := os.Getenv(fakePluginLog); log != "" {
 		cwd, _ := os.Getwd()

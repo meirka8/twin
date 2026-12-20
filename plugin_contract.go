@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -44,6 +45,21 @@ import (
 //     pluginReplyLines lines of pluginReplyRunes). Both are drawn through safeText, never
 //     changed in the model. An empty standard output is no reply: nothing to show. Twin never
 //     does a file operation on a plugin's say.
+//   - The reply may also move the panes (pluginMoves, checked by moves; plugin_reply.go
+//     applies them): "focus" puts a pane's cursor on an entry, "select" selects entries,
+//     "goto" lists a local folder in a pane, "reload" lists a pane's folder again. "focus",
+//     "select" and "goto" are an object or a list of them, at most one per pane; "pane" is
+//     "active" (the default) or "other", the panes of the request, and "other" only when it
+//     was sent. An entry is named by its name as listed, byte for byte: no "/", never "." or
+//     "..", never U+FFFD (what JSON makes of bytes that are not UTF-8, so the name might not
+//     be the one meant). A goto's path is absolute, and always a local folder. Each move
+//     applies only while its pane still shows what the request described (source, folder,
+//     and the folder's identity); otherwise it is dropped and the log says so. A field that
+//     is wrong is reported and left out; the others still apply. These are moves of the
+//     interface, never a file operation.
+//   - A terminal plugin (terminal = true) gets the request on fd 3 (TWIN_REQUEST_FD) and
+//     writes its reply to fd 4 (TWIN_REPLY_FD); its standard input, output and error are
+//     the terminal. The reply is the same, with the same limit as a standard output.
 
 // pluginAPIVersion is the version of the contract this Twin speaks (TWIN_PLUGIN_API).
 const pluginAPIVersion = 1
@@ -119,6 +135,239 @@ type pluginReply struct {
 	Version *int   `json:"version"`
 	Notice  string `json:"notice"`
 	Error   string `json:"error"`
+	// The moves, each read by moves on its own: a field of the wrong type is that field's
+	// refusal, not the whole reply's.
+	Focus  json.RawMessage `json:"focus"`  // A replyFocus or a list of them
+	Select json.RawMessage `json:"select"` // A replySelect or a list of them
+	Goto   json.RawMessage `json:"goto"`   // A replyGoto or a list of them
+	Reload json.RawMessage `json:"reload"` // "active", "other" or "both"
+}
+
+// replyFocus puts a pane's cursor on the entry Name.
+type replyFocus struct {
+	Pane string `json:"pane"`
+	Name string `json:"name"`
+}
+
+// replySelect selects the entries Names in a pane: "set" (the default) makes them the
+// selection, "add" adds them to it.
+type replySelect struct {
+	Pane  string   `json:"pane"`
+	Names []string `json:"names"`
+	Mode  string   `json:"mode"`
+}
+
+// replyGoto lists the local folder Path in a pane, with the cursor on its entry Name if
+// given.
+type replyGoto struct {
+	Pane string `json:"pane"`
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// replyList is a reply field that is one object or a list of them.
+type replyList[T any] []T
+
+func (l *replyList[T]) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	switch {
+	case bytes.Equal(b, []byte("null")):
+		*l = nil
+		return nil
+	case len(b) > 0 && b[0] == '[':
+		var list []T
+		if err := json.Unmarshal(b, &list); err != nil {
+			return err
+		}
+		*l = list
+		return nil
+	}
+	var one T
+	if err := json.Unmarshal(b, &one); err != nil {
+		return err
+	}
+	*l = replyList[T]{one}
+	return nil
+}
+
+// The panes of a request, as a reply names them and pluginMoves holds them.
+const (
+	replyActive = 0
+	replyOther  = 1
+)
+
+// paneMoves is what a reply does to one pane.
+type paneMoves struct {
+	focus     string   // The name to put the cursor on, "" for none
+	selecting bool     // A select was given (with no names it selects nothing)
+	selectAdd bool     // Its mode is "add": the names join the selection
+	names     []string // The names to select
+	gotoPath  string   // The local folder to list, "" for none
+	gotoName  string   // Its entry to put the cursor on, "" for none
+	reload    bool
+}
+
+// any reports whether mv moves the pane at all.
+func (mv paneMoves) any() bool {
+	return mv.focus != "" || mv.selecting || mv.gotoPath != "" || mv.reload
+}
+
+// pluginMoves is what a reply does to the request's active and other pane.
+type pluginMoves [2]paneMoves
+
+// replyPaneNames are the panes' names in a reply.
+var replyPaneNames = [2]string{"active", "other"}
+
+// replyField reads the field raw of a reply as a T, the zero T when it is absent; when its
+// JSON does not fit, the zero T too (never half of it), and an error in errs.
+func replyField[T any](field string, raw json.RawMessage, errs *[]error) T {
+	var v T
+	if len(raw) == 0 {
+		return v
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		*errs = append(*errs, fmt.Errorf("%s: %w; it was left out", field, replyTypeError(err)))
+		var zero T
+		return zero
+	}
+	return v
+}
+
+// replyTypeError words a field's JSON that does not fit it.
+func replyTypeError(err error) error {
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		return fmt.Errorf("a JSON %s does not fit here; see the reply in DOCUMENTATION.md", typeErr.Value)
+	}
+	return err
+}
+
+// replyPane is the pane a reply's field names; other is whether the request sent the
+// other pane.
+func replyPane(field, name string, other bool) (int, error) {
+	switch name {
+	case "", "active":
+		return replyActive, nil
+	case "other":
+		if !other {
+			return 0, fmt.Errorf("%s: the other pane was not sent to the plugin, so it cannot move it", field)
+		}
+		return replyOther, nil
+	}
+	return 0, fmt.Errorf("%s: pane %q is not one; write \"active\" or \"other\"", field, name)
+}
+
+// checkReplyName refuses what cannot be the name of a listed entry (see the top of the
+// file).
+func checkReplyName(name string) error {
+	if err := checkFileName(name); err != nil {
+		return err
+	}
+	if strings.ContainsRune(name, utf8.RuneError) {
+		return fmt.Errorf("%q has U+FFFD, which a name that is not UTF-8 becomes in JSON; Twin cannot tell which entry it is", name)
+	}
+	return nil
+}
+
+// moves checks what r does to the panes (see the top of the file): the moves it takes and
+// an error for each field it refuses. other is whether the request sent the other pane.
+// Pure.
+func (r pluginReply) moves(other bool) (pluginMoves, []error) {
+	var mv pluginMoves
+	var errs []error
+	gotos := replyField[replyList[replyGoto]]("goto", r.Goto, &errs)
+	focuses := replyField[replyList[replyFocus]]("focus", r.Focus, &errs)
+	selects := replyField[replyList[replySelect]]("select", r.Select, &errs)
+	reload := replyField[string]("reload", r.Reload, &errs)
+	var focused, selected, gone [2]bool
+	for _, g := range gotos {
+		i, err := replyPane("goto", g.Pane, other)
+		switch {
+		case err != nil:
+		case gone[i]:
+			err = fmt.Errorf("goto: the %s pane has two", replyPaneNames[i])
+		case !filepath.IsAbs(g.Path):
+			err = fmt.Errorf("goto: %q is not an absolute path; a goto is always a local folder, written from /", g.Path)
+		case strings.IndexByte(g.Path, 0) >= 0 || strings.ContainsRune(g.Path, utf8.RuneError):
+			err = fmt.Errorf("goto: %q has a NUL or U+FFFD, so it is not the path meant", g.Path)
+		case g.Name != "":
+			if e := checkReplyName(g.Name); e != nil {
+				err = fmt.Errorf("goto: name: %w", e)
+			}
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		gone[i] = true
+		mv[i].gotoPath, mv[i].gotoName = filepath.Clean(g.Path), g.Name
+	}
+	for _, f := range focuses {
+		i, err := replyPane("focus", f.Pane, other)
+		switch {
+		case err != nil:
+		case focused[i]:
+			err = fmt.Errorf("focus: the %s pane has two", replyPaneNames[i])
+		case gone[i]:
+			err = fmt.Errorf("focus: the %s pane has a goto, which leaves the folder; give the goto a name instead", replyPaneNames[i])
+		default:
+			if e := checkReplyName(f.Name); e != nil {
+				err = fmt.Errorf("focus: %w", e)
+			}
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		focused[i] = true
+		mv[i].focus = f.Name
+	}
+	for _, s := range selects {
+		i, err := replyPane("select", s.Pane, other)
+		switch {
+		case err != nil:
+		case selected[i]:
+			err = fmt.Errorf("select: the %s pane has two", replyPaneNames[i])
+		case gone[i]:
+			err = fmt.Errorf("select: the %s pane has a goto, which leaves the folder", replyPaneNames[i])
+		case s.Mode != "" && s.Mode != "set" && s.Mode != "add":
+			err = fmt.Errorf("select: mode %q is not one; write \"set\" or \"add\"", s.Mode)
+		default:
+			for _, n := range s.Names {
+				if e := checkReplyName(n); e != nil {
+					err = fmt.Errorf("select: %w; nothing was selected", e)
+					break
+				}
+			}
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		selected[i] = true
+		mv[i].selecting, mv[i].selectAdd, mv[i].names = true, s.Mode == "add", slices.Clone(s.Names)
+	}
+	switch reload {
+	case "":
+	case "active":
+		mv[replyActive].reload = true
+	case "both", "other":
+		if !other {
+			errs = append(errs, errors.New("reload: the other pane was not sent to the plugin, so it cannot reload it"))
+			if reload == "both" {
+				mv[replyActive].reload = true
+			}
+			break
+		}
+		mv[replyOther].reload = true
+		mv[replyActive].reload = mv[replyActive].reload || reload == "both"
+	default:
+		errs = append(errs, fmt.Errorf("reload: %q is not one; write \"active\", \"other\" or \"both\"", reload))
+	}
+	for i := range mv { // A goto lists the folder anyway
+		mv[i].reload = mv[i].reload && mv[i].gotoPath == ""
+	}
+	return mv, errs
 }
 
 // twinVersion is this Twin's version, as --version prints it.

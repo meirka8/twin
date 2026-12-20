@@ -425,6 +425,27 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		screen("plugin error "+name, failed)
 		screen("log of a plugin error "+name, send(t, failed, alt('l')))
 	}
+	// A plugin's reply that moves the panes: a cursor on a hostile name, a selection of
+	// hostile names with one not listed, and fields refused for hostile names and paths,
+	// in the notice, the toast and the log.
+	for _, name := range hostileNames {
+		moved := m
+		targets := [2]pluginTarget{targetOf(moved.activePane(), true), targetOf(moved.inactivePane(), true)}
+		reply := pluginReply{Notice: name, Focus: asJSON(t, replyFocus{Name: name}),
+			Select: asJSON(t, replySelect{Pane: "other", Names: []string{name, name + "\x1b[2J.gone"}}),
+			Goto:   asJSON(t, replyGoto{Path: "rel\x1b]0;x\a" + name}), Reload: asJSON(t, name)}
+		replied(pluginDoneMsg{what: "Plugin x", targets: targets}, reply, true).apply(&moved)
+		if f, _ := moved.leftPane.cursorFile(); checkReplyName(name) == nil && f.Name != name {
+			t.Errorf("the cursor is on %q, not %q", f.Name, name)
+		}
+		screen("plugin reply moving to "+name, moved)
+		screen("log of a plugin reply moving to "+name, send(t, moved, alt('l')))
+		refused := m
+		reply = pluginReply{Focus: asJSON(t, replyFocus{Name: name + "/x"}), Select: asJSON(t, []replySelect{{Names: []string{"/" + name}}}),
+			Goto: asJSON(t, map[string]any{"path": 1, "name": name})}
+		replied(pluginDoneMsg{what: "Plugin x", targets: targets}, reply, true).apply(&refused)
+		screen("plugin reply refused for "+name, refused)
+	}
 	// A plugin's title, help and needs (checkPlugins refuses such text, and the drawing does
 	// not rely on it): the key bar, the palette, its note, and the help screen.
 	for _, name := range hostileNames {

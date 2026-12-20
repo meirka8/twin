@@ -1621,9 +1621,11 @@ plugins anywhere else: no plugin folder, nothing from a folder you browse.
 
 The plugin runs as a job (`plugin` in the job strip): Twin goes on, and Alt+J cancels it. Twin
 writes a JSON request to its standard input, describing the panes, and reads a JSON reply from
-its standard output, which may show a notice or report an error. Twin never changes a file
+its standard output, which may show a notice, report an error and move the panes: put a cursor
+on an entry, select entries, go to a folder, read a folder again. Twin never changes a file
 because a plugin said so; what the plugin itself does is up to the plugin, as for any program you
-run.
+run. A plugin with `terminal = true` runs in Twin's terminal instead, so it can ask you something
+(see [Terminal plugins](#terminal-plugins)).
 
 How it runs:
 
@@ -1729,6 +1731,49 @@ How it runs:
   standard output is fine too: no reply, nothing shown. Anything else (not JSON, two objects, no
   version) is an error. Every text is shown with control characters made visible.
 
+The reply may also move the panes. These fields are part of version 1, and all optional:
+
+```json
+{
+  "version": 1,
+  "focus": {"pane": "active", "name": "todo.md"},
+  "select": {"pane": "other", "names": ["a.txt", "b.txt"], "mode": "set"},
+  "goto": {"pane": "other", "path": "/home/me/notes", "name": "todo.md"},
+  "reload": "both"
+}
+```
+
+- `focus` puts the pane's cursor on the entry `name`.
+- `select` selects the entries `names`: `"mode": "set"` (the default) makes them the selection,
+  `"add"` adds them to it. A name the pane does not list, hides (a filter, hidden files) or lists
+  twice (search results) is left out, and the notice counts those. A `set` that selects nothing
+  where there was a selection leaves none, and Copy, Move and Delete then refuse until you move
+  the cursor, as after a selection lost to a reload; an `add` to such a lost selection leaves it
+  lost.
+- `goto` lists the folder `path` in the pane, with the cursor on its entry `name` if given. The
+  path must be absolute, and is always on the local filesystem; the pane moves only if the folder
+  can be listed.
+- `reload` reads the `active` pane's folder again, the `other`'s or `both`.
+- `focus`, `select` and `goto` are an object or a list of them, at most one per pane. `pane` is
+  `"active"` (the default) or `"other"`: the panes of the request, whichever is active now. A
+  plugin moves only the panes it was sent, so `"other"` is refused when `other` was `null`. A
+  `goto` leaves the folder, so `focus` and `select` for the same pane are refused with it: give
+  the `goto` a `name` instead.
+- A name is the entry's `name` from the request, byte for byte: no `/`, never `.` or `..`.
+- Each move applies only while its pane still shows the folder of the request (the same source,
+  path and folder, not one put at its path since) and is shown (not a hidden tab). Otherwise the
+  move is dropped, and the error log says so.
+- `focus` and `select` decide what your next key acts on, so they are held to more: they
+  are dropped, and the notice and the log say why, while a dialog is open (the palette, a
+  question), while the pane has a quick search, or when you moved the pane's cursor or changed
+  its selection after the plugin started. A `goto` is dropped the same way while a dialog is open
+  or the pane has a quick search, since the pane would move under your next key. A `reload`,
+  which keeps the folder, still applies.
+- A field Twin refuses, a wrong name or a value of the wrong JSON type alike, is reported as an
+  error, and the other fields still apply. The notice says what was selected.
+- These move the panes and nothing else. Twin's own operations still check every entry again
+  right before they act on it.
+
 #### Example plugins
 
 A shell plugin that counts the words of the file under the cursor (it needs `jq`):
@@ -1770,6 +1815,60 @@ when = "selection"
 ```
 
 Make the script `chmod 755` (or `700`), not writable by its group or others.
+
+A plugin that selects, in the other pane, the files whose names the active pane's selection has
+(Python):
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+req = json.load(sys.stdin)
+names = [e["name"] for e in req["active"]["selected"]]
+json.dump({"version": 1, "select": {"pane": "other", "names": names}}, sys.stdout)
+```
+
+#### Terminal plugins
+
+With `terminal = true` a plugin runs in Twin's terminal, as the editor (F4) and the user menu do:
+Twin steps aside until it exits, then reads both panes again. Use it for a plugin that asks you
+something, such as a picker. All of the above holds, with these differences:
+
+- Its standard input, output and error are the terminal. The request is on file descriptor 3
+  (`TWIN_REQUEST_FD=3`; read-only, from the start), and the reply goes to file descriptor 4
+  (`TWIN_REPLY_FD=4`), at most 1 MiB, past which the plugin is killed. The reply is the same as
+  above. The program runs as `/proc/self/fd/5`, so a script's `$0` is that.
+- It is not a job: no `timeout` (a terminal plugin with one is a mistake of the config), no CPU
+  limit, and no cancel from the jobs panel. It runs in its own process group, which gets the
+  terminal while it runs: Ctrl+C reaches the plugin, not Twin. When it exits, what it left in its
+  group is killed, as for any plugin. Stopping it with Ctrl+Z does nothing: Twin lets it go on
+  (a plugin stopped more than 10 times is killed).
+- The panes are read again afterwards, and `focus` and `select` apply to those listings, so they
+  find the files the plugin made. If a program the plugin started outside its process group keeps
+  fd 4 open, Twin stops waiting after half a second, reports it, and applies none of the reply.
+
+A picker with [fzf](https://github.com/junegunn/fzf) that puts the cursor on the file you choose
+(it needs `jq`):
+
+```sh
+#!/bin/sh
+# pick-plugin: a terminal plugin. The request is on fd 3, the reply goes to fd 4.
+dir=$(jq -r '.active.folder // empty' <&3)
+[ -n "$dir" ] || exit 0
+name=$(ls -A -- "$dir" | fzf) || exit 0   # Esc: no reply, nothing moves
+jq -n --arg n "$name" '{version: 1, focus: {name: $n}}' >&4
+```
+
+```toml
+[[plugin]]
+name = "pick"
+title = "Pick"
+program = ["/home/me/bin/pick-plugin"]
+terminal = true
+
+[keys]
+"plugin.pick" = ["alt+p"]
+```
 
 ### New folder
 
@@ -2496,10 +2595,12 @@ sources = "local"
 - `when` limits when it runs, as a [menu entry's](#menu-entries): `file`, `dir`, `selection`, or a
   name pattern, which every entry it acts on (the selection, or the entry under the cursor) must
   match. Without it the plugin always runs.
-- `timeout` is in seconds, 1 to 120; 10 by default.
+- `timeout` is in seconds, 1 to 120; 10 by default. Not for a terminal plugin.
 - `sources` is `local` (the default: the active pane is on the local filesystem, the trash or
   search results, and the other pane is sent only when it is one of those too) or `any` (any pane,
   with labelled paths for the others; see [The request](#the-request)).
+- `terminal = true` runs it in Twin's terminal, not as a job (see
+  [Terminal plugins](#terminal-plugins)); `false` by default.
 - A key in `[keys]` for `plugin.NAME` with no such plugin is an error. Write the name in quotes,
   `"plugin.NAME" = ["alt+g"]`; Twin says so when they are missing. A mistake is reported as
   `plugin[N]`, N counting from 1, and the whole file is then ignored.
