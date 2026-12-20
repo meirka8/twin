@@ -87,7 +87,7 @@ func renameCursor(name string, isDir bool) int {
 // pane, or multi-rename for two or more of them.
 func (m *model) renameTargets() tea.Cmd {
 	p := m.activePane()
-	if err := localOnly("Rename", p.source); err != nil {
+	if err := remoteWritable("Rename", p.source); err != nil {
 		return m.reportError(err)
 	}
 	if err := p.checkSelection("Rename"); err != nil {
@@ -98,6 +98,9 @@ func (m *model) renameTargets() tea.Cmd {
 	case len(files) == 0:
 		return nil
 	case len(files) > 1:
+		if err := localOnly("Multi-Rename", p.source); err != nil { // One entry at a time on a server
+			return m.reportError(err)
+		}
 		return m.multiRename(p, files)
 	}
 	f := files[0]
@@ -112,7 +115,7 @@ func (m *model) renameTargets() tea.Cmd {
 	if shown != f.Name {
 		prompt = "Rename to (? marks characters that cannot be shown): "
 	}
-	src, paneID, dirID := p.source, p.id, p.dirID
+	src, paneID, dirID, listed := p.source, p.id, p.dirID, p.realDir
 	in := newInputModal(prompt, func(m *model, name string) tea.Cmd {
 		if name == shown {
 			name = f.Name // Not edited: the real name, whatever it holds
@@ -122,7 +125,7 @@ func (m *model) renameTargets() tea.Cmd {
 		} else if err != nil {
 			return m.reportError(err)
 		}
-		return m.startJob(renameJob(paneID, src, f, dirID, name))
+		return m.startJob(renameJobIn(paneID, src, f, dirID, listed, name))
 	})
 	m.openModal(in.withValue(shown, renameCursor(shown, f.IsDir)))
 	return nil
@@ -251,22 +254,40 @@ func (p *pane) followSelection(renames map[string]string) {
 	p.selected = sel
 }
 
-// renameJob is the job that renames f, an entry of src listed in the pane paneID, whose
-// folder was dirID, to name.
-func renameJob(paneID int, src Source, f file, dirID fileID, name string) jobSpec {
+// renameJobIn is the job that renames f, an entry of src listed in the pane paneID, whose
+// folder was dirID, to name. For an SFTP pane listed is the real folder the pane listed f's
+// folder as (pane.realDir; see sftpSource.workFolder), by which the job is keyed; else
+// unused.
+func renameJobIn(paneID int, src Source, f file, dirID fileID, listed, name string) jobSpec {
 	dir := filepath.Dir(f.Path)
 	newPath := filepath.Join(dir, name)
 	msg := renamedMsg{paneID: paneID, source: src, dir: dir, oldPath: f.Path, newPath: newPath}
+	keyOld, keyNew := f.Path, newPath
+	if _, remote := src.(*sftpSource); remote && listed != "" {
+		keyOld, keyNew = filepath.Join(listed, f.Name), filepath.Join(listed, name)
+	}
+	paths, keys := sourceJobPaths(src, []string{keyOld, keyNew})
+	var sources []Source
+	where := dir
+	if s, ok := src.(*sftpSource); ok { // Held open while it runs; "host:/dir", never a local path
+		sources, where = []Source{src}, s.where(dir)
+	}
 	return jobSpec{
 		kind:     jobMove,
 		title:    fmt.Sprintf("Rename %s to %s", f.Name, name),
-		dest:     dir,
-		paths:    []string{f.Path, newPath},
+		dest:     where,
+		paths:    paths,
+		keys:     keys,
+		sources:  sources,
 		undoWait: true,
 		work: func(ctx context.Context, prog progress) (result, error) {
 			msg := msg
 			if msg.err = prog.wait(ctx); msg.err != nil {
 				msg.err = cancelLine("rename cancelled: %s was not renamed", f.Name)
+				return msg, msg.err
+			}
+			if s, ok := src.(*sftpSource); ok { // No undo entry: see sftp_write.go
+				msg.err = s.rename(ctx, f, listed, name)
 				return msg, msg.err
 			}
 			if msg.err = localOnly("Rename", src); msg.err != nil {

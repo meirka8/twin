@@ -22,7 +22,10 @@ import (
 //   - Letters are taken without regard to case, so Caps Lock changes nothing.
 //
 // It is opened with m.openBelow, below any dialog open at the time, as every modal that
-// arrives from a result is.
+// arrives from a result is; so is Trash's question on an SFTP pane, which has no trash
+// (askRemoteDelete: remoteDeleteAskMsg, once the server said whether the path is safe). A
+// question a key asks at once that must be answered the same strict way may also be opened
+// on top with m.openModal after arm, so the key that asked, held down, does not run into it.
 type asyncConfirm struct {
 	keyGuard
 	title   string   // Heading of the panel: "Delete for good?"

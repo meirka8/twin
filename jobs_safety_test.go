@@ -425,7 +425,7 @@ func TestSubscriptionStopsAndStartsAgain(t *testing.T) {
 	writeFiles(t, src, "data", "a", "b")
 	m := newTestModel(t, src, dst)
 	for _, name := range []string{"a", "b"} {
-		cmd := m.startJob(transferJob(localFS{}, cleanBatch(fileNamed(t, src, name)), localFS{}, dst, fileID{}, false, copyOptions{}))
+		cmd := m.startJob(transferJobTo(localFS{}, cleanBatch(fileNamed(t, src, name)), localFS{}, dst, fileID{}, "", false, copyOptions{}))
 		if !m.jobs.listening {
 			t.Fatalf("%s: no subscription with a job", name)
 		}

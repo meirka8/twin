@@ -3,15 +3,16 @@ package main
 // SFTP panes: a remote filesystem as a Source, over the ssh transport of ssh_transport.go.
 //
 // The rules:
-//   - What it does, this far: browse, view (F3, quick view: through Open, never cached, as
-//     it is no exactSource; the previewers that need local files fall back to text or hex),
-//     and copy out to a local pane through the import engine (import.go), which takes
-//     nothing it lists on trust: names, sizes, kinds and links are checked there. It is an
-//     uploadDest, so a copy into it is refused for now (errUploadNotYet). Everything else
-//     that writes or runs a program (move, delete, trash, mkdir, rename, edit, open, the
-//     user menu, the shell, the command line and its inserts) refuses through localOnly, as
-//     for any importSource: a remote path means nothing to a local program. Copy Path copies
-//     the remote path, as text.
+//   - What it does: browse, view (F3, quick view: through Open, never cached, as it is no
+//     exactSource; the previewers that need local files fall back to text or hex), copy out
+//     to a local pane through the import engine (import.go), which takes nothing it lists
+//     on trust: names, sizes, kinds and links are checked there; copy in from a local pane
+//     (an uploadDest: upload.go); and mkdir, rename (one entry) and delete for good, there
+//     being no trash on a server (sftp_write.go, through remoteWritable). Everything else
+//     that writes or runs a program (move either way, trash, multi-rename, chmod, links,
+//     pack into it, edit, open, the user menu, the shell, the command line and its
+//     inserts) refuses through localOnly, as for any importSource: a remote path means
+//     nothing to a local program. Copy Path copies the remote path, as text.
 //   - The server is not trusted. A listing keeps only entries whose names are names (not
 //     empty, ".", "..", no "/" or NUL; pkg/sftp gives the last element of what the server
 //     sent) and the first of two with one name, and says how many it left out. It stops at
@@ -75,6 +76,11 @@ type sftpSource struct {
 	// home is the remote home folder, set by connect before the source reaches the model,
 	// and never changed after: read without a lock.
 	home string
+
+	// The user's uid on the server, for the safe-path rule (see userUID); under userMu.
+	userMu    sync.Mutex
+	userUID   uint32
+	userKnown bool
 }
 
 var (
@@ -86,6 +92,7 @@ var (
 	_ nestedSource  = (*sftpSource)(nil)
 	_ jobKeyer      = (*sftpSource)(nil)
 	_ contextOpener = (*sftpSource)(nil)
+	_ realDirSource = (*sftpSource)(nil)
 )
 
 func (*sftpSource) importSource() {}
@@ -558,11 +565,11 @@ func (m *model) holdsSource(src Source) bool {
 			return true
 		}
 	}
-	if slices.Contains(m.planning, src) { // A copy out being planned
+	if slices.Contains(m.planning, src) { // A copy being planned, a folder being made
 		return true
 	}
 	for _, md := range m.modals {
-		if c, ok := md.(conflictModal); ok && c.src == src { // A copy out asking about conflicts
+		if c, ok := md.(conflictModal); ok && (c.src == src || c.dst == src) { // A copy asking about conflicts
 			return true
 		}
 	}

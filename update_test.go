@@ -1421,7 +1421,7 @@ func TestPaneInsideAMovedDirectoryGoesUp(t *testing.T) {
 	m = load(t, m, true, localFS{}, filepath.Join(dir, "sub", "inner"))
 
 	sub := fileNamed(t, dir, "sub")
-	m = send(t, m, m.startJob(transferJob(localFS{}, []transferItem{cleanItem(sub)}, localFS{}, dst, fileID{}, true, copyOptions{}))())
+	m = send(t, m, m.startJob(transferJobTo(localFS{}, []transferItem{cleanItem(sub)}, localFS{}, dst, fileID{}, "", true, copyOptions{}))())
 	if _, err := os.Stat(filepath.Join(dst, "sub", "inner")); err != nil {
 		t.Fatalf("not moved: %v", err)
 	}

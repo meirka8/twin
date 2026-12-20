@@ -186,10 +186,10 @@ func TestCopyIntoAnotherSourceIsRefused(t *testing.T) {
 	// The commands refuse too, should a caller ever skip the check.
 	a := m.leftPane.files[m.leftPane.cursor]
 	for _, move := range []bool{false, true} {
-		if msg := planTransferCmd(localFS{}, []file{a}, mem, "/docs", fileID{}, move)().(transferPlannedMsg); len(msg.plan.rejected) != 1 || len(msg.plan.clean) != 0 {
+		if msg := planTransferInto(localFS{}, []file{a}, mem, "/docs", fileID{}, "", move)().(transferPlannedMsg); len(msg.plan.rejected) != 1 || len(msg.plan.clean) != 0 {
 			t.Fatalf("planned into a memory source: %+v", msg.plan)
 		}
-		if _, err := transferJob(localFS{}, []transferItem{cleanItem(a)}, mem, "/docs", fileID{}, move, copyOptions{}).work(context.Background(), noProgress{}); err == nil {
+		if _, err := transferJobTo(localFS{}, []transferItem{cleanItem(a)}, mem, "/docs", fileID{}, "", move, copyOptions{}).work(context.Background(), noProgress{}); err == nil {
 			t.Fatal("transferred into a memory source")
 		}
 	}

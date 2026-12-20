@@ -326,15 +326,17 @@ func (m *model) transfer(move bool) tea.Cmd {
 	}
 	note := m.leftOutNote(transferAction(move))
 	p.deselect(files)
-	if !readsLocal(p.source) { // Held open until the plan is in (holdsSource)
-		m.planning = append(slices.Clip(m.planning), p.source)
+	for _, src := range []Source{p.source, dst.source} {
+		if !readsLocal(src) { // Held open until the plan is in (holdsSource)
+			m.planning = append(slices.Clip(m.planning), src)
+		}
 	}
-	return tea.Batch(note, planTransferCmd(p.source, files, dst.source, dst.path, dst.dirID, move))
+	return tea.Batch(note, planTransferInto(p.source, files, dst.source, dst.path, dst.dirID, dst.realDir, move))
 }
 
 func (m *model) newFolder() tea.Cmd {
 	p := m.activePane()
-	if err := localOnly("MkDir", p.source); err != nil {
+	if err := remoteWritable("MkDir", p.source); err != nil {
 		return m.reportError(err)
 	}
 	id, src, dir := p.id, p.source, p.path
@@ -344,6 +346,9 @@ func (m *model) newFolder() tea.Cmd {
 		}
 		if err := checkFolderName(name); err != nil {
 			return m.reportError(err)
+		}
+		if !readsLocal(src) { // The connection is held until it is made (holdsSource)
+			m.planning = append(slices.Clip(m.planning), src)
 		}
 		return createFolderCmd(id, src, dir, name)
 	}))
@@ -360,6 +365,9 @@ func (m *model) trashTargets() tea.Cmd {
 	p := m.activePane()
 	if isTrash(p.source) {
 		return m.notify(alreadyInTrash(m))
+	}
+	if s, ok := p.source.(*sftpSource); ok {
+		return m.askRemoteDelete(p, s, true) // Never a delete without asking: see sftp_write.go
 	}
 	if err := localFiles("Trash", p.source); err != nil {
 		return m.reportError(err)
@@ -390,11 +398,14 @@ func (m *model) deleteTargets() tea.Cmd {
 	if isTrash(p.source) {
 		return m.deleteFromTrash()
 	}
-	if err := localOnly("Delete", p.source); err != nil {
+	if err := remoteWritable("Delete", p.source); err != nil {
 		return m.reportError(err)
 	}
 	if err := p.checkSelection("Delete"); err != nil {
 		return m.reportError(err)
+	}
+	if s, ok := p.source.(*sftpSource); ok {
+		return m.askRemoteDelete(p, s, false) // Asks once the server says whether it is safe
 	}
 	src, dir, files := p.source, p.path, p.targets()
 	m.openModal(newConfirmModal(deletePrompt(files), func(m *model) tea.Cmd {

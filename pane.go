@@ -35,6 +35,10 @@ type pane struct {
 	pendingSrc Source
 	shownSeq   int    // Number of the listing shown, -1 before the first
 	dirID      fileID // Identity of the directory shown, if its source tells
+	// realDir is the real path of the directory shown as its listing found it, for a source
+	// that tells (a realDirSource: SFTP); "" if not known. Remote operations act only while
+	// the directory still leads there (see sftpSource.workFolder).
+	realDir string
 	// complete: the listing shown has every entry of the directory; false when it could
 	// not be read, or some of its entries could not (the log says why). Compare needs it.
 	complete bool
@@ -137,6 +141,7 @@ type directoryLoadedMsg struct {
 	requested string // Directory the pane asked for
 	path      string // Directory listed: requested, or an ancestor if it was gone (see climb)
 	dirID     fileID // Identity of path, if the source tells
+	realDir   string // Real path of path, the same before and after it was listed (realDirSource)
 	files     []file
 	listed    bool  // The directory itself was read, even if some of its entries were not (err)
 	err       error // Why the directory, or some of its entries, could not be read
@@ -264,7 +269,7 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 	id, spec := p.id, p.sort
 	return func() tea.Msg {
 		msg := directoryLoadedMsg{paneID: id, seq: seq, source: src, requested: dir, path: dir, focusPath: focusPath, sort: spec}
-		msg.files, msg.listed, msg.err = listDir(src, dir, spec)
+		msg.files, msg.listed, msg.realDir, msg.err = listReal(src, dir, spec)
 		msg.complete = msg.listed && msg.err == nil
 		if _, remote := src.(*sftpSource); remote && !msg.listed && transportError(msg.err) {
 			msg.keepShown = true
@@ -274,10 +279,11 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 			if !ok {
 				break
 			}
-			files, listed, err := listDir(src, parent, spec)
+			files, listed, real, err := listReal(src, parent, spec)
 			if listed {
 				gone := fmt.Errorf("%s is gone, so the pane went up to %s", dir, parent)
 				msg.path, msg.files, msg.listed, msg.err, msg.focusPath = parent, files, true, errors.Join(gone, err), at
+				msg.realDir = real
 				msg.complete = err == nil
 				break
 			}
@@ -302,7 +308,53 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 // could not be read at all; the listing then still has "..", so a pane is never stranded
 // without a way up. With listed true, err reports the entries that could not be read.
 func listDir(src Source, dir string, spec sortSpec) (files []file, listed bool, err error) {
-	files, err = src.List(dir)
+	return listDirAs(src, dir, dir, spec)
+}
+
+// listReal is listDir, and for a realDirSource the real folder dir leads to (REALPATH),
+// which is what it lists, under dir's name, so that what is shown is what the pane records
+// (realDir) and operations act in. real is "" unless dir led there before and after the
+// listing; when it did not, the listing still stands, with a note. A connection's failure
+// on the first REALPATH is the result at once, not listed (the pane keeps what it shows);
+// any other error of it, or of the second, is said with the listing.
+func listReal(src Source, dir string, spec sortSpec) (files []file, listed bool, real string, err error) {
+	rd, ok := src.(realDirSource)
+	if !ok {
+		files, listed, err = listDir(src, dir, spec)
+		return files, listed, "", err
+	}
+	before, berr := rd.RealDir(dir)
+	if berr != nil {
+		if transportError(berr) {
+			return nil, false, "", berr
+		}
+		files, listed, err = listDir(src, dir, spec) // Gone, say: the listing says so
+		if listed {
+			err = errors.Join(err, berr)
+		}
+		return files, listed, "", err
+	}
+	files, listed, err = listDirAs(src, before, dir, spec)
+	if !listed {
+		return files, false, "", err
+	}
+	after, aerr := rd.RealDir(dir)
+	if aerr == nil && after == before {
+		return files, true, before, err
+	}
+	return files, true, "", errors.Join(err, aerr, fmt.Errorf("%s changed while it was listed; Ctrl+R lists it again", dir))
+}
+
+// listDirAs is listDir of the directory real of src, shown as dir: its entries' paths are
+// dir's, and ".." is dir's parent (real is where dir led when it was resolved: see
+// realDirSource).
+func listDirAs(src Source, real, dir string, spec sortSpec) (files []file, listed bool, err error) {
+	files, err = src.List(real)
+	if real != dir {
+		for i := range files {
+			files[i].Path = filepath.Join(dir, files[i].Name)
+		}
+	}
 	var note listNote
 	listed = err == nil || len(files) > 0 || errors.As(err, &note)
 	files = sortFiles(files, spec)
@@ -402,6 +454,7 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 	p.files = p.visible(p.all)
 	p.countItems()
 	p.dirID = msg.dirID
+	p.realDir = msg.realDir
 	p.free, p.freeKnown = msg.free, msg.freeKnown
 	p.keepSizes() // Only the folders that are still the ones counted keep their sizes
 	if len(p.selected) > 0 {

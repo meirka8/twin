@@ -845,24 +845,42 @@ func countItems(files []file) string {
 	return fmt.Sprintf("%d items", len(files))
 }
 
-// transferJob is the job that copies or moves items from src into destDir of dst, with the
-// [copy] settings opts, only while destDir is still destID when that is known (the folder
-// the destination pane listed: never one put at its path since): through the copier, or for an importSource the import engine
-// (import.go), which the strip shows as a copy too (see transferRouteFor).
-func transferJob(src Source, items []transferItem, dst Source, destDir string, destID fileID, move bool, opts copyOptions) jobSpec {
+// transferJobTo is the job that copies or moves items from src into destDir of dst, with
+// the [copy] settings opts, only while destDir is still destID when that is known (the
+// folder the destination pane listed: never one put at its path since): through the copier,
+// or for an importSource the import engine (import.go), which the strip shows as a copy too
+// (see transferRouteFor). For an upload, destReal is the real folder the destination pane
+// listed (pane.realDir): it goes only while destDir still leads there (see
+// sftpSource.workFolder), so "" refuses one; its jobs are keyed by that folder.
+func transferJobTo(src Source, items []transferItem, dst Source, destDir string, destID fileID, destReal string, move bool, opts copyOptions) jobSpec {
 	files := make([]file, len(items))
 	srcPaths := make([]string, len(items))
-	paths := make([]string, 0, 2*len(items))
+	dstPaths := make([]string, len(items))
+	keyDir := destDir
+	if destReal != "" && !readsLocal(dst) { // Keyed by the folder it goes to, not by a link to it
+		keyDir = destReal
+	}
 	for i, it := range items {
 		files[i] = it.file
 		srcPaths[i] = it.file.Path
-		paths = append(paths, filepath.Join(destDir, it.dstName()))
+		dstPaths[i] = filepath.Join(keyDir, it.dstName())
 	}
-	local, keys := sourceJobPaths(src, srcPaths)
+	paths, keys := sourceJobPaths(dst, dstPaths) // Local paths, or a remote destination's keys
+	local, srcKeys := sourceJobPaths(src, srcPaths)
 	paths = append(paths, local...)
+	keys = append(keys, srcKeys...)
 	var sources []Source
 	if !readsLocal(src) {
 		sources = []Source{src}
+	}
+	where := destDir
+	if !readsLocal(dst) { // An upload: held open while it runs, and one into a folder at a time
+		sources = append(sources, dst)
+		_, folder := sourceJobPaths(dst, []string{keyDir})
+		keys = append(keys, folder...)
+		if s, ok := dst.(*sftpSource); ok {
+			where = s.where(destDir)
+		}
 	}
 	kind := jobCopy
 	if move {
@@ -870,8 +888,8 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, d
 	}
 	return jobSpec{
 		kind:     kind,
-		title:    fmt.Sprintf("%s %s to %s", transferAction(move), countItems(files), destDir),
-		dest:     destDir,
+		title:    fmt.Sprintf("%s %s to %s", transferAction(move), countItems(files), where),
+		dest:     where, // "host:/dir" for an upload: never taken for a local path (activePaths)
 		paths:    paths,
 		keys:     keys,
 		sources:  sources,
@@ -880,6 +898,16 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, d
 			route, err := transferRouteFor(move, src, dst)
 			if err != nil {
 				return fileOperationMsg{err: err}, err
+			}
+			if route == routeUpload {
+				// No undo: an upload is a copy. See upload.go for what a partial one leaves.
+				s, ok := dst.(*sftpSource)
+				if !ok {
+					err := fmt.Errorf("%s: %w", transferAction(move), errors.ErrUnsupported)
+					return fileOperationMsg{err: err}, err
+				}
+				res, err := uploadBatch(ctx, items, s, destDir, destReal, prog)
+				return fileOperationMsg{err: err, notice: res.notice}, err
 			}
 			if route == routeImport {
 				// No undo: an import is a copy, and copies push nothing.
@@ -895,16 +923,39 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, d
 
 // deleteJob is the job that deletes files, the entries of dir of src, for good.
 func deleteJob(src Source, dir string, files []file) jobSpec {
-	paths := make([]string, 0, len(files))
+	return deleteJobIn(src, dir, "", files)
+}
+
+// deleteJobIn is deleteJob, with listed the real folder a remote dir was listed as
+// (pane.realDir; see sftpSource.workFolder), by which its job is keyed; unused for others.
+func deleteJobIn(src Source, dir, listed string, files []file) jobSpec {
+	all := make([]string, 0, len(files))
+	_, remote := src.(*sftpSource)
 	for _, f := range files {
-		paths = append(paths, f.Path)
+		if remote && listed != "" {
+			all = append(all, filepath.Join(listed, f.Name))
+		} else {
+			all = append(all, f.Path)
+		}
+	}
+	paths, keys := sourceJobPaths(src, all)
+	var sources []Source
+	where := dir
+	if s, ok := src.(*sftpSource); ok { // Held open while it runs
+		sources, where = []Source{src}, s.where(dir)
 	}
 	return jobSpec{
-		kind:  jobDelete,
-		title: fmt.Sprintf("Delete %s in %s", countItems(files), dir),
-		dest:  dir,
-		paths: paths,
+		kind:    jobDelete,
+		title:   fmt.Sprintf("Delete %s in %s", countItems(files), where),
+		dest:    where,
+		paths:   paths,
+		keys:    keys,
+		sources: sources,
 		work: func(ctx context.Context, prog progress) (result, error) {
+			if s, ok := src.(*sftpSource); ok {
+				msg := s.deleteFiles(ctx, dir, listed, files, prog)
+				return msg, msg.err
+			}
 			msg := deleteFiles(ctx, src, dir, files, prog)
 			return msg, msg.err
 		},

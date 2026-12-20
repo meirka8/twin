@@ -116,7 +116,7 @@ type fileConflict struct {
 
 // overwrite is the conflict as an item of the batch whose destination may be replaced.
 func (c fileConflict) overwrite() transferItem {
-	return transferItem{file: c.Source, replace: true, dstID: c.DestinationID}
+	return transferItem{file: c.Source, replace: true, dstID: c.DestinationID, existing: c.Existing}
 }
 
 // terminalEnv is what Twin reads from its environment about the terminal, once, at start.
@@ -292,8 +292,9 @@ type model struct {
 	remoteSaves remoteSaves
 	dialSeq     int
 	// planning are the sources that are not local of the copies being planned
-	// (planTransferCmd), one entry per plan, so that their connections stay open until the
-	// plan is in (see holdsSource). Copied before a change: model copies share it.
+	// (planTransferInto: source and destination) and of the folders being made on a server
+	// (createFolderCmd), one entry each, so that their connections stay open until the
+	// result is in (see holdsSource). Copied before a change: model copies share it.
 	planning []Source
 }
 
