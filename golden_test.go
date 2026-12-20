@@ -396,6 +396,22 @@ func TestGolden(t *testing.T) {
 			m.favorites = []string{"/home/user", projects, "/home/user/Downloads"}
 			return m
 		}},
+		// The drive picker (Alt+F1, Alt+F2) in place of the pane it is for: the drives by disk,
+		// the ssh hosts; the narrow one drops the columns, the tiny one keeps from panicking.
+		{name: "drives", width: 100, height: 26, keys: []tea.Msg{altF1, press(tea.KeyDown)}, setup: drivePickerFixture},
+		{name: "drives_right", width: 80, height: 24, keys: []tea.Msg{altF2, press(tea.KeyEnd)}, setup: drivePickerFixture},
+		{name: "drives_narrow", width: 50, height: 20, keys: []tea.Msg{altF1}, setup: drivePickerFixture},
+		{name: "drives_tiny_20x5", width: 20, height: 5, keys: []tea.Msg{altF1}, setup: drivePickerFixture},
+		{name: "drives_ascii", width: 80, height: 24, keys: []tea.Msg{altF1, key('p')}, setup: func(t *testing.T, m model) model {
+			m.env.asciiOnly = true
+			return drivePickerFixture(t, m)
+		}},
+		{name: "drives_no_lsblk", width: 80, height: 16, keys: []tea.Msg{altF1}, setup: func(t *testing.T, m model) model {
+			fakeMounts(t, "/run/media/user/USB", "/mnt/backup")
+			(&fakeDrives{missing: map[string]bool{"lsblk": true}}).install(t)
+			pickerHome(t, "")
+			return m
+		}},
 		{name: "error_log", width: 80, height: 24, setup: func(t *testing.T, m model) model {
 			m = cursorTo(t, m, "locked")
 			m = send(t, m, press(tea.KeyEnter)) // Cannot be listed: an error
@@ -898,4 +914,11 @@ func TestGoldenFolderBranchesANSI(t *testing.T) {
 	m := withBranches(t, goldenModel(t, 80, 12, branchesFS(), "/code", "/elsewhere"))
 	m = cursorTo(t, m, "twin")
 	golden.RequireEqual(t, m.render()+"\n")
+}
+
+// drivePickerFixture lists lsblkNew's drives and two ssh hosts, one with every setting.
+func drivePickerFixture(t *testing.T, m model) model {
+	(&fakeDrives{lsblk: []string{lsblkNew}}).install(t)
+	pickerHome(t, "Host web\n  HostName web.example.org\n  User deploy\n  Port 2222\nHost nas\n")
+	return m
 }

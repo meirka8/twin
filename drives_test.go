@@ -731,7 +731,7 @@ func TestDriveCommands(t *testing.T) {
 	v, _ := pick(t, before, "/dev/sdd1")
 	f := &fakeDrives{lsblk: []string{before, stickJSON("u1", "/run/media/me/A")}, mountOut: "Mounted /dev/sdd1 at /run/media/me/A\n"}
 	f.install(t)
-	if msg := mountDriveCmd(v)().(driveMountedMsg); msg.err != nil || msg.mountPoint != "/run/media/me/A" || msg.dev != "/dev/sdd1" {
+	if msg := mountDriveCmd(v, noPane)().(driveMountedMsg); msg.err != nil || msg.mountPoint != "/run/media/me/A" || msg.dev != "/dev/sdd1" {
 		t.Fatalf("mount: %+v", msg)
 	}
 

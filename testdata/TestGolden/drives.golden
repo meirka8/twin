@@ -1,0 +1,26 @@
+╭────────────────────────────────────────────────╮┌─ /home/user/backup ────────────────────────────┐
+│ Drives                                         ││ ..                                             │
+│ nvme0n1  Samsung SSD 970  477G  nvme  ⌂ system ││ 2025                         -   2d drwxr-xr-x │
+│   ⌂ EFI         512M  vfat   /boot/efi         ││ notes.txt                   10   2d -rw-r--r-- │
+│ > ⌂ root         93G  ext4   /                 ││                                                │
+│   ⌂ home        372G  ext4   /home             ││                                                │
+│ sda  WDC  1.8T  sata  ⌂ system                 ││                                                │
+│     data        1.7T  ext4   /data             ││                                                │
+│ sdb  Cruzer  30G  usb  ⏏ removable             ││                                                │
+│   ⏏ STICK        15G  vfat   …n/media/me/STICK ││                                                │
+│   ⏏ My Files     15G  exfat  not mounted       ││                                                │
+│ SSH hosts                                      ││                                                │
+│   web  deploy@web.example.org:2222             ││                                                │
+│   nas                                          ││                                                │
+│                                                ││                                                │
+│ [Enter] Go  [u] Unmount  [p] Power off         ││                                                │
+│ [r] Reread  [Esc] Close  ⏏ removable  ⌂ system ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+│                                                ││                                                │
+╰────────────────────────────────────────────────╯└────────────────────────────────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help     2Menu     3View     4Edit     5Copy     6Move     7MkDir    8Trash    9Palette  10Quit

@@ -1,0 +1,24 @@
+┌─ /home/user/projects ────────────────┐╭──────────────────────────────────────╮
+│ ..                                   ││ Drives                               │
+│ docs                          -   2d ││ nvme0n1  Samsung SSD 970  477G  nvm… │
+│ locked                        -   2d ││   ⌂ EFI         512M  /boot/efi      │
+│ src                           -   2d ││   ⌂ root         93G  /              │
+│ go.mod                       15   2d ││   ⌂ home        372G  /home          │
+│ notes.txt                   153   2d ││ sda  WDC  1.8T  sata  ⌂ system       │
+│ Привет мир.md                 7   2d ││     data        1.7T  /data          │
+│ שלום עולם.txt                 6   2d ││ sdb  Cruzer  30G  usb  ⏏ removable   │
+│ 日本語のファイル.txt          8   2d ││   ⏏ STICK        15G  …edia/me/STICK │
+│ 🎉 party plan.md              5   2d ││   ⏏ My Files     15G  not mounted    │
+│                                      ││ SSH hosts                            │
+│                                      ││   web  deploy@web.example.org:2222   │
+│                                      ││ > nas                                │
+│                                      ││                                      │
+│                                      ││ [Enter] Connect  [r] Reread          │
+│                                      ││ [Esc] Close  ⏏ removable  ⌂ system   │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 9 items ─┘╰──────────────────────────────────────╯
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

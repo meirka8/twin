@@ -1,0 +1,24 @@
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│ Drives                               ││ ..                                   │
+│ nvme0n1  Samsung SSD 970  477G  nvm… ││ 2025                          -   2d │
+│ > # EFI         512M  /boot/efi      ││ notes.txt                    10   2d │
+│   # root         93G  /              ││                                      │
+│   # home        372G  /home          ││                                      │
+│ sda  WDC  1.8T  sata  # system       ││                                      │
+│     data        1.7T  /data          ││                                      │
+│ sdb  Cruzer  30G  usb  ^ removable   ││                                      │
+│   ^ STICK        15G  …edia/me/STICK ││                                      │
+│   ^ My Files     15G  not mounted    ││                                      │
+│ SSH hosts                            ││                                      │
+│   web  deploy@web.example.org:2222   ││                                      │
+│   nas                                ││                                      │
+│                                      ││                                      │
+│ power off /dev/nvme0n1: it holds a   ││                                      │
+│ system mount (/, /home, swap or your ││                                      │
+│ home)                                ││                                      │
+│ [Enter] Go  [u] Unmount              ││                                      │
+│ [p] Power off  [r] Reread            ││                                      │
+│ [Esc] Close  ^ removable  # system   ││                                      │
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

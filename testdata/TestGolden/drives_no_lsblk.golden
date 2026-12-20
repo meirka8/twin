@@ -1,0 +1,16 @@
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│ Mounted drives                       ││ ..                                   │
+│   lsblk is not installed: only the   ││ 2025                          -   2d │
+│   mounted drives are listed          ││ notes.txt                    10   2d │
+│ > /mnt/backup                        ││                                      │
+│   /run/media/user/USB                ││                                      │
+│ SSH hosts                            ││                                      │
+│   No hosts in ~/.ssh/config          ││                                      │
+│                                      ││                                      │
+│ [Enter] Go  [u] Unmount  [r] Reread  ││                                      │
+│ [Esc] Close                          ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit
