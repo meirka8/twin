@@ -1111,7 +1111,9 @@ Enter on a file opens it with the program of the first `[[open]]` rule that matc
 detached: Twin does not wait for it. If it fails within a second, the error log says so, and for
 `xdg-open` it explains the exit code: 2 is "not there", 3 is "no program to open it with (add an
 [[open]] rule)", 4 is "the program that opens it failed". A program that fails later is not
-noticed. A rule with `terminal = true` runs in Twin's terminal instead, like the editor.
+noticed. A rule with `terminal = true` runs in Twin's terminal instead, like the editor. A zip
+or a tar is entered rather than opened, unless a rule matches it by name: see
+[Archives](#archives).
 
 F4 and Alt+E edit the file under the cursor with `$VISUAL`, else `$EDITOR`, else `vi`. The editor
 runs in Twin's terminal; Twin is suspended meanwhile, and when the editor exits Twin comes back
@@ -1131,6 +1133,40 @@ pane's directory, puts the cursor on it and opens the editor. It never replaces 
 that is taken, also by a broken symlink or by a file that appears while the prompt is open, is
 refused. There is no Alt alias, because some terminals (the Linux console) do not send Shift+F4.
 Bind it with `new_file = ["..."]` in `[keys]`, or use the command palette.
+
+### Archives
+
+Enter on a zip or a tar (`.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, `.tar.zst` and the
+like) enters it: the pane shows its files and folders as it shows a folder, and the header
+reads `name.zip:/folder/inside`. "..", Esc or Backspace at its top go back to the folder the
+archive is in, with the cursor on it. A zip or tar inside it is entered the same way, and left
+to the outer archive; at most four archives deep.
+
+- What Enter enters. A file named as a zip or a tar, whose content is one; a compressed file
+  (`.gz`, `.bz2`, `.xz`, `.zst`) with a tar inside; or a file with no such name whose content
+  is a plain zip or tar. A `.jar` and the documents that are zips inside (`.docx`, `.odt`,
+  `.epub`) open with their program, and so do a single compressed file (`notes.txt.gz`) and,
+  for now, a 7-Zip archive. Inside an archive, a file is entered by its name alone. An
+  `[[open]]` rule whose `match` names the file and that has no `mime` opens it instead (a rule
+  with a `mime` does not), and `[archives] enter = false` turns entering off.
+- Reading. Twin reads the archive's list of files once, in a job: a compressed tar is unpacked
+  whole for it, which the job strip shows and Alt+J can pause or cancel. The pane is not
+  watched; Ctrl+R looks at the archive and reads it again if it changed, staying in the folder
+  you are in. A file of an archive that changed since it was read is refused until then.
+- What you can do. Archives are read-only: view (F3), quick view, info, and copy out (F5) into
+  a local folder. Move, delete, rename, edit and the rest are refused. A copy out never writes
+  outside the folder you copy into: a file's mode keeps only its permission bits (no setuid),
+  devices and FIFOs are skipped, symlinks are made as they are stored, and a file that unpacks
+  to another size than the archive says, or fails its checksum, is not put in place.
+- Odd entries. A name with a `..` part or a NUL byte is left out, a name that starts with `/`
+  is read from the archive's top, the last of two entries with one name is the one listed (as
+  tar extracts them), and a folder wins over a file of its name. The archive's top says what
+  it left out, in the error log. A hard link of a tar lists as a copy of the file it links to.
+  Encrypted zip entries, zip methods other than store, deflate, bzip2, zstd and xz, and sparse
+  tar files are listed but cannot be read.
+- An archive inside an archive is copied to an unnamed temporary file (in `$XDG_RUNTIME_DIR`,
+  else the temporary folder), at most 1 GiB, which goes when you leave it and Twin no longer
+  holds it.
 
 ### Shell
 
@@ -1772,6 +1808,9 @@ program = "/usr/bin/fish"        # Ctrl+O and the command line run fish rather t
 split = "auto"                   # Ctrl+O and F4 open a tmux or zellij pane when Twin is in one
 pause = false                    # Come back from a command at once, without "Press Enter"
 
+[archives]
+enter = true                     # Enter on a zip or a tar browses it as a folder
+
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
 
@@ -1860,6 +1899,8 @@ verify = false                   # Read each copied file back and compare its sh
   run the shell or the editor in a new pane of the tmux or zellij Twin runs in, and in Twin's
   terminal when there is none. Any other value is an error. See
   [Splits in tmux and zellij](#splits-in-tmux-and-zellij).
+- `[archives] enter` is `true` (the default) or `false`. `false` makes Enter open a zip or a
+  tar with its program, as any other file, rather than enter it. See [Archives](#archives).
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
@@ -2137,11 +2178,13 @@ if it moved in the list. A listing that arrives after the pane went elsewhere is
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 
 - The trash panes are not watched: after a change from outside, press Ctrl+R.
+- In a compressed tar, each file copied out or viewed is unpacked from the start of the
+  archive, so copying many files out of a big `.tar.gz` takes long.
 - The time taken of a job in the jobs panel includes the time it was paused.
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
   from the rest of it, and may refuse a btrfs subvolume as another filesystem.
-- The config file sets the keys, the theme, the view, the panes, the previews, the jobs and the copy options so far.
+- The config file sets the keys, the theme, the view, the panes, the previews, the archives, the jobs and the copy options so far.
 - A pane's directory history is not saved; only the visit counts behind Recent are.
 - A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
   starts from `[panes]`.

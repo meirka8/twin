@@ -75,6 +75,7 @@ const (
 	jobScan    // Compares two trees, for Synchronize Directories
 	jobSync    // Runs a plan of Synchronize Directories: copies both ways, trashes
 	jobPack    // Makes a new archive (pack.go)
+	jobIndex   // Reads an archive's index, to enter it (archive_source.go)
 )
 
 func (k jobKind) String() string {
@@ -101,6 +102,8 @@ func (k jobKind) String() string {
 		return "sync"
 	case jobPack:
 		return "pack"
+	case jobIndex:
+		return "read"
 	default:
 		return "delete"
 	}
@@ -308,7 +311,11 @@ func (jm *jobManager) run(j *job) tea.Msg {
 		jm.mu.Unlock()
 		jm.notify()
 		err := fmt.Errorf("%s cancelled before it started; nothing was changed", j.title)
-		return jobDoneMsg{id: j.id, res: j.skipped(err)}
+		res := j.skipped(err)
+		jm.mu.Lock()
+		j.release()
+		jm.mu.Unlock()
+		return jobDoneMsg{id: j.id, res: res}
 	}
 	j.started = true
 	j.startedAt = jm.clock.now()
@@ -319,10 +326,18 @@ func (jm *jobManager) run(j *job) tea.Msg {
 	jm.mu.Lock()
 	j.errLines = errorLines(err)
 	jm.end(j, endState(err))
+	j.release()
 	jm.mu.Unlock()
 	close(j.done)
 	jm.notify()
 	return jobDoneMsg{id: j.id, res: res}
+}
+
+// release lets go of what the job's functions hold (an archive's index, its copy of a
+// member), which a finished job kept in the list would keep alive. Called with mu held,
+// once the job's command is done with them.
+func (j *job) release() {
+	j.work, j.skipped, j.morePaths = nil, nil, nil
 }
 
 // endState is the state of a job whose work returned err: by what the work says, not by

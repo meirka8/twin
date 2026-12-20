@@ -37,7 +37,7 @@ type packed struct {
 }
 
 // readArchive reads the archive at path, of format f, by name.
-func readArchive(t *testing.T, path string, f packFormat) map[string]packed {
+func readPacked(t *testing.T, path string, f packFormat) map[string]packed {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -178,7 +178,7 @@ func TestPackEveryFormat(t *testing.T) {
 			if tmp := packTemps(t, dest); len(tmp) != 0 {
 				t.Errorf("temporary files left: %v", tmp)
 			}
-			got := readArchive(t, filepath.Join(dest, name), f)
+			got := readPacked(t, filepath.Join(dest, name), f)
 			want := map[string]packed{
 				"d/":            {kind: tar.TypeDir},
 				"d/a":           {kind: tar.TypeReg, data: "alpha", mode: 0o640},
@@ -401,7 +401,7 @@ func TestPackSkipsWhatItCannotHold(t *testing.T) {
 	if left != wantLeft {
 		t.Errorf("left %d, want %d", left, wantLeft)
 	}
-	got := readArchive(t, filepath.Join(dest, "out.tar"), packTar)
+	got := readPacked(t, filepath.Join(dest, "out.tar"), packTar)
 	if got["d/a"].data != "ok" {
 		t.Errorf("entries %v", got)
 	}
@@ -424,7 +424,7 @@ func TestPackIntoItself(t *testing.T) {
 		if !made || err != nil {
 			t.Fatalf("%v: made %v, err %v", f, made, err)
 		}
-		for n := range readArchive(t, filepath.Join(d, name), f) {
+		for n := range readPacked(t, filepath.Join(d, name), f) {
 			if strings.Contains(n, ".twin-pack-") || strings.HasPrefix(path.Base(n), "self") {
 				t.Errorf("%v: the archive holds %s", f, n)
 			}
@@ -447,7 +447,7 @@ func TestPackLinkItemIsALink(t *testing.T) {
 	if made, _, err := packHere(t, context.Background(), root, dest, "l.zip", packZip, noProgress{}, "link"); !made || err != nil {
 		t.Fatalf("made %v, err %v", made, err)
 	}
-	got := readArchive(t, filepath.Join(dest, "l.zip"), packZip)
+	got := readPacked(t, filepath.Join(dest, "l.zip"), packZip)
 	if len(got) != 1 || got["link"].kind != tar.TypeSymlink || got["link"].link != "real" {
 		t.Errorf("entries %+v", got)
 	}
@@ -602,7 +602,7 @@ func TestPackDialog(t *testing.T) {
 		t.Fatalf("modal %T, log %q", top(m), logText(m))
 	}
 	archive := filepath.Join(dest, "backup.zip")
-	if got := readArchive(t, archive, packZip); got["a"].data != "data" {
+	if got := readPacked(t, archive, packZip); got["a"].data != "data" {
 		t.Errorf("archive %+v", got)
 	}
 	if m.notice != "Packed "+archive {
@@ -659,7 +659,7 @@ func TestPackSearchResults(t *testing.T) {
 	if len(archives) != 1 || filepath.Base(archives[0]) != filepath.Base(root)+".zip" {
 		t.Fatalf("archives %v", archives)
 	}
-	got := readArchive(t, archives[0], packZip)
+	got := readPacked(t, archives[0], packZip)
 	if len(got) != 2 || got["y.txt"].data != "from a" || got["z.txt"].data != "from b" {
 		t.Errorf("entries %+v", got)
 	}
@@ -786,7 +786,7 @@ func TestPackDeepTree(t *testing.T) {
 	if made, left, err := packHere(t, context.Background(), root, dest, "deep.zip", packZip, noProgress{}, "d"); !made || left != 0 || err != nil {
 		t.Fatalf("made %v, left %d, err %v", made, left, err)
 	}
-	got := readArchive(t, filepath.Join(dest, "deep.zip"), packZip)
+	got := readPacked(t, filepath.Join(dest, "deep.zip"), packZip)
 	if got[strings.Join(parts, "/")+"/f"].data != "bottom" || got["d/g"].data != "top" || len(got) != len(parts)+2 {
 		t.Errorf("%d entries", len(got))
 	}
@@ -840,7 +840,7 @@ func TestPackPauseAndResume(t *testing.T) {
 	if in := jobListed(t, m, j.id); in.state != jobDone {
 		t.Fatalf("at the end: %+v", in)
 	}
-	if got := readArchive(t, filepath.Join(dest, "big.tar.gz"), packTarGz); got["big"].data != data {
+	if got := readPacked(t, filepath.Join(dest, "big.tar.gz"), packTarGz); got["big"].data != data {
 		t.Error("the archive does not hold the file")
 	}
 	if tmp := packTemps(t, dest); len(tmp) != 0 {

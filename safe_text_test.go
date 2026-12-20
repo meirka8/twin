@@ -1,12 +1,14 @@
 package main
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -357,6 +359,39 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	screen("find dialog, typed", odd)
 	odd = send(t, odd, press(tea.KeyEnter))
 	screen("find results header", odd)
+
+	// An archive of hostile member names, itself with a hostile name: its pane at the top
+	// (with the note of what it left out), the header inside a hostile folder of it, every
+	// member's row and status bar, a symlink member's hostile target, its quick view, info
+	// and preview.
+	folder := "in\x1b[2J\u202e"
+	var members []tm
+	for _, name := range hostileNames {
+		members = append(members, tm{name: folder + "/" + name, body: "text\x1b]52;c;aGk=\x07 \x1b[2J"})
+	}
+	members = append(members, tm{name: folder + "/" + link, typ: tar.TypeSymlink, link: "t\x1b]52;c;cHduZWQ=\x07\u202e\r"},
+		tm{name: "../up\x1b[2J", body: "x"})
+	archive := "arch\x1b]0;pwned\x07\u202e.tar"
+	writeArchive(t, dst, archive, tarBytes(t, uncompressed, members...))
+	am := enterArchive(t, newTestModel(t, dst, src), archive)
+	if _, ok := am.leftPane.source.(*archiveSource); !ok {
+		t.Fatalf("archive not entered: %q", logText(am))
+	}
+	screen("archive pane", am)
+	screen("log of the archive's note", send(t, am, alt('l')))
+	am = send(t, cursorTo(t, am, folder), press(tea.KeyEnter))
+	am = send(t, am, tea.WindowSizeMsg{Width: 240, Height: 30})
+	if h := ansi.Strip(am.leftPane.view(&am.styles, am.listing())); !strings.Contains(h, "arch?]0;pwned??.tar:/in?[2J?") {
+		t.Errorf("header without the archive and its folder:\n%s", h)
+	}
+	screen("archive folder of hostile names", am)
+	for _, name := range append(slices.Clone(hostileNames), link) {
+		at := cursorTo(t, am, name)
+		screen("archive member "+name, at)
+		screen("quick view of archive member "+name, send(t, at, ctrlQ))
+		screen("info of archive member "+name, send(t, at, ctrlL))
+		screen("viewer on archive member "+name, send(t, at, press(tea.KeyF3)))
+	}
 }
 
 // Drawing a name safely never changes it: operations act on the real file.

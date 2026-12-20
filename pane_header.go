@@ -477,10 +477,21 @@ func firstLetter(name string) string {
 	return cs[0].text
 }
 
-// breadcrumb is breadcrumb of the pane's path. At the top of search results, only the
-// folder searched is a path whose folders shrink: what was looked for (which may hold a
-// "/") stays whole after it, until the whole is cut at its start.
+// breadcrumb is breadcrumb of the pane's path. In an archive, its name and ":" come first,
+// whole, until the whole is cut at its start. At the top of search results, only the folder
+// searched is a path whose folders shrink: what was looked for (which may hold a "/") stays
+// whole after it, until the whole is cut at its start.
 func (p pane) breadcrumb(home string, width int) (string, bool) {
+	if a, ok := p.source.(*archiveSource); ok { // "x.zip:/in/side": the archive's name stays whole
+		label := safeText(a.name) + ":"
+		if w := ansi.StringWidth(label); width > w {
+			if inner, ok := breadcrumb(p.path, "", width-w); ok {
+				return label + inner, true
+			}
+		}
+		full := label + safeText(p.path)
+		return truncateStart(full, max(width, 0)), ansi.StringWidth(full) <= width
+	}
 	s, ok := p.source.(*searchSource)
 	if !ok || p.path != s.top {
 		return breadcrumb(p.path, home, width)

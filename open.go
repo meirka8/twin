@@ -218,24 +218,31 @@ type fileOpenedMsg struct {
 
 func (msg fileOpenedMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
 
-// openFileMsg asks for the file at path of src to be opened, with the [[open]] rules of
-// the config at the time it arrives.
+// openFileMsg asks for the file f of src, listed in the pane paneID on dir, to be opened,
+// with the [[open]] rules of the config at the time it arrives; or entered, if it is an
+// archive Enter enters (see archive_source.go).
 type openFileMsg struct {
-	src  Source
-	path string
+	paneID int
+	src    Source
+	dir    string
+	f      file
 }
 
 func (msg openFileMsg) apply(m *model) tea.Cmd {
+	if m.cfg.Archives.enterOn() && !openedByName(m.cfg.Open, msg.f.Name) {
+		return enterOrOpenCmd(msg, m.cfg.Open)
+	}
 	if err := localOnly("Open", msg.src); err != nil {
 		return m.reportError(err)
 	}
-	return openWithCmd(msg.src, msg.path, m.cfg.Open)
+	return openWithCmd(msg.src, msg.f.Path, m.cfg.Open)
 }
 
-// openFileCmd opens the file at path of src (Enter on a file), with the program the
-// config's [[open]] rules choose, or else its default application.
-func openFileCmd(src Source, path string) tea.Cmd {
-	return func() tea.Msg { return openFileMsg{src: src, path: path} }
+// openFileCmd opens the file f of src (Enter on a file) that the pane paneID lists on dir,
+// with the program the config's [[open]] rules choose, or else its default application;
+// an archive, it enters.
+func openFileCmd(paneID int, src Source, dir string, f file) tea.Cmd {
+	return func() tea.Msg { return openFileMsg{paneID: paneID, src: src, dir: dir, f: f} }
 }
 
 // openWithCmd opens the file at path of src with the first of rules that matches it, or

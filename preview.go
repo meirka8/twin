@@ -142,7 +142,7 @@ type previewRequest struct {
 // once req.ctx ends, and Close records whether the file was still the one listed, without
 // which the document is not cached.
 func (req previewRequest) open() (io.ReadCloser, error) {
-	rc, err := req.source.Open(req.file.Path)
+	rc, err := openIn(req.ctx, req.source, req.file.Path)
 	if err != nil {
 		return nil, err
 	}

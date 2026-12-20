@@ -532,7 +532,7 @@ func (p pane) handle(msg tea.Msg) (pane, tea.Cmd) {
 					cmd := p.loadDirectoryCmd(p.source, f.Path, "")
 					return p, cmd
 				default:
-					return p, openFileCmd(p.source, f.Path)
+					return p, openFileCmd(p.id, p.source, p.path, f)
 				}
 			}
 		case "esc": // Clears the search, else the filter, else stops a find, else leaves the trash

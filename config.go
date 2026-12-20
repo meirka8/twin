@@ -44,7 +44,19 @@ type config struct {
 	Preview previewConfig `toml:"preview"`
 	// Shell is the [shell] section; see shell.go and cmdline_history.go.
 	Shell shellConfig `toml:"shell"`
+	// Archives is the [archives] section; see archive_source.go.
+	Archives archivesConfig `toml:"archives"`
 }
+
+// archivesConfig is the [archives] section.
+type archivesConfig struct {
+	// Enter: Enter on a zip or a tar enters it, as a folder (unless an [[open]] rule
+	// matches it by name). nil is true.
+	Enter *bool `toml:"enter"`
+}
+
+// enterOn reports whether Enter enters an archive.
+func (c archivesConfig) enterOn() bool { return c.Enter == nil || *c.Enter }
 
 // previewConfig is the [preview] section.
 type previewConfig struct {
