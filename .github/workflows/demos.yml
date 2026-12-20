@@ -1,0 +1,56 @@
+name: Demos
+
+# Renders the README's demo GIFs from demo/*.tape. Run by hand (Actions, Run workflow); the
+# GIFs come back as an artifact, to be committed under docs/demo/.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg zip python3 gifsicle fontconfig unzip ttyd
+          # vhs pinned; it drives ttyd and a headless Chrome (fetched by its Go library)
+          go install github.com/charmbracelet/vhs@v0.10.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Install the Nerd Font
+        run: |
+          mkdir -p ~/.local/share/fonts
+          curl -fsSL -o JetBrainsMono.zip https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.zip
+          unzip -q JetBrainsMono.zip -d ~/.local/share/fonts/JetBrainsMono
+          fc-cache -f
+          fc-list | grep -qi "JetBrainsMono Nerd Font"
+      - name: Render
+        run: |
+          mkdir -p docs/demo && rm -f docs/demo/*.gif
+          for tape in demo/*.tape; do
+            vhs --quiet "$tape"
+          done
+      - name: Shrink and check sizes
+        run: |
+          for gif in docs/demo/*.gif; do
+            gifsicle -O3 --lossy=80 --colors 128 "$gif" -o "$gif.tmp" && mv "$gif.tmp" "$gif"
+          done
+          ls -l docs/demo
+          total=0
+          for gif in docs/demo/*.gif; do
+            size=$(stat -c %s "$gif")
+            if [ "$size" -gt 1572864 ]; then echo "$gif is $size bytes, over 1.5 MiB"; exit 1; fi
+            total=$((total + size))
+          done
+          if [ "$total" -gt 6291456 ]; then echo "total $total bytes, over 6 MiB"; exit 1; fi
+      - uses: actions/upload-artifact@v5
+        with:
+          name: demo-gifs
+          path: docs/demo/*.gif
+          if-no-files-found: error

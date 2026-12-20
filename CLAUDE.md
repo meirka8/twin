@@ -1236,6 +1236,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 
 ## Releasing
 
+Demos: `demo/*.tape` (vhs) and `demo/setup.sh`, which builds `twin-fm` and a fixture tree in a temp dir with `HOME` and `XDG_*` there. The Demos workflow (`workflow_dispatch` only, `.github/workflows/demos.yml`) renders them to `docs/demo/*.gif` and uploads them as an artifact; commit them by hand. `TestDemoSizes` holds each GIF to 1.5 MiB and all to 6 MiB.
+
 Every phase ends with a semver tag on `main` (`v0.2.0` for Phase 1, and so on); fixes in
 between get patch tags. Only the user tags and pushes.
 
