@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	if path := os.Getenv(muxReportEnv); path != "" { // Re-executed in a tmux pane
 		os.Exit(reportMux(path))
 	}
+	if os.Getenv(fakeSSHEnv) == "1" { // Re-executed as ssh by an SFTP test (sftp_fake_test.go)
+		os.Exit(fakeSSH())
+	}
 	// Markdown renders in this process: the tests' frames never wait for a child. One test
 	// runs the real child (TestMarkdownChild).
 	renderMarkdownFunc = renderInProcess

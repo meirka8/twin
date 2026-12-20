@@ -256,6 +256,7 @@ action as in the last column.
 | | | Select the files shown with the extension of the file under the cursor | `select_extension` |
 | | | Select the entries shown whose names the other pane has too | `select_same` |
 | `Shift+F2` | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
+| | | Show a remote folder over SFTP in the active pane: type [user@]host[:port][/path]; ssh does the login (your ~/.ssh/config, agent and keys), and asks in the terminal when it needs to. Files there can be viewed and copied out; Esc at / comes back | `sftp_connect` |
 | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
 | | `F2` | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
 | `Ctrl+O` | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
@@ -1765,6 +1766,57 @@ View and Edit act only if the result's folder is still the folder it was found i
 is unchanged; otherwise they say so and you search again. Viewing a result that is a symlink is
 refused (Enter goes to it).
 
+### SFTP
+
+The palette's **SFTP Connect**, or Enter on a host of the drive picker (Alt+F1, Alt+F2: the
+hosts of your `~/.ssh/config`, connected by the name written there), shows a remote folder in
+the pane. Type
+`[user@]host[:port][/path]`: `box`, `me@box:2222/srv/www`, `box:/srv` or `box:docs` (relative
+to your remote home), an address in brackets (`[::1]:22/tmp`). Without a path the pane opens
+on your remote home. The header shows the host before the path, the remote home as `~`
+(`box:~/docs`), and the free space when the server reports it. Esc, Backspace or `..` at `/`
+come back to the local folder the pane was on.
+
+Twin speaks SFTP through your `ssh` program (`[ssh] program`), never with a login of its own:
+ssh reads your `~/.ssh/config`, your agent and keys, and `known_hosts`, so a host alias, a
+`ProxyJump` or a `User` there work as in a terminal. It runs ssh with `BatchMode=yes`, so ssh
+never prompts while Twin draws the screen. When it needs to ask (a password, a passphrase, a
+host key it does not know or that changed, a security key), Twin asks `Log in in the terminal?`;
+`y` runs ssh in the terminal (Twin is suspended, as for the editor), where OpenSSH asks you
+itself and then stays in the background as a control master, and the pane connects through it.
+
+On a remote pane you can browse, view files (F3, quick view; text and hex, as for a file that is
+not local, and a remote document is never cached) and copy files and folders out to a local pane
+(F5): symlinks are copied as links, and a file is copied only if it reads to the size the server
+listed. Moving, deleting, renaming, new folders, copying into the server, editing, opening with
+a program, the user menu, the shell and the command line refuse a remote pane for now. Copy Path
+copies the remote path as text.
+
+Connections:
+
+- Panes and tabs on one host share one connection; it is closed once no pane, tab or job uses
+  it. Connections to one host share one login: ssh's `ControlMaster`, with its sockets in a
+  folder of this Twin's own, `$XDG_RUNTIME_DIR/twin/ssh/PID`. `$XDG_RUNTIME_DIR` is used only
+  when it is an absolute folder of yours that no one else may enter (mode `0700`, as systemd
+  makes `/run/user/UID`), holding only letters, digits and `/._-`, and short enough for a
+  socket's name (the whole folder at most 49 bytes); else the folder is `twin-UID/ssh/PID` in
+  `$TMPDIR` or `/tmp`. Each level Twin makes is `0700`, and one that is not yours or is open
+  to others is refused. When Twin quits, it closes every connection, asks each master to exit
+  (`ssh -O exit`) and removes the folder.
+- When the connection fails (a timeout, a lost link), the pane keeps the listing it showed,
+  with the error, until Ctrl+R or moving in the pane connects again.
+- A server that sends nothing for 30 seconds while Twin waits for an answer is disconnected,
+  and so is one whose link dies (ssh's `ServerAliveInterval=15`, `ServerAliveCountMax=2`), or
+  one too slow to answer at all (a request other than a read in 2 minutes, a read at less than
+  16 KiB/s); a listing may take 2 minutes in all. Cancelling a copy or leaving a preview ends a
+  read under way at once, closing the connection if the server is in the middle of it. The pane then says so; Ctrl+R (or moving in the pane)
+  connects again. When connecting again needs a login (the background master ended), Twin asks
+  `Log in in the terminal?` as at the first connect.
+- The server is not trusted: entries whose names are not names (empty, `.`, `..`, with a `/`)
+  and second entries of one name are left out and counted, a listing stops after 64 MiB from the
+  server or 200,000 entries, and the copy out checks every name, size and link (see
+  [Copy and Move](#copy-and-move)).
+
 ### Sync panes and Open in other
 
 Alt+I opens the active pane's directory in the other pane. Alt+O opens the directory under the
@@ -1810,6 +1862,9 @@ pause = false                    # Come back from a command at once, without "Pr
 
 [archives]
 enter = true                     # Enter on a zip or a tar browses it as a folder
+
+[ssh]
+program = "/usr/bin/ssh"         # The ssh client of SFTP panes
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -1901,6 +1956,9 @@ verify = false                   # Read each copied file back and compare its sh
   [Splits in tmux and zellij](#splits-in-tmux-and-zellij).
 - `[archives] enter` is `true` (the default) or `false`. `false` makes Enter open a zip or a
   tar with its program, as any other file, rather than enter it. See [Archives](#archives).
+- `[ssh] program` is the ssh client of [SFTP](#sftp) panes: an absolute path, or a name looked
+  up in `PATH`; the default is `ssh`. It is one program, without arguments: options go in
+  `~/.ssh/config`. A blank value, a relative path or a name with blanks is an error.
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
@@ -2188,6 +2246,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - A pane's directory history is not saved; only the visit counts behind Recent are.
 - A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
   starts from `[panes]`.
+- SFTP panes are not watched (press Ctrl+R), have no git status or folder sizes, and can only
+  be browsed, viewed and copied out of so far. The checks right before an operation go by the
+  remote path and the size listed: a server has no file identity to compare.
 - `LS_COLORS` entries `ca`, `mh`, `do`, `rs`, `mi` and the like are not used.
 - The owner in the status line is looked up in `/etc/passwd`. Release builds are made with
   `CGO_ENABLED=0` and read nothing else, so a user known only to LDAP, SSSD or NIS shows as the

@@ -142,7 +142,10 @@ type directoryLoadedMsg struct {
 	err       error // Why the directory, or some of its entries, could not be read
 	// complete: the directory listed was read in full, every entry of it. Unlike err, it
 	// is not about the free space or the climb up from a directory that is gone.
-	complete  bool
+	complete bool
+	// keepShown: the directory could not be read for its source's connection (a remote
+	// server that timed out), not for the directory: a reload keeps what it showed.
+	keepShown bool
 	focusPath string
 	sort      sortSpec // The order files are in
 	free      int64    // Bytes free on path's filesystem, if freeKnown
@@ -161,6 +164,11 @@ type directoryLoadedMsg struct {
 // not lost to a navigation that then fails. Every error is reported, installed or not.
 func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 	errs := []error{msg.err}
+	if s, ok := msg.source.(*sftpSource); ok && errors.Is(msg.err, errSSHNeedsTerminal) {
+		// Connecting again needs a login (the control master went): offer it, not an error.
+		m.offerSFTPLogin(msg.paneID, s.conn.target, msg.requested, msg.err)
+		errs = nil
+	}
 	var cmds []tea.Cmd
 	installed := false
 	panes := m.panes()
@@ -258,6 +266,9 @@ func (p pane) listCmd(seq int, src Source, dir, focusPath string, climb bool) te
 		msg := directoryLoadedMsg{paneID: id, seq: seq, source: src, requested: dir, path: dir, focusPath: focusPath, sort: spec}
 		msg.files, msg.listed, msg.err = listDir(src, dir, spec)
 		msg.complete = msg.listed && msg.err == nil
+		if _, remote := src.(*sftpSource); remote && !msg.listed && transportError(msg.err) {
+			msg.keepShown = true
+		}
 		for at := dir; climb && !msg.listed && errors.Is(msg.err, fs.ErrNotExist); {
 			parent, ok := src.Parent(at)
 			if !ok {
@@ -372,6 +383,8 @@ func (p *pane) applyListing(msg directoryLoadedMsg) (installed bool, deselected 
 		p.viewportY = 0
 		p.filter.Reset() // A filter is for the directory it was typed in, as in mc
 		p.filter.Blur()  // Its modal closes; see closeStaleFilters
+	case !msg.listed && msg.keepShown: // The connection failed, not the folder: the listing stands
+		return false, 0, false
 	case !msg.listed:
 		p.selectionLost = p.selectionLost || len(p.selected) > 0
 		p.selected = make(map[string]fileID)

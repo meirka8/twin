@@ -77,6 +77,7 @@ func defaultActions() []action {
 		{name: "select_extension", title: "Select by Extension", help: "Select the files shown with the extension of the file under the cursor", group: groupFiles, enabled: onFile, needs: "a file under the cursor", run: (*model).selectByExtension},
 		{name: "select_same", title: "Select Same as Other Pane", help: "Select the entries shown whose names the other pane has too", group: groupFiles, run: (*model).selectSameAsOther},
 		{name: "compare", title: "Compare", help: "Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered", group: groupFiles, keys: []string{"shift+f2"}, run: (*model).compareDirs},
+		{name: "sftp_connect", title: "SFTP Connect", help: "Show a remote folder over SFTP in the active pane: type [user@]host[:port][/path]; ssh does the login (your ~/.ssh/config, agent and keys), and asks in the terminal when it needs to. Files there can be viewed and copied out; Esc at / comes back", group: groupFiles, run: (*model).openSFTPConnect},
 		{name: "sync_dirs", title: "Synchronize Directories", help: "Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash", group: groupFiles, run: (*model).syncDirs},
 		{name: "user_menu", title: "Menu", help: "User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after", group: groupFiles, keys: []string{"f2"}, run: (*model).openUserMenu},
 		{name: "shell", title: "Shell", help: "Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again", group: groupFiles, keys: []string{"ctrl+o"}, run: (*model).runShell},
@@ -325,6 +326,9 @@ func (m *model) transfer(move bool) tea.Cmd {
 	}
 	note := m.leftOutNote(transferAction(move))
 	p.deselect(files)
+	if !readsLocal(p.source) { // Held open until the plan is in (holdsSource)
+		m.planning = append(slices.Clip(m.planning), p.source)
+	}
 	return tea.Batch(note, planTransferCmd(p.source, files, dst.source, dst.path, dst.dirID, move))
 }
 

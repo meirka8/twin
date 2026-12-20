@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -273,13 +272,15 @@ func (d drivesModal) pageRows(m *model) int {
 	return max(d.listRows(m, width, height), 1)
 }
 
-// errConnectLater is what Enter on a host says until SFTP is wired.
-var errConnectLater = errors.New("connecting to a host (SFTP) comes in a later step")
-
-// connectHost is the hook for Enter on a host of the picker: the command that connects the
-// pane paneID to h, or why not. The SFTP step plugs in here.
-func (m *model) connectHost(int, sshHost) (tea.Cmd, error) {
-	return nil, errConnectLater
+// connectHost is Enter on a host of the picker: the command that connects the pane paneID
+// to h over SFTP, on the remote home, or why not. ssh gets the name as written on the Host
+// line and reads its config for the rest (HostName, User, Port).
+func (m *model) connectHost(paneID int, h sshHost) (tea.Cmd, error) {
+	t := sshTarget{host: h.Name}
+	if err := t.check(); err != nil {
+		return nil, err
+	}
+	return m.connectSFTP(paneID, t, ""), nil
 }
 
 // enter goes to the entry: a mount point, a filesystem to mount first, a host.
