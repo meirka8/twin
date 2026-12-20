@@ -280,6 +280,24 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	}
 	screen("power-off question", drives)
 	screen("drive picker on a host", pickerTo(t, send(t, drives, key('n')), "h"+hostile))
+
+	// The Connect dialog: the config's hosts, a recent target (not one validRemotes keeps,
+	// set by hand), what is pasted and its note, a host on the cursor.
+	connect := send(t, m, alt('s'))
+	connect = send(t, connect, sshHostsMsg{seq: connect.sshSeq, hosts: []sshHost{{Name: hostile, HostName: hostile, User: hostile, Port: hostile}}})
+	connect.remotes = []savedRemote{{Host: hostile, User: hostile, Port: 22, Path: "/srv/" + hostile}}
+	if !strings.Contains(ansi.Strip(connect.render()), "pwned") {
+		t.Fatalf("no hostile host:\n%s", ansi.Strip(connect.render()))
+	}
+	screen("connect dialog", connect)
+	screen("connect dialog on a recent target", send(t, connect, press(tea.KeyDown)))
+	screen("connect dialog on a host", send(t, send(t, connect, press(tea.KeyDown)), press(tea.KeyDown)))
+	screen("connect dialog, pasted", send(t, connect, tea.PasteMsg{Content: hostile + "/srv\x1b[2J"}))
+	pasted := send(t, send(t, connect, tea.PasteMsg{Content: hostile}), press(tea.KeyEnter))
+	if c, ok := top(pasted).(connectModal); !ok || c.note == "" {
+		t.Fatalf("no note on a hostile host: %T", top(pasted))
+	}
+	screen("connect dialog note", pasted)
 	synced := syncKeys(t, m) // Synchronize: the tops in the title, every name in the rows
 	if n := len(syncPlanOf(t, synced).scan.entries); n != len(hostileNames)+1 {
 		t.Fatalf("the plan has %d entries", n)

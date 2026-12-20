@@ -432,21 +432,28 @@ type sftpConnectedMsg struct {
 
 func (msg sftpConnectedMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
-		m.sftp.drop(msg.src)
-		src := msg.src
-		cmds := []tea.Cmd{func() tea.Msg { src.conn.close(); return nil }}
+		release := msg.release(m)
 		if errors.Is(msg.err, errSSHNeedsTerminal) {
-			m.offerSFTPLogin(msg.paneID, src.conn.target, msg.dir, msg.err)
-			return tea.Batch(cmds...)
+			m.offerSFTPLogin(msg.paneID, msg.src.conn.target, msg.dir, msg.err)
+			return release
 		}
-		return tea.Batch(append(cmds, m.reportError(msg.err))...)
+		return tea.Batch(release, m.reportError(msg.err))
 	}
 	m.sftp.adopt(msg.src)
+	remember := m.rememberRemote(msg.src.conn.target, msg.src.home, msg.dir) // The Connect dialog's recent targets
 	p := m.paneOrTab(msg.paneID)
 	if p == nil {
-		return nil // The tab was closed: syncConns closes the connection
+		return remember // The tab was closed: syncConns closes the connection
 	}
-	return p.loadDirectoryCmd(msg.src, msg.dir, "")
+	return tea.Batch(remember, p.loadDirectoryCmd(msg.src, msg.dir, ""))
+}
+
+// release lets go of the source of a failed connection: the registry forgets it, and the
+// command it returns closes it. The Connect dialog shares it (connectReplyMsg).
+func (msg sftpConnectedMsg) release(m *model) tea.Cmd {
+	m.sftp.drop(msg.src)
+	src := msg.src
+	return func() tea.Msg { src.conn.close(); return nil }
 }
 
 // sftpLoginOffer is the question whether to log in to target in the terminal: a
@@ -515,38 +522,31 @@ func remoteDir(home, dir string) string {
 // otherwise one is made in a command (sftpConnectedMsg). When ssh would need to ask
 // something, the result offers connectInTerminal.
 func (m *model) connectSFTP(paneID int, t sshTarget, dir string) tea.Cmd {
+	cmd, _ := m.startSFTP(paneID, t, dir)
+	return cmd
+}
+
+// startSFTP is connectSFTP, saying whether its command makes a new connection (and so
+// ends in a sftpConnectedMsg): not when the connection is shared or an error is reported.
+func (m *model) startSFTP(paneID int, t sshTarget, dir string) (cmd tea.Cmd, connecting bool) {
 	if err := t.check(); err != nil {
-		return m.reportError(err)
+		return m.reportError(err), false
 	}
 	program := m.cfg.SSH.program()
 	if s := m.sftp.find(t, program); s != nil {
 		if p := m.paneOrTab(paneID); p != nil {
-			return p.loadDirectoryCmd(s, remoteDir(s.home, dir), "")
+			return p.loadDirectoryCmd(s, remoteDir(s.home, dir), ""), false
 		}
-		return nil
+		return nil, false
 	}
 	s := m.sftp.newSource(t, program)
 	if s == nil {
-		return m.reportError(fmt.Errorf("SFTP %s: %w", t.label(), errSFTPClosed))
+		return m.reportError(fmt.Errorf("SFTP %s: %w", t.label(), errSFTPClosed)), false
 	}
 	return func() tea.Msg {
 		err := s.connect()
 		return sftpConnectedMsg{paneID: paneID, src: s, dir: remoteDir(s.home, dir), err: err}
-	}
-}
-
-// openSFTPConnect asks for a target to connect the active pane to: the palette's minimal
-// entry, which the connect dialog will replace.
-func (m *model) openSFTPConnect() tea.Cmd {
-	paneID := m.activePane().id
-	m.openModal(newInputModal("SFTP [user@]host[:port][/path]: ", func(m *model, value string) tea.Cmd {
-		t, dir, err := parseSSHTarget(value)
-		if err != nil {
-			return m.reportError(err)
-		}
-		return m.connectSFTP(paneID, t, dir)
-	}))
-	return nil
+	}, true
 }
 
 // holdsSource says whether a pane or tab shows src (or an archive entered from it) or asks

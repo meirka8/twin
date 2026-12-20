@@ -1,0 +1,24 @@
+╭──────────────────────────────────────╮┌─ /home/user/backup ──────────────────┐
+│ Connect over SFTP                    ││ ..                                   │
+│  > we                                ││ 2025                          -   2d │
+│ Enter connects to we, the home       ││ notes.txt                    10   2d │
+│ folder                               ││                                      │
+│                                      ││                                      │
+│ Recent                               ││                                      │
+│   web  /srv/www                      ││                                      │
+│ SSH hosts                            ││                                      │
+│   web  deploy@web.example.org:2222   ││                                      │
+│   westbox  10.0.0.7                  ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│ [Enter] Connect                      ││                                      │
+│ [Ctrl+T] Log in in terminal          ││                                      │
+│ [Tab] Complete  [Esc] Close          ││                                      │
+╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

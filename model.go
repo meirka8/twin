@@ -284,6 +284,13 @@ type model struct {
 	// sftp holds the SFTP connections (ssh_transport.go), shared between the model's copies;
 	// syncConns closes those no pane holds.
 	sftp *sshRegistry
+	// remotes are the recent SFTP targets of the Connect dialog (modal_connect.go), newest
+	// first, as the state file had them at start or last saved.
+	remotes []savedRemote
+	// remoteSaves is this session's changes to them, which every save replays; dialSeq
+	// numbers the connections the dialogs make (dialSFTP).
+	remoteSaves remoteSaves
+	dialSeq     int
 	// planning are the sources that are not local of the copies being planned
 	// (planTransferCmd), one entry per plan, so that their connections stay open until the
 	// plan is in (see holdsSource). Copied before a change: model copies share it.
@@ -317,6 +324,7 @@ func initialModel() model {
 	m.newWatcher = newFSWatcher
 	m.favorites = st.Favorites
 	m.frecency.known = st.Frecency
+	m.remotes = validRemotes(st.Remotes)
 	if m.favorites == nil {
 		m.favorites = getStandardPaths()
 	}
