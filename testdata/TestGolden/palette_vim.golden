@@ -1,0 +1,90 @@
+╭──────────────────────────────────────────────────────────╮┌─ /home/user/backup ──────────────────────────────────────┐
+│  > Type to find an action                                ││ ..                                                       │
+│                                                          ││ 2025                                   -   2d drwxr-xr-x │
+│ Quit                                  Alt+Q F10 Ctrl+C q ││ notes.txt                             10   2d -rw-r--r-- │
+│ Help                                                  F1 ││                                                          │
+│ Switch Pane                                          Tab ││                                                          │
+│ View                                            Alt+V F3 ││                                                          │
+│ Edit                                            Alt+E F4 ││                                                          │
+│ Edit Split                                               ││                                                          │
+│ Copy                                            Alt+C F5 ││                                                          │
+│ Move                                            Alt+M F6 ││                                                          │
+│ Rename                                  Shift+F6 Alt+R r ││                                                          │
+│ Multi-Rename                                      Ctrl+M ││                                                          │
+│ Find                                        Alt+F7 Alt+/ ││                                                          │
+│ MkDir                                           Alt+N F7 ││                                                          │
+│ New File                                        Shift+F4 ││                                                          │
+│ Permissions                                              ││                                                          │
+│ Owner                                                    ││                                                          │
+│ Symlink                                                  ││                                                          │
+│ Relative Symlink                                         ││                                                          │
+│ Hard Link                                                ││                                                          │
+│ Pack                                              Alt+F5 ││                                                          │
+│ Trash                                    Alt+D F8 Delete ││                                                          │
+│ Trash (Ask)                                            d ││                                                          │
+│ Delete                             Shift+F8 Shift+Delete ││                                                          │
+│ Undo                                              Ctrl+Z ││                                                          │
+│ Restore                                            Alt+Z ││                                                          │
+│ Empty Trash                                              ││                                                          │
+│ Copy Path                                          Alt+P ││                                                          │
+│ Select                                          Insert v ││                                                          │
+│ Folder Size                                        Space ││                                                          │
+│ Size All Folders                                         ││                                                          │
+│ Select Group                                           + ││                                                          │
+│ Unselect Group                                         - ││                                                          │
+│ Invert Selection                                       * ││                                                          │
+│ Select by Extension                                      ││                                                          │
+│ Select Same as Other Pane                                ││                                                          │
+│ Compare                                         Shift+F2 ││                                                          │
+│ SFTP Connect                                       Alt+S ││                                                          │
+│ Synchronize Directories                                  ││                                                          │
+│ Menu                                                  F2 ││                                                          │
+│ Shell                                             Ctrl+O ││                                                          │
+│ Shell Split                                              ││                                                          │
+│ Command                                          : Alt+X ││                                                          │
+│ Insert Names                                   Alt+Enter ││                                                          │
+│ Insert Menu                                       Ctrl+X ││                                                          │
+│ Insert Paths                                             ││                                                          │
+│ Insert Folder                                            ││                                                          │
+│ Insert Other Folder                                      ││                                                          │
+│ Command History                                          ││                                                          │
+│ Favorites                                   Alt+F Ctrl+\ ││                                                          │
+│ Left Drives                                       Alt+F1 ││                                                          │
+│ Right Drives                                      Alt+F2 ││                                                          │
+│ Add Fav                                            Alt+A ││                                                          │
+│ Sync Panes                                         Alt+I ││                                                          │
+│ Swap Panes                                               ││                                                          │
+│ Open in Other                                    Alt+O o ││                                                          │
+│ Back                                      Alt+Left Alt+Y ││                                                          │
+│ Forward                                  Alt+Right Alt+U ││                                                          │
+│ Parent                                                 h ││                                                          │
+│ History                                            Alt+H ││                                                          │
+│ New Tab                                           Ctrl+T ││                                                          │
+│ Close Tab                                         Ctrl+W ││                                                          │
+│ Next Tab                               Ctrl+Tab Alt+PgDn ││                                                          │
+│ Previous Tab                     Ctrl+Shift+Tab Alt+PgUp ││                                                          │
+│ Quick View                                        Ctrl+Q ││                                                          │
+│ Info                                              Ctrl+L ││                                                          │
+│ Jobs                                               Alt+J ││                                                          │
+│ Log                                                Alt+L ││                                                          │
+│ Brief/Full                                         Alt+T ││                                                          │
+│ Reread                                            Ctrl+R ││                                                          │
+│ Sort by Name                                     Ctrl+F3 ││                                                          │
+│ Sort by Extension                                Ctrl+F4 ││                                                          │
+│ Sort by Time                                     Ctrl+F5 ││                                                          │
+│ Sort by Size                                     Ctrl+F6 ││                                                          │
+│ Hidden Files                                       Alt+. ││                                                          │
+│ Filter                                            Ctrl+F ││                                                          │
+│ Quick Search                                           / ││                                                          │
+│ Cursor Down                                            j ││                                                          │
+│ Cursor Up                                              k ││                                                          │
+│ First Entry                                            g ││                                                          │
+│ Last Entry                                             G ││                                                          │
+│ Half Page Down                                    Ctrl+D ││                                                          │
+│ Half Page Up                                      Ctrl+U ││                                                          │
+│ Open                                                   l ││                                                          │
+│                                                          ││                                                          │
+│ Quit; asks first while jobs run                          ││                                                          │
+╰──────────────────────────────────────────────────────────╯└──────────────────────────────────────────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14 15:09:26
+1Help       2Menu       3View       4Edit       5Copy       6Move       7MkDir      8Trash      9Palette    10Quit

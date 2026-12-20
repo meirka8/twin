@@ -1,0 +1,24 @@
+┌─ /home/user/projects ────────────────┐┌─ /home/user/backup ──────────────────┐
+│ ..                                   ││ ..                                   │
+│ docs                          -   2d ││ 2025                          -   2d │
+│ locked                        -   2d ││ notes.txt                    10   2d │
+│ src                           -   2d ││                                      │
+│ go.mod                       15   2d ││                                      │
+│ notes.txt                   153   2d ││                                      │
+│ Привет мир.md                 7   2d ││                                      │
+│ שלום עולם.txt                 6   2d ││                                      │
+│ 日本語のファイル.txt          8   2d ││                                      │
+│ 🎉 party plan.md              5   2d ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+│                                      ││                                      │
+└──────────────────────────── 9 items ─┘└──────────────────────────── 2 items ─┘
+ locked | drwxr-xr-x | user | 2026-03-14 15:09:26
+1Help   2Menu   3View   4Edit   5Copy   6Move   7MkDir  8Trash  9Palette10Quit

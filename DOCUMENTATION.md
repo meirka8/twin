@@ -224,89 +224,97 @@ Midnight Commander function key. In a terminal with the Kitty keyboard protocol 
 Alt and Ctrl shortcuts also work while the keyboard is in another layout, such as Hebrew or
 Russian; in other terminals they need a Latin layout.
 
-These are the default keys, the `twin` preset. The columns mc and tc are the keys of the
+These are the default keys, the `twin` preset. The columns mc, tc and vim are the keys of the
 [key presets](#key-presets) of those names where they differ (none: the action is left to the
 palette). The [config file](#configuration) can change them, naming each action as in the last
 column.
 
 <!-- shortcuts: generated from actions.go by `go test -run TestDocumentationShortcutTable -update` -->
-| Key | F-key | mc | tc | Action | Name |
-| --- | --- | --- | --- | --- | --- |
-| `Alt+Q` `Ctrl+C` | `F10` | | | Quit; asks first while jobs run | `quit` |
-| | `F1` | | | Show every key | `help` |
-| `Ctrl+P` | `F9` | | `F9` | Command palette: find any action by name and run it | `palette` |
-| `Tab` | | | | Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back | `switch_pane` |
-| `Alt+V` | `F3` | | | View the file or folder under the cursor | `preview` |
-| `Alt+E` | `F4` | | | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
-| | | | | Edit the file under the cursor in a new tmux or zellij pane; Twin keeps running and rereads the panes as files change | `edit_split` |
-| `Alt+C` | `F5` | | | Copy to the other pane | `copy` |
-| `Alt+M` | `F6` | | | Move to the other pane | `move` |
-| `Shift+F6` `Alt+R` | | | | Rename the entry under the cursor in place; with two or more selected, Multi-Rename | `rename` |
-| `Ctrl+M` | | | | Rename many entries by a pattern ([N] name, [E] extension, [C] counter, find and replace, case), with a table of the new names first; Ctrl+M needs the Kitty keyboard protocol, elsewhere use Rename on two or more selected | `multi_rename` |
-| `Alt+F7` `Alt+/` | | | | Find files by name and content below the active pane's folder; the results are a panel to view, edit, copy out or trash from, and Enter goes to a file | `find` |
-| `Alt+N` | `F7` | | | Create a folder in the active pane | `mkdir` |
-| `Shift+F4` | | | | Create an empty file in the active pane, never over an existing one, and edit it | `new_file` |
-| | | | | Change the permissions of the selection or the entry under the cursor, optionally of everything inside, folders and files apart (not undone) | `chmod` |
-| | | | | Change the owner and group of the selection or the entry under the cursor, optionally of everything inside (not undone) | `chown` |
-| | | | | Make a symlink in the other pane's folder to the entry under the cursor, or to each selected one; never over an existing name | `symlink` |
-| | | | | Make a symlink holding the relative path, in the other pane's folder, to the entry under the cursor or each selected one | `symlink_relative` |
-| | | | | Make a hard link in the other pane's folder to the file under the cursor or each selected one; same filesystem only, never a folder | `hardlink` |
-| `Alt+F5` | | | | Pack the selection or the entry under the cursor into a new archive (zip, tar.gz, tar.zst or tar) in the other pane's folder; never over an existing name | `pack` |
-| `Alt+D` `Delete` | `F8` | | | Move to the trash; asks first for more than 100 items | `trash` |
-| `Shift+F8` `Shift+Delete` | | | | Delete permanently, after asking | `delete_permanently` |
-| `Ctrl+Z` | | | | Undo the last move, rename, trash, new folder or links made, after asking | `undo` |
-| `Alt+Z` | | | | In the trash: put the items back where they were | `restore` |
-| | | | | Delete everything in the trash for good, after asking | `empty_trash` |
-| `Alt+P` | | | | Copy the full path to the clipboard | `copy_path` |
-| `Insert` | | `Insert` `Ctrl+T` | `Insert` `Space` | Select or deselect the entry under the cursor, then move down | `select` |
-| `Space` | | `Space` `Ctrl+Space` | none | Count the size of the folder under the cursor, or count it again | `folder_size` |
-| | | | | Count the size of every folder shown: files once however many hard links they have, symlinks not followed, other filesystems not entered | `size_all` |
-| `+` | | | | Select the files shown that match a pattern like *.go (folders: end it with /) | `select_group` |
-| `-` | | | | Deselect the files shown that match a pattern like *.go (folders: end it with /) | `unselect_group` |
-| `*` | | | | Invert the selection of the files shown; folders keep theirs | `invert_selection` |
-| | | | | Select the files shown with the extension of the file under the cursor | `select_extension` |
-| | | | | Select the entries shown whose names the other pane has too | `select_same` |
-| `Shift+F2` | | | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
-| `Alt+S` | | | `Alt+S` `Ctrl+F` | Show a remote folder over SFTP in the active pane: type [user@]host[:port][/path] or pick a recent target or a host of ~/.ssh/config; ssh does the login (your config, agent and keys), and Ctrl+T logs in in the terminal when it needs to ask. Files there can be viewed, copied both ways, renamed and deleted for good; Esc at / comes back | `sftp_connect` |
-| | | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
-| | `F2` | | | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
-| `Ctrl+O` | | | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
-| | | | | Run your shell in a new tmux or zellij pane, in the active pane's folder; Twin keeps running and rereads the panes as files change | `shell_split` |
-| `:` `Alt+X` | | | | Command line: type a line for your shell and run it in the active pane's folder (a plain cd moves the pane); Ctrl+Up and Ctrl+Down go through the history, Esc keeps the line for later. ":" opens it while the quick search is empty | `command_line` |
-| `Alt+Enter` | | | `Alt+Enter` `Ctrl+Enter` | Type the names of the selected entries, or of the entry under the cursor, at the command line's cursor, quoted for your shell (full paths on the trash and search results); opens the command line | `insert_names` |
-| `Ctrl+X` | | | | On the command line, a menu of what to type at its cursor: p the active pane's folder, P (or Ctrl+P) the other pane's, t the names of the selection, T their full paths, n the name under the cursor; opens the command line | `insert_menu` |
-| | | | `Ctrl+Shift+Enter` | Type the full paths of the selected entries, or of the entry under the cursor, at the command line's cursor, quoted for your shell | `insert_paths` |
-| | | | `Ctrl+P` | Type the active pane's folder at the command line's cursor, quoted for your shell | `insert_dir` |
-| | | | | Type the other pane's folder at the command line's cursor, quoted for your shell | `insert_other_dir` |
-| | | `Alt+H` | | The command line's history, newest first: Enter puts a line on the command line to edit or run | `command_history` |
-| `Alt+F` `Ctrl+\` | | | `Alt+F` `Ctrl+\` `Ctrl+D` | Favorites, drives and the directories visited most | `favorites` |
-| `Alt+F1` | | | | Drive picker for the left pane: go to a drive, mount, unmount or power it off, or pick an ssh host (Alt+F1 may be taken by the desktop: use the palette) | `drives_left` |
-| `Alt+F2` | | | | Drive picker for the right pane, as Left Drives (Alt+F2 may be taken by the desktop: use the palette) | `drives_right` |
-| `Alt+A` | | | | Add a directory to the favorites | `add_favorite` |
-| `Alt+I` | | | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
-| | | `Ctrl+U` | `Ctrl+U` | Swap the two panes, each side's tabs with them; the keyboard stays with the pane it was on | `swap_panes` |
-| `Alt+O` | | | | Open the directory under the cursor in the other pane | `open_in_other` |
-| `Alt+Left` `Alt+Y` | | | | Go back to the directory the active pane was in before | `back` |
-| `Alt+Right` `Alt+U` | | | | Go forward again, after Back | `forward` |
-| | | | `Ctrl+PgUp` | Go to the parent folder, as Enter on ".." does; at the top of the trash, search results, an archive or an SFTP pane, leave it | `parent` |
-| `Alt+H` | | none | `Alt+H` `Alt+Down` | The active pane's directory history, newest first: go to any of them | `history` |
-| `Ctrl+T` | | none | | Open a new tab in the active pane, on its directory | `new_tab` |
-| `Ctrl+W` | | | | Close the active pane's tab and show the next one; the last tab stays | `close_tab` |
-| `Ctrl+Tab` `Alt+PgDn` | | | | Show the active pane's next tab (Ctrl+Tab needs the Kitty keyboard protocol; elsewhere it is Tab) | `next_tab` |
-| `Ctrl+Shift+Tab` `Alt+PgUp` | | | | Show the active pane's previous tab (Ctrl+Shift+Tab needs the Kitty keyboard protocol) | `previous_tab` |
-| `Ctrl+Q` | | | | Show in place of the other pane the start of the file under the cursor, or what a folder holds, as the cursor moves; again to show the pane | `quick_view` |
-| `Ctrl+L` | | | | Show in place of the other pane the details of the entry under the cursor: size, mode, owner, times, filesystem, type; again to show the pane | `info` |
-| `Alt+J` | | | | Jobs panel: progress; pause, resume or cancel a job, read its errors | `jobs` |
-| `Alt+L` | | | | Error log | `error_log` |
-| `Alt+T` | | | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
-| `Ctrl+R` | | | | Read the active pane's directory and its git status again | `reread` |
-| `Ctrl+F3` | | | | Sort the active pane by name; again to reverse | `sort_name` |
-| `Ctrl+F4` | | | | Sort the active pane by extension; again to reverse | `sort_ext` |
-| `Ctrl+F5` | | | | Sort the active pane by modification time, newest first; again to reverse | `sort_time` |
-| `Ctrl+F6` | | | | Sort the active pane by size, biggest first; again to reverse | `sort_size` |
-| `Alt+.` | | | | Show or hide the hidden files (dotfiles) in the active pane | `toggle_hidden` |
-| `Ctrl+F` | | | `Ctrl+S` | Filter the active pane: show only the names that contain the text, or match a pattern like *.go; Esc clears it | `filter` |
-| | | | | Start the quick search: the keys typed next go to it, even those an action has, until Esc, Backspace on an empty search or a move | `quick_search` |
+| Key | F-key | mc | tc | vim | Action | Name |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Alt+Q` `Ctrl+C` | `F10` | | | `Alt+Q` `F10` `Ctrl+C` `q` | Quit; asks first while jobs run | `quit` |
+| | `F1` | | | | Show every key | `help` |
+| `Ctrl+P` | `F9` | | `F9` | | Command palette: find any action by name and run it | `palette` |
+| `Tab` | | | | | Switch the active pane; with Quick View or Info on, move the keyboard to it, to scroll it, and back | `switch_pane` |
+| `Alt+V` | `F3` | | | | View the file or folder under the cursor | `preview` |
+| `Alt+E` | `F4` | | | | Edit the file under the cursor with $VISUAL, else $EDITOR, else vi; both panes are read again after | `edit` |
+| | | | | | Edit the file under the cursor in a new tmux or zellij pane; Twin keeps running and rereads the panes as files change | `edit_split` |
+| `Alt+C` | `F5` | | | | Copy to the other pane | `copy` |
+| `Alt+M` | `F6` | | | | Move to the other pane | `move` |
+| `Shift+F6` `Alt+R` | | | | `Shift+F6` `Alt+R` `r` | Rename the entry under the cursor in place; with two or more selected, Multi-Rename | `rename` |
+| `Ctrl+M` | | | | | Rename many entries by a pattern ([N] name, [E] extension, [C] counter, find and replace, case), with a table of the new names first; Ctrl+M needs the Kitty keyboard protocol, elsewhere use Rename on two or more selected | `multi_rename` |
+| `Alt+F7` `Alt+/` | | | | | Find files by name and content below the active pane's folder; the results are a panel to view, edit, copy out or trash from, and Enter goes to a file | `find` |
+| `Alt+N` | `F7` | | | | Create a folder in the active pane | `mkdir` |
+| `Shift+F4` | | | | | Create an empty file in the active pane, never over an existing one, and edit it | `new_file` |
+| | | | | | Change the permissions of the selection or the entry under the cursor, optionally of everything inside, folders and files apart (not undone) | `chmod` |
+| | | | | | Change the owner and group of the selection or the entry under the cursor, optionally of everything inside (not undone) | `chown` |
+| | | | | | Make a symlink in the other pane's folder to the entry under the cursor, or to each selected one; never over an existing name | `symlink` |
+| | | | | | Make a symlink holding the relative path, in the other pane's folder, to the entry under the cursor or each selected one | `symlink_relative` |
+| | | | | | Make a hard link in the other pane's folder to the file under the cursor or each selected one; same filesystem only, never a folder | `hardlink` |
+| `Alt+F5` | | | | | Pack the selection or the entry under the cursor into a new archive (zip, tar.gz, tar.zst or tar) in the other pane's folder; never over an existing name | `pack` |
+| `Alt+D` `Delete` | `F8` | | | | Move to the trash; asks first for more than 100 items | `trash` |
+| | | | | `d` | Move to the trash after asking, always: vim's d, so that dd asks once (the second d answers nothing) | `trash_ask` |
+| `Shift+F8` `Shift+Delete` | | | | | Delete permanently, after asking | `delete_permanently` |
+| `Ctrl+Z` | | | | | Undo the last move, rename, trash, new folder or links made, after asking | `undo` |
+| `Alt+Z` | | | | | In the trash: put the items back where they were | `restore` |
+| | | | | | Delete everything in the trash for good, after asking | `empty_trash` |
+| `Alt+P` | | | | | Copy the full path to the clipboard | `copy_path` |
+| `Insert` | | `Insert` `Ctrl+T` | `Insert` `Space` | `Insert` `v` | Select or deselect the entry under the cursor, then move down | `select` |
+| `Space` | | `Space` `Ctrl+Space` | none | | Count the size of the folder under the cursor, or count it again | `folder_size` |
+| | | | | | Count the size of every folder shown: files once however many hard links they have, symlinks not followed, other filesystems not entered | `size_all` |
+| `+` | | | | | Select the files shown that match a pattern like *.go (folders: end it with /) | `select_group` |
+| `-` | | | | | Deselect the files shown that match a pattern like *.go (folders: end it with /) | `unselect_group` |
+| `*` | | | | | Invert the selection of the files shown; folders keep theirs | `invert_selection` |
+| | | | | | Select the files shown with the extension of the file under the cursor | `select_extension` |
+| | | | | | Select the entries shown whose names the other pane has too | `select_same` |
+| `Shift+F2` | | | | | Compare the panes: replace both selections with what the other side lacks, the newer of two files and files that differ in size (times within 2 s count as equal); folders are not entered | `compare` |
+| `Alt+S` | | | `Alt+S` `Ctrl+F` | | Show a remote folder over SFTP in the active pane: type [user@]host[:port][/path] or pick a recent target or a host of ~/.ssh/config; ssh does the login (your config, agent and keys), and Ctrl+T logs in in the terminal when it needs to ask. Files there can be viewed, copied both ways, renamed and deleted for good; Esc at / comes back | `sftp_connect` |
+| | | | | | Compare the panes' folders as whole trees (name, size, time; contents on request) and show a plan of what to copy which way, to edit and run; deleting is opt-in and goes to the trash | `sync_dirs` |
+| | `F2` | | | | User menu: run a shell command of the config's [[menu]] entries on the file under the cursor, the selection or the panes' directories; both panes are read again after | `user_menu` |
+| `Ctrl+O` | | | | | Run your shell ([shell] program, else $SHELL) in the active pane's folder; exit it to come back, and both panes are read again | `shell` |
+| | | | | | Run your shell in a new tmux or zellij pane, in the active pane's folder; Twin keeps running and rereads the panes as files change | `shell_split` |
+| `:` `Alt+X` | | | | | Command line: type a line for your shell and run it in the active pane's folder (a plain cd moves the pane); Ctrl+Up and Ctrl+Down go through the history, Esc keeps the line for later. ":" opens it while the quick search is empty | `command_line` |
+| `Alt+Enter` | | | `Alt+Enter` `Ctrl+Enter` | | Type the names of the selected entries, or of the entry under the cursor, at the command line's cursor, quoted for your shell (full paths on the trash and search results); opens the command line | `insert_names` |
+| `Ctrl+X` | | | | | On the command line, a menu of what to type at its cursor: p the active pane's folder, P (or Ctrl+P) the other pane's, t the names of the selection, T their full paths, n the name under the cursor; opens the command line | `insert_menu` |
+| | | | `Ctrl+Shift+Enter` | | Type the full paths of the selected entries, or of the entry under the cursor, at the command line's cursor, quoted for your shell | `insert_paths` |
+| | | | `Ctrl+P` | | Type the active pane's folder at the command line's cursor, quoted for your shell | `insert_dir` |
+| | | | | | Type the other pane's folder at the command line's cursor, quoted for your shell | `insert_other_dir` |
+| | | `Alt+H` | | | The command line's history, newest first: Enter puts a line on the command line to edit or run | `command_history` |
+| `Alt+F` `Ctrl+\` | | | `Alt+F` `Ctrl+\` `Ctrl+D` | | Favorites, drives and the directories visited most | `favorites` |
+| `Alt+F1` | | | | | Drive picker for the left pane: go to a drive, mount, unmount or power it off, or pick an ssh host (Alt+F1 may be taken by the desktop: use the palette) | `drives_left` |
+| `Alt+F2` | | | | | Drive picker for the right pane, as Left Drives (Alt+F2 may be taken by the desktop: use the palette) | `drives_right` |
+| `Alt+A` | | | | | Add a directory to the favorites | `add_favorite` |
+| `Alt+I` | | | | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
+| | | `Ctrl+U` | `Ctrl+U` | | Swap the two panes, each side's tabs with them; the keyboard stays with the pane it was on | `swap_panes` |
+| `Alt+O` | | | | `Alt+O` `o` | Open the directory under the cursor in the other pane | `open_in_other` |
+| `Alt+Left` `Alt+Y` | | | | | Go back to the directory the active pane was in before | `back` |
+| `Alt+Right` `Alt+U` | | | | | Go forward again, after Back | `forward` |
+| | | | `Ctrl+PgUp` | `h` | Go to the parent folder, as Enter on ".." does; at the top of the trash, search results, an archive or an SFTP pane, leave it | `parent` |
+| `Alt+H` | | none | `Alt+H` `Alt+Down` | | The active pane's directory history, newest first: go to any of them | `history` |
+| `Ctrl+T` | | none | | | Open a new tab in the active pane, on its directory | `new_tab` |
+| `Ctrl+W` | | | | | Close the active pane's tab and show the next one; the last tab stays | `close_tab` |
+| `Ctrl+Tab` `Alt+PgDn` | | | | | Show the active pane's next tab (Ctrl+Tab needs the Kitty keyboard protocol; elsewhere it is Tab) | `next_tab` |
+| `Ctrl+Shift+Tab` `Alt+PgUp` | | | | | Show the active pane's previous tab (Ctrl+Shift+Tab needs the Kitty keyboard protocol) | `previous_tab` |
+| `Ctrl+Q` | | | | | Show in place of the other pane the start of the file under the cursor, or what a folder holds, as the cursor moves; again to show the pane | `quick_view` |
+| `Ctrl+L` | | | | | Show in place of the other pane the details of the entry under the cursor: size, mode, owner, times, filesystem, type; again to show the pane | `info` |
+| `Alt+J` | | | | | Jobs panel: progress; pause, resume or cancel a job, read its errors | `jobs` |
+| `Alt+L` | | | | | Error log | `error_log` |
+| `Alt+T` | | | | | Switch the active pane between Full mode (size, age, permissions) and Brief mode (names in columns) | `listing_mode` |
+| `Ctrl+R` | | | | | Read the active pane's directory and its git status again | `reread` |
+| `Ctrl+F3` | | | | | Sort the active pane by name; again to reverse | `sort_name` |
+| `Ctrl+F4` | | | | | Sort the active pane by extension; again to reverse | `sort_ext` |
+| `Ctrl+F5` | | | | | Sort the active pane by modification time, newest first; again to reverse | `sort_time` |
+| `Ctrl+F6` | | | | | Sort the active pane by size, biggest first; again to reverse | `sort_size` |
+| `Alt+.` | | | | | Show or hide the hidden files (dotfiles) in the active pane | `toggle_hidden` |
+| `Ctrl+F` | | | `Ctrl+S` | | Filter the active pane: show only the names that contain the text, or match a pattern like *.go; Esc clears it | `filter` |
+| | | | | `/` | Start the quick search: the keys typed next go to it, even those an action has, until Esc, Backspace on an empty search or a move | `quick_search` |
+| | | | | `j` | Move the cursor down an entry, as Down does | `cursor_down` |
+| | | | | `k` | Move the cursor up an entry, as Up does | `cursor_up` |
+| | | | | `g` | Move the cursor to the first entry, as Home does | `cursor_top` |
+| | | | | `G` | Move the cursor to the last entry, as End does | `cursor_bottom` |
+| | | | | `Ctrl+D` | Move the cursor down half the entries the pane shows | `half_page_down` |
+| | | | | `Ctrl+U` | Move the cursor up half the entries the pane shows | `half_page_up` |
+| | | | | `l` | Open the entry under the cursor, as Enter does: a folder is entered, a file opened | `open` |
 <!-- end of shortcuts -->
 
 ### Key presets
@@ -315,7 +323,8 @@ column.
 
 ```toml
 [keymap]
-preset = "tc"                    # "twin" (the default), "mc" or "tc"
+preset = "tc"                    # "twin" (the default), "mc", "tc" or "vim"
+type_to_search = true            # Typing starts the quick search (the vim preset: false)
 ```
 
 - `twin` is the keys of the [shortcut table](#shortcuts).
@@ -328,12 +337,30 @@ preset = "tc"                    # "twin" (the default), "mc" or "tc"
   line (the palette keeps F9), Ctrl+Enter types the names there (as Alt+Enter still does) and
   Ctrl+Shift+Enter their paths, Ctrl+PgUp goes up a folder. Total Commander's Alt+Enter
   (properties) is not taken from Insert Names: Info stays on Ctrl+L.
+- `vim` moves with letters: `j` and `k` down and up, `h` up a folder (Parent), `l` opens the
+  entry (as Enter), `g` and `G` the first and the last entry, Ctrl+D and Ctrl+U half a page
+  down and up (Ctrl+U is not Swap Panes here), `/` the quick search. The other letters go only
+  to actions that ask first or can be undone: `d` is Trash (Ask) (`trash_ask`), which always
+  asks before moving to the trash (undone by Ctrl+Z), and holds the question back for a
+  moment, so a reflexive `dd` asks once and its second `d` answers nothing (y answers, once
+  the keys have been still for half a second); F8, Alt+D and Delete still trash without
+  asking. `r` renames, `v` selects, `o` opens the folder in the other pane, and `q` quits at
+  once, as in ranger and lf, asking only while jobs run (Alt+Q, F10 and Ctrl+C still quit). Every action keeps its
+  default keys, and `:` is the command line as in every preset. It also sets
+  `type_to_search = false`: a letter no action has does nothing, so `/` is how a search starts.
+  Inside the search every key that types types, `j`, `d`, Space and Delete too, until Esc,
+  Backspace on the empty search, Enter or a move.
 
 A preset changes only the keys it names; every other key stays as in the twin column. The
 `[keys]` section then applies on top, and its keys win: an action `[keys]` names gets exactly
 the keys it lists, whatever the preset gave it, and loses the preset's. A change of the preset
 applies as soon as the file is saved. A preset Twin does not know is an error that names the
 ones it does, and changes nothing.
+
+`type_to_search` says whether typing a character that no action has starts the
+[quick search](#quick-search). It is `true` in every preset but vim, and setting it applies to
+any preset: `false` in twin makes a pane ignore typed text (and pastes) until Quick Search
+opens the search, `true` in vim brings type-to-search back for the letters vim leaves free.
 
 What the presets leave out:
 
@@ -348,12 +375,20 @@ What the presets leave out:
   pane's in every preset: a preset never takes them.
 - mc's Ctrl+Space is Ctrl+Space only where the terminal sends it as such (most do); Space
   counts a folder anyway.
+- vim's chords and counts: `dd`, `yy`, `gg`, `3j`, `5G` and the like. A key is one action, so
+  `d` alone trashes, `g` alone goes to the top, and digits do nothing. Neither are marks (`m`,
+  `'`), registers, visual mode (`v` selects one entry and moves down; Shift+Up/Down select a
+  range), `n`/`N` for the next match or `:` commands (`:` is Twin's command line for the shell).
 
-Three actions have no key in the twin preset and are in the palette: Swap Panes (`swap_panes`:
+These actions have no key in the twin preset and are in the palette: Swap Panes (`swap_panes`:
 the two sides trade their panes, each with its tabs; the keyboard stays with the pane it was
 on), Parent (`parent`: up a folder, as Enter on `..`, or out of the trash, search results, an
-archive or an SFTP pane at its top) and Quick Search (`quick_search`, see
-[Quick search](#quick-search)).
+archive or an SFTP pane at its top), Quick Search (`quick_search`, see
+[Quick search](#quick-search)) and the moves the vim preset gives letters: Cursor Down and Up
+(`cursor_down`, `cursor_up`), First and Last Entry (`cursor_top`, `cursor_bottom`), Half Page
+Down and Up (`half_page_down`, `half_page_up`) and Open (`open`, as Enter). The arrows, PgUp/PgDn,
+Home/End and Enter do the same and stay the pane's. Trash (Ask) (`trash_ask`, vim's `d`) is
+Trash that always asks first.
 
 ### Command palette
 
@@ -401,7 +436,9 @@ order (`cmg` finds `commands.go`). Backspace deletes the last character of the q
 A key that types and also has an action (`+`, `-`, `*`, or one the config gave an action) runs
 the action only while the quick search is empty. With text in the search it types, so a search
 cannot start with such a character, though a paste can. The search ends when any action runs,
-and when the entry it found leaves the listing or the filter hides it.
+and when the entry it found leaves the listing or the filter hides it. With `[keymap]
+type_to_search = false` (the vim preset's default) typing and pastes start no search at all:
+Quick Search (`/` in vim) does. See [Key presets](#key-presets).
 
 The action Quick Search (`quick_search`, in the palette; bind it a key in `[keys]`) opens the
 search empty, shown as `Search:` in the status bar: from then on every key that types goes to
@@ -1729,7 +1766,11 @@ only what the listing has.
 Tab moves the keyboard to the panel, so that the arrows, PgUp, PgDn, Home and End scroll it;
 Esc or Tab gives it back. While the panel has the keyboard, the status line shows the keys it
 takes (in quick view the [viewer's keys](#previews) that apply to the file shown) and `[Esc]
-Back`. Any other key runs its action on the active pane as usual. Copy and
+Back`. The viewer's letters `h`, `d`, `r` and `w` stay the panel's even where they do not
+apply (in info, or `h` on a file with no hex view): then they do nothing, never the action a
+[key preset](#key-presets) gives them (vim's `h` Parent, `d` Trash (Ask), `r` Rename). Any
+other key runs its action on the active pane as usual, so vim's `j` and `k` move the hidden
+cursor of the active pane (the quick view follows it) rather than scroll. Copy and
 Move still go to the directory of the hidden pane, which the panel's bottom border shows as
 `→ dir`. The hidden pane stays as it was and stays live: it is watched and reloaded, and its
 tabs and selection are kept. If a read hangs on a stuck mount, it holds a background goroutine,
@@ -2016,7 +2057,7 @@ it every two seconds and applies a change right away, without a restart.
 
 ```toml
 [keymap]
-preset = "twin"                  # The keys to start from: "twin", "mc" or "tc"
+preset = "twin"                  # The keys to start from: "twin", "mc", "tc" or "vim"
 
 [keys]
 copy = ["f5", "ctrl+k"]          # Copy on F5 and Ctrl+K, no longer on Alt+C
@@ -2063,8 +2104,9 @@ preserve_owner = false           # Give copies the owner and group of their sour
 verify = false                   # Read each copied file back and compare its sha256
 ```
 
-- `[keymap] preset` is `"twin"` (the default), `"mc"` or `"tc"`: the keys `[keys]` starts
-  from. See [Key presets](#key-presets).
+- `[keymap] preset` is `"twin"` (the default), `"mc"`, `"tc"` or `"vim"`: the keys `[keys]`
+  starts from. `[keymap] type_to_search` (`true`, but `false` in the vim preset) says whether
+  typing in a pane starts the quick search. See [Key presets](#key-presets).
 - Each line of `[keys]` names an action, by its name in the [shortcut table](#shortcuts), and lists the keys
   that run it. They replace the action's default keys (or the preset's), and an empty list leaves it with none.
   An action the file does not name keeps its default keys, except any the file gives to another

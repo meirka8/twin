@@ -21,6 +21,7 @@
 │ Hard Link                                                ││                                                          │
 │ Pack                                              Alt+F5 ││                                                          │
 │ Trash                                    Alt+D F8 Delete ││                                                          │
+│ Trash (Ask)                                              ││                                                          │
 │ Delete                             Shift+F8 Shift+Delete ││                                                          │
 │ Undo                                              Ctrl+Z ││                                                          │
 │ Restore                                            Alt+Z ││                                                          │
@@ -72,7 +73,6 @@
 │ Sort by Extension                                Ctrl+F4 ││                                                          │
 │ Sort by Time                                     Ctrl+F5 ││                                                          │
 │ Sort by Size                                     Ctrl+F6 ││                                                          │
-│ Hidden Files                                       Alt+. ││                                                          │
 │                                                          ││                                                          │
 │ Quit; asks first while jobs run                          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯└──────────────────────────────────────────────── 2 items ─┘

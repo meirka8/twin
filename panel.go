@@ -347,7 +347,9 @@ func panelReadCmd(seq int, k panelKey, f file) tea.Cmd {
 
 // panelKeyPress handles a key while the panel has the keyboard: the keys that scroll it
 // (arrows, PgUp, PgDn, Home, End), Esc, which gives the keyboard back, and in quick view the
-// viewer's keys (viewerKeys) but F4, which stays Edit. Any other key
+// viewer's keys (viewerKeys) but F4, which stays Edit. The viewer's letters (h, d, r, w)
+// stay the panel's where they do not apply (info, a file with no hex view): they do
+// nothing, never the pane action a preset gave them (vim's h, d, r). Any other key
 // runs its action, if it has one, and otherwise does nothing: the other keys of the pane
 // (Enter, Backspace, Left, Right, Shift+Up/Down) and typing are for a pane not in view.
 func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
@@ -372,24 +374,21 @@ func (m *model) panelKeyPress(msg tea.KeyPressMsg) tea.Cmd {
 		pn.scrollY = maxScroll
 	case "h":
 		if pn.mode != panelQuick || !m.panelViewer().hexable() {
-			cmd, _ := m.runKey(msg)
-			return cmd
+			return nil // The panel's key, whatever a preset gives it (vim's h): never a pane action
 		}
 		pn.hex = !pn.hex // syncPanel, after this message, reads it again
 		return nil
 	case "d":
-		return m.togglePanelDiff(msg)
+		return m.togglePanelDiff()
 	case "r":
 		if pn.mode != panelQuick {
-			cmd, _ := m.runKey(msg)
-			return cmd
+			return nil // The panel's key, whatever a preset gives it (vim's h): never a pane action
 		}
 		pn.raw = !pn.raw // syncPanel reads it again
 		return nil
 	case "w":
 		if pn.mode != panelQuick {
-			cmd, _ := m.runKey(msg)
-			return cmd
+			return nil // The panel's key, whatever a preset gives it (vim's h): never a pane action
 		}
 		pn.noWrap, pn.lines = !pn.noWrap, nil // Fitted again; a document laid out for the wrap is read again (sameAs)
 		return nil

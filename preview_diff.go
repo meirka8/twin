@@ -203,14 +203,14 @@ func (p previewModal) toggleDiff(m *model) (modal, tea.Cmd) {
 // togglePanelDiff is `d` while quick view has the keyboard: the diff of each file git
 // reports changed in place of its content, as the cursor moves, or the content again. Other
 // files show their content meanwhile. With no diff to show of the file under the cursor,
-// it says why and stays on the content. In info, d does what it does in the pane. The diff
+// it says why and stays on the content. In info, d does nothing, as no pane action may run
+// from a panel key (a preset can give d to trash_ask). The diff
 // is part of what the panel wants (panelKey.diff, with the status it came from), so a new
 // git status, after git add or a commit, reads it again.
-func (m *model) togglePanelDiff(msg tea.KeyPressMsg) tea.Cmd {
+func (m *model) togglePanelDiff() tea.Cmd {
 	pn := &m.panel
 	if pn.mode != panelQuick {
-		cmd, _ := m.runKey(msg)
-		return cmd
+		return nil // The panel's key, whatever a preset gives it (vim's d): never a trash
 	}
 	p := m.activePane()
 	f, ok := p.cursorFile()

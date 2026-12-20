@@ -997,17 +997,28 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   otherwise. The key bar, the help screen, the palette and the shortcut table in DOCUMENTATION.md are
   generated from the actions. A new command is one line in `defaultActions()` with a run
   method (or `opens(someModal{})` for a dialog), never a key string matched in `Update`;
-  then regenerate the documentation (see Commands). Three actions have no default key:
+  then regenerate the documentation (see Commands). These actions have no default key:
   `swap_panes` (`m.swapPanes`, tabs.go: the sides trade `leftPane`/`rightPane` and `tabs`, the
   keyboard stays with its pane, `relayout`), `parent` (`m.goParent`, pane.go: up as Enter on
   `..`, or `leaveCmd` at a `nestedSource`'s top) and `quick_search` (`m.startSearch`: sets
   `pane.searching`, so `pane.typing()` holds with an empty query and runKey lets typing keys
-  type; `stopSearch` ends it, as `endTyping` does). `m.keyRuns(key, name)` lets a modal close
+  type; `stopSearch` ends it, as `endTyping` does), and the navigation actions the vim preset
+  binds (`cursor_down`, `cursor_up`, `cursor_top`, `cursor_bottom`, `half_page_down`,
+  `half_page_up` through `cursorAction`, `open` through `m.openEntry`; keymaps.go), which move
+  with the pane's own `cursorBy` and `openCursor` (pane.go, what the arrows and Enter call)
+  inside `m.movePane` (selectionLost, followCursor). `keyLabel` writes a character alone as
+  typed (`g`, `G`). `m.keyRuns(key, name)` lets a modal close
   on the key that opened it (never a typing key, which a dialog types), and `m.keyOf(name)` names an action's key in a message.
 - `keymaps.go` — key presets (the header comment has the rules): `[keymap] preset`
   (`keymapConfig`, `name()`, `keys()`, whose error names `presetNames`) picks an entry of
   `presetKeys` (action → keys, written as `[keys]` is): `twin` (none: the defaults), `mc`,
-  `tc`; vim comes in 8.2 as another entry. `config.actions()` runs `applyKeys` twice, the preset
+  `tc`, `vim` (letters for the navigation actions and for actions that ask or undo: d is
+  `trash_ask` (`m.trashAsking`, actions.go: Trash through an armed `confirmModal` always, so
+  `dd` asks once), r, v, o, q). While the side panel has the keyboard, the viewer's letters
+  h, d, r, w that do not apply do nothing (`panelKeyPress`), never the preset's action. `[keymap] type_to_search` (`TypeToSearch *bool`, `typeToSearch()`: nil is true, false
+  for vim) off makes `m.typedOff` drop, in `updateInput`, a typed key or paste no action took
+  while the pane is not `typing()`, so only `quick_search` starts a search; the help's Type
+  line says so (`typingOffHelp`). `config.actions()` runs `applyKeys` twice, the preset
   over `defaultActions()` and then `[keys]` over that, so the user's keys win; `TestPresetsApply`
   checks every preset (no error, no `paneKeys`, quit keeps a key). The shortcut table has a
   column per preset other than twin (`shortcutTable` in docs_test.go).

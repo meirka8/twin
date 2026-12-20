@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -114,6 +115,14 @@ func TestPresetKeys(t *testing.T) {
 		{"tc", "palette", []string{"f9"}},
 		{"tc", "parent", []string{"ctrl+pgup"}},
 		{"twin", "swap_panes", nil},
+		{"vim", "quit", []string{"alt+q", "f10", "ctrl+c", "q"}},
+		{"vim", "cursor_bottom", []string{"G"}},
+		{"vim", "half_page_up", []string{"ctrl+u"}},
+		{"vim", "swap_panes", nil},
+		{"vim", "command_line", []string{":", "alt+x"}},
+		{"vim", "trash", []string{"alt+d", "f8", "delete"}},
+		{"vim", "trash_ask", []string{"d"}},
+		{"vim", "delete_permanently", []string{"shift+f8", "shift+delete"}},
 	}
 	for _, tt := range tests {
 		actions, err := config{Keymap: keymapConfig{Preset: tt.preset}}.actions()
@@ -160,7 +169,7 @@ func TestUnknownPreset(t *testing.T) {
 	if err == nil || actions != nil {
 		t.Fatalf("got %d actions, %v", len(actions), err)
 	}
-	for _, want := range []string{"keymap.preset", `"emacs"`, `"twin", "mc" or "tc"`} {
+	for _, want := range []string{"keymap.preset", `"emacs"`, `"twin", "mc", "tc" or "vim"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q lacks %q", err, want)
 		}
@@ -377,5 +386,294 @@ func TestKeepSearchEndsAnOpenedSearch(t *testing.T) {
 	p.keepSearch(f.Path)
 	if p.typing() {
 		t.Errorf("the search for %s outlived it", f.Name)
+	}
+}
+
+// vimModel is the golden fixture with the vim preset.
+func vimModel(t *testing.T) model {
+	t.Helper()
+	m := goldenModel(t, 80, 12, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	return withPreset("vim")(t, m)
+}
+
+// The vim preset moves with letters and never starts a search with one: j and k, g and G,
+// Ctrl+D and Ctrl+U by half the rows shown, l into a folder and h back out, onto it.
+func TestVimMoves(t *testing.T) {
+	m := vimModel(t)
+	at := func(step string, want int) {
+		t.Helper()
+		if p := m.activePane(); p.cursor != want || p.typing() || len(m.modals) != 0 {
+			t.Fatalf("%s: cursor %d, want %d; typing %v, %d dialogs", step, p.cursor, want, p.typing(), len(m.modals))
+		}
+	}
+	m = send(t, m, key('j'))
+	at("j", 1)
+	m = send(t, send(t, m, key('j')), key('k'))
+	at("jk", 1)
+	m = send(t, m, key('G'))
+	at("G", len(m.activePane().files)-1)
+	m = send(t, m, key('g'))
+	at("g", 0)
+	half := m.activePane().pageSize() / 2
+	if half < 1 || half >= len(m.activePane().files)-1 {
+		t.Fatalf("half a page is %d of %d entries", half, len(m.activePane().files))
+	}
+	m = send(t, m, ctrl('d'))
+	at("Ctrl+D", half)
+	m = send(t, m, ctrl('u'))
+	at("Ctrl+U", 0)
+	m = send(t, m, key('x')) // No action: nothing, no search
+	at("x", 0)
+	m = send(t, m, tea.PasteMsg{Content: "docs"}) // Nor does a paste start one
+	at("paste", 0)
+
+	m = send(t, cursorTo(t, m, "docs"), key('l'))
+	if p := m.activePane(); p.path != "/home/user/projects/docs" {
+		t.Fatalf("l: at %s", p.path)
+	}
+	m = send(t, m, key('h'))
+	if f, _ := m.activePane().cursorFile(); m.activePane().path != "/home/user/projects" || f.Name != "docs" {
+		t.Errorf("h: at %s on %s", m.activePane().path, f.Name)
+	}
+	// The scroll follows the cursor, as the arrows'.
+	m = send(t, m, key('G'))
+	if p := m.activePane(); p.cursor < p.viewportY || p.cursor >= p.viewportY+p.listRows() {
+		t.Errorf("G: cursor %d out of view at %d, %d rows", p.cursor, p.viewportY, p.listRows())
+	}
+}
+
+// "/" opens the search, and inside it the letters, Space and Delete type (Delete edits)
+// rather than run their actions; Esc ends it, and the letters move again.
+func TestVimSearch(t *testing.T) {
+	m := vimModel(t)
+	m = send(t, m, key('/'))
+	m = send(t, send(t, m, key('l')), key('o'))
+	p := m.activePane()
+	if f, _ := p.cursorFile(); p.search.Value() != "lo" || f.Name != "locked" {
+		t.Fatalf("search %q on %s", p.search.Value(), f.Name)
+	}
+	for _, k := range []tea.KeyPressMsg{key('d'), key('q'), key('v'), {Code: tea.KeySpace, Text: " "}, press(tea.KeyDelete)} {
+		m = send(t, m, k)
+	}
+	if p := m.activePane(); !p.typing() || p.search.Value() != "lodqv " || len(p.selected) != 0 || len(m.modals) != 0 || len(m.jobs.list()) != 0 || m.quitting {
+		t.Fatalf("search %q, %d selected, %d dialogs, %d jobs, quitting %v", p.search.Value(), len(p.selected), len(m.modals), len(m.jobs.list()), m.quitting)
+	}
+	m = send(t, m, press(tea.KeyEscape))
+	m = send(t, m, key('g'))
+	if p := m.activePane(); p.typing() || p.cursor != 0 {
+		t.Errorf("after Esc: typing %v, cursor %d", p.typing(), p.cursor)
+	}
+	// A paste goes into an open search.
+	m = send(t, send(t, m, key('/')), tea.PasteMsg{Content: "src"})
+	if p := m.activePane(); p.search.Value() != "src" {
+		t.Errorf("paste: search %q", p.search.Value())
+	}
+}
+
+// In the twin preset a letter still starts the quick search.
+func TestTwinLettersSearch(t *testing.T) {
+	m := goldenModel(t, 80, 12, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	m = send(t, m, key('j'))
+	if p := m.activePane(); p.search.Value() != "j" {
+		t.Errorf("j: search %q", p.search.Value())
+	}
+}
+
+// type_to_search applies to any preset: off in twin, a letter does nothing and + still
+// runs Select Group; on in vim, a letter no action has starts the search, and j moves.
+func TestTypeToSearch(t *testing.T) {
+	off, on := false, true
+	m := goldenModel(t, 80, 12, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	c := m.cfg
+	c.Keymap.TypeToSearch = &off
+	m.cfg = c
+	m = send(t, m, key('n'))
+	if p := m.activePane(); p.typing() || p.cursor != 0 {
+		t.Fatalf("n: typing %v, cursor %d", p.typing(), p.cursor)
+	}
+	if m = send(t, m, key('+')); len(m.modals) != 1 {
+		t.Fatalf("+ opened %d dialogs", len(m.modals))
+	}
+
+	m = vimModel(t)
+	c = m.cfg
+	c.Keymap.TypeToSearch = &on
+	m.cfg = c
+	m = send(t, m, key('j'))
+	m = send(t, m, key('n'))
+	if p := m.activePane(); p.search.Value() != "n" {
+		t.Errorf("search %q, cursor %d", p.search.Value(), p.cursor)
+	}
+
+	for _, tt := range []struct {
+		c    keymapConfig
+		want bool
+	}{{keymapConfig{}, true}, {keymapConfig{Preset: "mc"}, true}, {keymapConfig{Preset: "vim"}, false}, {keymapConfig{Preset: "vim", TypeToSearch: &on}, true}, {keymapConfig{TypeToSearch: &off}, false}} {
+		if got := tt.c.typeToSearch(); got != tt.want {
+			t.Errorf("%+v: %v", tt.c, got)
+		}
+	}
+}
+
+// type_to_search is read from the config file.
+func TestTypeToSearchInTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[keymap]\npreset = \"vim\"\ntype_to_search = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := loadConfig(path)
+	if err != nil || !c.Keymap.typeToSearch() {
+		t.Errorf("type_to_search %v, %v", c.Keymap.TypeToSearch, err)
+	}
+}
+
+// d is trash_ask: it always asks, with an armed question, so a reflexive dd asks once and
+// its second d answers nothing; nor does a y typed at once. y after a still moment trashes,
+// and the trash is undone. F8 still trashes at once.
+func TestVimTrash(t *testing.T) {
+	_, dir, m := trashFixture(t, "a", "b")
+	m = withPreset("vim")(t, m)
+	now := time.Unix(1000, 0)
+	m.keyClock = func() time.Time { return now }
+	m = send(t, send(t, m, key('d')), key('d'))
+	c, ok := top(m).(confirmModal)
+	if !ok || c.prompt != "Move a to the trash?" || len(m.modals) != 1 {
+		t.Fatalf("dd opened %d dialogs, %#v", len(m.modals), top(m))
+	}
+	if m = send(t, m, key('y')); top(m) == nil {
+		t.Fatal("a y at once answered the question")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "a")); err != nil {
+		t.Fatalf("a trashed before the answer: %v", err)
+	}
+	now = now.Add(time.Second)
+	if m = send(t, m, key('y')); top(m) != nil || len(m.errLog) != 0 {
+		t.Fatalf("%T still open, log %+v", top(m), m.errLog)
+	}
+	assertGone(t, filepath.Join(dir, "a"))
+	if got := lastTrashed(m); len(got) != 1 || got[0].originalPath != filepath.Join(dir, "a") {
+		t.Fatalf("no undo of the trash: %+v", got)
+	}
+	// n says no at once, guard or not.
+	now = now.Add(time.Second)
+	if m = send(t, send(t, m, key('d')), key('n')); top(m) != nil {
+		t.Fatalf("n left %T open", top(m))
+	}
+	if m = send(t, m, trashKey); top(m) != nil {
+		t.Fatalf("F8 asked: %T", top(m))
+	}
+	assertGone(t, filepath.Join(dir, "b"))
+
+	if got := trashPrompt([]file{{Name: "a"}, {Name: "b"}}); got != "Move 2 items to the trash?" {
+		t.Errorf("prompt %q", got)
+	}
+}
+
+// r renames, v selects and moves down, o opens the folder in the other pane, q quits.
+func TestVimLetters(t *testing.T) {
+	dir, other := realDir(t, t.TempDir()), realDir(t, t.TempDir())
+	mkdirs(t, dir, "docs", "locked")
+	m := withPreset("vim")(t, newTestModel(t, dir, other))
+	m = cursorTo(t, m, "docs")
+	if m = send(t, m, key('r')); len(m.modals) != 1 {
+		t.Fatalf("r opened %d dialogs", len(m.modals))
+	}
+	if _, ok := top(m).(inputModal); !ok {
+		t.Fatalf("r opened %T", top(m))
+	}
+	m = send(t, m, press(tea.KeyEscape))
+	m = send(t, m, key('o'))
+	if m.inactivePane().path != filepath.Join(dir, "docs") {
+		t.Errorf("o: the other pane is at %s", m.inactivePane().path)
+	}
+	m = send(t, m, key('v'))
+	if f, _ := m.activePane().cursorFile(); len(m.activePane().selected) != 1 || f.Name != "locked" {
+		t.Errorf("v: %d selected, cursor on %s", len(m.activePane().selected), f.Name)
+	}
+	if next, _ := m.Update(key('q')); !next.(model).quitting {
+		t.Error("q did not quit")
+	}
+}
+
+// While the side panel has the keyboard, h, d, r and w are the panel's even where they do
+// not apply (info): they never run what the vim preset gives them. j and k move the pane.
+func TestPanelKeepsItsLetters(t *testing.T) {
+	_, dir, m := trashFixture(t, "a", "b")
+	m = withPreset("vim")(t, m)
+	m = send(t, m, ctrl('l')) // Info
+	m = send(t, m, press(tea.KeyTab))
+	if !m.panel.focused || m.panel.mode != panelInfo {
+		t.Fatalf("panel focused %v, mode %v", m.panel.focused, m.panel.mode)
+	}
+	path := m.activePane().path
+	for _, r := range "hdrw" {
+		m = send(t, m, key(r))
+		if top(m) != nil || m.activePane().path != path || !m.panel.focused {
+			t.Fatalf("%c: %T opened, at %s, focused %v", r, top(m), m.activePane().path, m.panel.focused)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	before := m.activePane().cursor
+	if m = send(t, m, key('j')); m.activePane().cursor != before+1 {
+		t.Errorf("j: cursor %d, was %d", m.activePane().cursor, before)
+	}
+}
+
+// The navigation actions keep the pane's rules: a move to another entry ends a lost
+// selection and a Shift range, g at the top keeps a lost selection, and half a page in Brief
+// mode is half of what the columns show.
+func TestNavigationActionsKeepThePaneRules(t *testing.T) {
+	m := vimModel(t)
+	m.activePane().selectionLost = true
+	if m = send(t, m, key('g')); !m.activePane().selectionLost {
+		t.Error("g at the top ended the lost selection")
+	}
+	if m = send(t, m, key('j')); m.activePane().selectionLost {
+		t.Error("j left the lost selection")
+	}
+	m = send(t, m, press(tea.KeyHome))
+	m = send(t, m, tea.KeyPressMsg{Code: tea.KeyDown, Mod: tea.ModShift})
+	if m.activePane().ranging == rangeNone {
+		t.Fatal("no range")
+	}
+	if m = send(t, m, key('j')); m.activePane().ranging != rangeNone {
+		t.Error("j left the range on")
+	}
+
+	m = goldenModel(t, 100, 8, fixtureHome(), "/home/user/projects", "/home/user/backup")
+	m = withPreset("vim")(t, m)
+	m = send(t, m, alt('t')) // Brief
+	p := m.activePane()
+	if p.mode != listingBrief || p.briefColumns() < 2 {
+		t.Fatalf("mode %v, %d columns", p.mode, p.briefColumns())
+	}
+	half := max(p.pageSize()/2, 1)
+	if m = send(t, m, ctrl('d')); m.activePane().cursor != min(half, len(p.files)-1) {
+		t.Errorf("Ctrl+D in Brief: cursor %d, want %d (page %d)", m.activePane().cursor, half, p.pageSize())
+	}
+}
+
+// open is Enter: on ".." at the top of an archive it leaves it, onto the archive; on a
+// search result it goes to the result in its folder.
+func TestOpenActionNested(t *testing.T) {
+	local, other := t.TempDir(), t.TempDir()
+	writeArchive(t, local, "outer.zip", zipBytes(t, zm{name: "a.txt", body: "a"}))
+	m := withPreset("vim")(t, newTestModel(t, local, other))
+	m = enterArchive(t, m, "outer.zip")
+	if m.leftPane.path != "/" {
+		t.Fatalf("at %q", m.leftPane.path)
+	}
+	m = send(t, cursorTo(t, m, ".."), key('l'))
+	if f, _ := m.leftPane.cursorFile(); !isLocal(m.leftPane.source) || m.leftPane.path != local || f.Name != "outer.zip" {
+		t.Fatalf("l on ..: %T %q on %q", m.leftPane.source, m.leftPane.path, f.Name)
+	}
+
+	root := findTree(t)
+	m = findFor(t, withPreset("vim")(t, newTestModel(t, root, other)), "*.go")
+	m = send(t, resultTo(t, m, "sub/c.go"), key('l'))
+	if f, _ := m.leftPane.cursorFile(); !isLocal(m.leftPane.source) || m.leftPane.path != filepath.Join(root, "sub") || f.Name != "c.go" {
+		t.Errorf("l on a result: %T %q on %q", m.leftPane.source, m.leftPane.path, f.Name)
 	}
 }

@@ -145,6 +145,9 @@ func (m model) updateInput(msg tea.Msg) (model, tea.Cmd) {
 	if m.panel.focused {
 		return m, nil // A paste, while the panel has the keyboard: there is nothing to type in
 	}
+	if m.typedOff(msg) {
+		return m, nil // [keymap] type_to_search is off: only quick_search starts a search
+	}
 	p := m.activePane()
 	*p, cmd = p.update(msg)
 	return m, cmd
