@@ -87,3 +87,54 @@ jobs:
             echo "::error::TestFirstPaint100k did not run (TWIN_PERF_REQUIRED unset, or built with -race)"
             exit 1
           fi
+
+  packages:
+    # The deb and rpm of .goreleaser.yaml: built as a snapshot, so a mistake in nfpms fails here
+    # and not on the tag. Nothing is published.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.20.6
+          args: release --snapshot --clean
+      - name: List the packages
+        run: |
+          for deb in dist/*_amd64.deb dist/*_arm64.deb; do
+            dpkg-deb -I "$deb"
+            dpkg-deb -c "$deb" | tee "$RUNNER_TEMP/deb.list"
+            for path in ./usr/bin/twin-fm ./usr/share/doc/twin-fm/copyright ./usr/share/doc/twin-fm/README.md ./usr/share/doc/twin-fm/DOCUMENTATION.md; do
+              grep -q " $path\$" "$RUNNER_TEMP/deb.list" || { echo "::error::$deb lacks $path"; exit 1; }
+            done
+          done
+          for rpm in dist/*.rpm; do
+            rpm -qlp "$rpm" | tee "$RUNNER_TEMP/rpm.list"
+            grep -qx /usr/share/licenses/twin-fm/LICENSE "$RUNNER_TEMP/rpm.list" || { echo "::error::$rpm lacks the license"; exit 1; }
+          done
+          grep -c -E '\.(deb|rpm)$' dist/checksums.txt
+
+  nix:
+    # The flake builds in the Nix sandbox. If go.mod or go.sum changed, vendorHash in flake.nix is
+    # stale and this fails with the new hash ("got: sha256-...").
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: nix build
+        run: nix build --print-build-logs
+      - name: The command runs
+        run: ./result/bin/twin-fm --version
+      - name: The lock file
+        run: cat flake.lock
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flake.lock
+          path: flake.lock

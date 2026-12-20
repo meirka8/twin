@@ -1225,14 +1225,21 @@ between get patch tags. Only the user tags and pushes.
 4. Watch the Release run (`gh run watch`, or the Actions tab). `.github/workflows/release.yml`
    calls `ci.yml` (so it stays the one definition of the checks), then goreleaser
    (`.goreleaser.yaml`) builds linux/amd64 and linux/arm64 tar.gz archives with checksums and
-   publishes the GitHub release, with notes from the merged PRs. Only the release job has
+   publishes the GitHub release, with notes from the merged PRs. The same run builds the `twin-fm` deb and rpm packages (`nfpms`; programs Twin can use are
+   recommends, never depends; `checksums.txt` covers them). Only the release job has
    `contents: write`.
-5. Check the release page, then download an archive and run `twin-fm --version`: it prints
+5. Check the release page (archives, `.deb`, `.rpm`, checksums), then download an archive and run `twin-fm --version`: it prints
    `twin-fm vX.Y.Z`. A build without the linker flag (`go build`) falls back to
    `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `main.go`).
 
 To try the build without publishing: `goreleaser check` and `goreleaser release --snapshot
 --clean` (or `go run github.com/goreleaser/goreleaser/v2@v2.20.6 ...`), then delete `dist/`.
+The `packages` job of `ci.yml` builds the same snapshot on every push and lists the `.deb` and
+`.rpm` contents; by hand, `dpkg-deb -I/-c dist/*.deb` and `rpm -qlp dist/*.rpm`. The Nix flake
+(`flake.nix`, package `twin-fm`) is built by the `nix` job of `ci.yml`; when `go.mod` or `go.sum`
+changes, that job fails with the new `vendorHash` ("got: sha256-..."), which goes into `flake.nix`.
+Its version is the commit, not the tag.
+
 A tag that failed can be deleted (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`),
 the problem fixed on `main` and the tag made again; never move a tag that has a published
 release, make a patch tag instead.
