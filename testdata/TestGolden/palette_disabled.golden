@@ -3,6 +3,7 @@
 │                                      ││ 2025                          -   2d │
 │ Delete         Shift+F8 Shift+Delete ││ notes.txt                    10   2d │
 │ Hidden Files                   Alt+. ││                                      │
+│ Left Drives                   Alt+F1 ││                                      │
 │ Empty Trash                          ││                                      │
 │ Unselect Group                     - ││                                      │
 │ Select                        Insert ││                                      │
@@ -11,12 +12,11 @@
 │ Command History                      ││                                      │
 │ Insert Other Folder                  ││                                      │
 │ Insert Folder                        ││                                      │
+│ Right Drives                  Alt+F2 ││                                      │
 │ Rename                Shift+F6 Alt+R ││                                      │
 │ Previous Tab Ctrl+Shift+Tab Alt+PgUp ││                                      │
 │ Edit                        Alt+E F4 ││                                      │
 │ Insert Paths                         ││                                      │
-│ Brief/Full                     Alt+T ││                                      │
-│ Next Tab           Ctrl+Tab Alt+PgDn ││                                      │
 │ Delete needs selected files, or a    ││                                      │
 │ file or folder under the cursor.     ││                                      │
 ╰──────────────────────────────────────╯└──────────────────────────── 2 items ─┘

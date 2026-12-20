@@ -222,6 +222,14 @@ type model struct {
 	// until the first listing.
 	driveList driveListing
 	driveSeq  int // Numbers the listings asked for; an older one is dropped
+	// driveDone is the number of the last listing that came back (driveSeq while none is
+	// under way), driveErr what it failed with ("" when it did not): the drive picker's
+	// "reading" and its note (modal_drives.go). driveDoing is what the picker started on
+	// a device and has no result for yet ("mounting"), by device path; a new map on every
+	// change.
+	driveDone  int
+	driveErr   string
+	driveDoing map[string]string
 
 	jobs *jobManager // Copies, moves, deletes and trashes, queued and running; see jobs.go
 	// What the job strip and the jobs panel show (see view_jobs.go): the jobs as Update last

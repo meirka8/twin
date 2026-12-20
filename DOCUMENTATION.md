@@ -6,6 +6,8 @@ pick files in one pane and act on them towards the other. It is Linux-focused.
 ## Requirements
 
 - Linux. Mounted drives are read from `/proc/mounts`, and unmounting runs `umount`.
+- Optional, for the [drive picker](#drive-picker): `lsblk` (util-linux) to list the drives and
+  `udisksctl` (udisks2) to mount, unmount and power them off without root.
 - `xdg-open` to open files with their default application, and an editor to edit them: `$VISUAL`,
   `$EDITOR`, or `vi`.
 - Optional, for previews: `pdftotext` and `pdfinfo` (poppler) for a PDF's text, and `ffprobe`
@@ -265,6 +267,8 @@ action as in the last column.
 | | | Type the other pane's folder at the command line's cursor, quoted for your shell | `insert_other_dir` |
 | | | The command line's history, newest first: Enter puts a line on the command line to edit or run | `command_history` |
 | `Alt+F` `Ctrl+\` | | Favorites, drives and the directories visited most | `favorites` |
+| `Alt+F1` | | Drive picker for the left pane: go to a drive, mount, unmount or power it off, or pick an ssh host (Alt+F1 may be taken by the desktop: use the palette) | `drives_left` |
+| `Alt+F2` | | Drive picker for the right pane, as Left Drives (Alt+F2 may be taken by the desktop: use the palette) | `drives_right` |
 | `Alt+A` | | Add a directory to the favorites | `add_favorite` |
 | `Alt+I` | | Sync panes: open the active pane's directory in the other pane | `sync_panes` |
 | `Alt+O` | | Open the directory under the cursor in the other pane | `open_in_other` |
@@ -1586,6 +1590,35 @@ Alt+A adds the directory under the cursor to the favorites, or the active pane's
 when the cursor is on a file or on `..`; a directory already in the list is not added again.
 Favorites are saved as soon as they change (see [State](#state)). The drive list is read when
 Twin starts, each time the list opens and after each unmount.
+
+### Drive picker
+
+Alt+F1 opens the drive picker for the left pane and Alt+F2 for the right one, as in Midnight
+Commander; the pane becomes the active one and the picker takes its place. Desktops often keep
+Alt+F1 and Alt+F2 for themselves: the palette has both as Left Drives and Right Drives. The
+picker lists the drives `lsblk` finds, grouped by disk (name, model, size, transport), each
+filesystem with its label (or device name), size, type and mount point, or `not mounted`. A
+removable or USB drive is marked `⏏`, a drive with a system mount (`/`, `/boot`, `/home`, swap,
+or the one your home is on) `⌂` (`^` and `#` on a terminal without Unicode). Below them come the
+hosts of `~/.ssh/config`, with their user, host name and port when the config sets them. The
+drives and the hosts are read again each time the picker opens.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓`, `PgUp` `PgDn`, `Home` `End` | Move |
+| `Enter` | On a mounted filesystem: go there. On one that is not mounted: mount it with `udisksctl`, then go there. On a host: connecting comes with SFTP, in a later version |
+| `u` | Unmount the filesystem, without asking |
+| `p` | Power off the filesystem's disk, after a `y`/`n` question that names it; its mounted filesystems are unmounted first |
+| `r` | Read the drives and hosts again |
+| `Esc`, or the key that opened it | Close; the other pane's key moves the picker to that pane |
+
+Twin never unmounts or powers off a system drive, a disk that is not removable or on USB, a disk
+that shares a filesystem with another one (btrfs, RAID or LVM spanning disks), or a drive a job
+is working on: the picker says why under the list instead (for a job, in the status bar). Before acting, Twin lists the drives
+again and refuses a device that is no longer the one listed. When polkit does not let
+`udisksctl` act without a password, Twin asks whether to run the command in the terminal, where
+polkit can ask for it. Without `lsblk` the picker lists the drives mounted under `/media`, `/mnt`
+and `/run/media` instead, which Enter opens and `u` unmounts.
 
 ### Find files
 

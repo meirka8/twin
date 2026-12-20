@@ -144,8 +144,9 @@ type programExitedMsg struct {
 	focus  string // A path, or "" for where the cursor is
 	// shown: a failing exit status goes to the log without a toast: it was shown already
 	// (the user menu's pause) or is the status of whatever the user typed last (Shell).
-	shown bool
-	note  string // Shown when Twin returns, if no error is (see runOptions.note)
+	shown  bool
+	note   string // Shown when Twin returns, if no error is (see runOptions.note)
+	relist bool   // Read the drives again (see runOptions.relist)
 }
 
 func (msg programExitedMsg) apply(m *model) tea.Cmd {
@@ -159,6 +160,9 @@ func (msg programExitedMsg) apply(m *model) tea.Cmd {
 	}
 	if msg.note != "" { // An error toast, if any, hides it
 		cmds = append(cmds, m.notify(msg.note))
+	}
+	if msg.relist { // udisksctl ran (or did not start): what it changed shows
+		cmds = append(cmds, m.drivesChanged())
 	}
 	if msg.ran {
 		for _, p := range m.panes() {
@@ -195,6 +199,9 @@ type runOptions struct {
 	// passDir also gives the program dirFile as its fd 3, for the command line's check
 	// that the folder it changes to is still that one (cmdArgv).
 	passDir bool
+	// relist reads the drives again when Twin is back: the program was udisksctl, run in
+	// the terminal for polkit to ask (offerDriveTerminal).
+	relist bool
 }
 
 // runWith is runInTerminal with opts.
@@ -214,7 +221,7 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 	// run here inherits. That is Bubble Tea's to fix, not something a program can use.
 	if c.Err != nil { // Not found: nothing to suspend Twin for
 		closeDir(opts.dirFile)
-		return programExitedMsg{err: fmt.Errorf("%s: %w", what, c.Err), paneID: paneID}
+		return programExitedMsg{err: fmt.Errorf("%s: %w", what, c.Err), paneID: paneID, relist: opts.relist}
 	}
 	return execProcess(c, func(err error) tea.Msg {
 		closeDir(opts.dirFile) // The program has run: the folder is not needed any more
@@ -224,7 +231,7 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 		case err != nil:
 			err = fmt.Errorf("%s: %s: %w", what, argv[0], err)
 		}
-		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus, shown: opts.shown, note: opts.note}
+		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus, shown: opts.shown, note: opts.note, relist: opts.relist}
 	})()
 }
 

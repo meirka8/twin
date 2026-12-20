@@ -244,6 +244,36 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	m.favorites = []string{base, filepath.Join(src, hostileNames[0])}
 	m.drives = []string{"/run/media/user/" + hostileNames[2]}
 	screen("favorites", send(t, m, alt('f')))
+
+	// The drive picker: a disk's model and transport, a label, a type, a mount point, the
+	// ssh hosts, its note and the power-off question.
+	evil := `\u001b]0;pwned\u0007\u202e\u001b[2J`
+	stick := strings.NewReplacer(`"label":"A"`, `"label":"A`+evil+`"`, `"model":"Stick"`, `"model":"Stick`+evil+`"`,
+		`"fstype":"vfat"`, `"fstype":"v`+evil+`"`, `"tran":"usb"`, `"tran":"usb`+evil+`"`).Replace(stickJSON("u1", "/run/media/me/"+evil))
+	(&fakeDrives{lsblk: []string{stick}}).install(t)
+	sshHome(t, nil)
+	drives := send(t, m, altF1)
+	hostile := "x\x1b]0;pwned\x07\u202e\x1b[2J"
+	drives = send(t, drives, sshHostsMsg{seq: drives.sshSeq, hosts: []sshHost{{Name: hostile, HostName: hostile, User: hostile, Port: hostile}}})
+	if !strings.Contains(ansi.Strip(drives.render()), "pwned") {
+		t.Fatalf("no hostile label:\n%s", ansi.Strip(drives.render()))
+	}
+	screen("drive picker", drives)
+	if wide := send(t, drives, tea.WindowSizeMsg{Width: 240, Height: 30}); !strings.Contains(ansi.Strip(wide.render()), "/run/media/me/?]0;pwned") {
+		t.Errorf("the mount point is not shown whole:\n%s", ansi.Strip(wide.render()))
+	} else {
+		screen("drive picker, wide", wide)
+	}
+	noted := picker(t, drives)
+	noted.note = hostile
+	drives.modals = []modal{noted}
+	screen("drive picker note", drives)
+	drives = send(t, pickerTo(t, drives, "v/dev/sdd1"), key('p'))
+	if _, ok := top(drives).(confirmModal); !ok {
+		t.Fatalf("no power-off question: %T, %q", top(drives), picker(t, drives).note)
+	}
+	screen("power-off question", drives)
+	screen("drive picker on a host", pickerTo(t, send(t, drives, key('n')), "h"+hostile))
 	synced := syncKeys(t, m) // Synchronize: the tops in the title, every name in the rows
 	if n := len(syncPlanOf(t, synced).scan.entries); n != len(hostileNames)+1 {
 		t.Fatalf("the plan has %d entries", n)

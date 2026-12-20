@@ -1,0 +1,20 @@
+╭───────────────────────╮┌─ /home/user/backup ───┐
+│ Drives                ││ ..                    │
+│ nvme0n1  Samsung SSD… ││ 2025                - │
+│ > ⌂ EFI     /boot/efi ││ notes.txt          10 │
+│   ⌂ root    /         ││                       │
+│   ⌂ home    /home     ││                       │
+│ sda  WDC  1.8T  sata… ││                       │
+│     data    /data     ││                       │
+│ sdb  Cruzer  30G  us… ││                       │
+│   ⏏ STICK   …me/STICK ││                       │
+│                       ││                       │
+│ [Enter] Go            ││                       │
+│ [u] Unmount           ││                       │
+│ [p] Power off         ││                       │
+│ [r] Reread            ││                       │
+│ [Esc] Close           ││                       │
+│ ⏏ removable  ⌂ system ││                       │
+╰───────────────────────╯└───────────── 2 items ─┘
+ .. | parent directory | drwxr-xr-x | 2026-03-14…
+1Help2Menu3View4Edit5Copy6Move7MkDi8Tras9Pale10Qui

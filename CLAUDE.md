@@ -695,7 +695,25 @@ responsibility rather than by feature:
   first and stops at the first failure. Results: `drivesListedMsg` (`m.driveList`, numbered by `m.driveSeq`),
   `driveMountedMsg`, `driveUnmountedMsg`, `drivePoweredOffMsg`, which reload the panes on the
   mounts (`panesOnMounts`). The favorites' unmount (`unmountDriveCmd`) uses udisksctl for a
-  filesystem lsblk lists and `umount` otherwise, or when polkit refuses.
+  filesystem lsblk lists and `umount` otherwise, or when polkit refuses. `driveMountedMsg.paneID`
+  is the pane that asked (`mountDriveCmd(v, paneID)`), which goes to the mount point.
+- `modal_drives.go` — the drive picker (`drives_left` Alt+F1, `drives_right` Alt+F2; the header
+  comment has the rules): `drivesModal`, a `paneView` the size of the pane's box (`pickerBox`),
+  opened by `m.openDrives(side)`, which first makes that side active (`activate`) since a dialog
+  is drawn in the active pane's place, and reads the drives, `/proc/mounts` and the ssh hosts
+  again (`rereadPicker`). `pickerSections` groups the listing by disk (then the mounted drives
+  without lsblk, then `m.sshHosts`); `pickerEntries` are what the cursor moves over, kept by
+  `pickEntry.key` across listings. Enter goes (`goTo`) or mounts (`mountDriveCmd` with the
+  pane's id; `driveMountedMsg.apply` calls `m.mountedGo`, which moves the pane and closes its picker
+  only while that picker is open, else says "Mounted at …"); `u`
+  unmounts with no question; `p` asks through an armed `confirmModal`. `checkDrive` on the
+  listing shown gives the refusals as the picker's `note`. `m.driveDoing` (device → "mounting…")
+  is what the picker started, cleared by the results (`driveFinished`); `m.driveDone` /
+  `m.driveErr` say a listing is under way or failed. `offerDriveTerminal` turns polkit's
+  refusal (`driveTerminalArgv`) into a question to run udisksctl through `runInTerminal`, over the
+  picker when it is on top, else `openBelow`; it runs with `runOptions.relist`, and
+  `programExitedMsg.relist` reads the drives again. Enter on a host calls `m.connectHost(paneID, host)`, the hook for SFTP
+  (`errConnectLater` until then). `driveGlyphs` has the Unicode and ASCII marks.
 - `mount.go` — `mountOf` returns a `mountKey`: the mount ID from `STATX_MNT_ID` (Linux 5.8),
   else `st_dev`, which cannot tell a bind mount of the same filesystem. Tests replace the
   `mountOf` variable to make a directory look like a mount point.
@@ -927,6 +945,10 @@ responsibility rather than by feature:
   switch, so a stale one is ignored.
 - A dialog that arrives asynchronously (from a command result) and that a key can answer for
   good embeds `keyGuard` and is opened with `m.openBelow`.
+  The exception is a result's question about the dialog on top, which may go over it with
+  `m.openModal` after `arm` (the drive picker's "run it in the terminal?"): below the picker it
+  would stay hidden until the picker closed, and the picker types no text, so only stray keys
+  could reach it, which the armed guard holds back.
 - Keys are `tea.KeyPressMsg`. Commands are actions; a modal or the pane matches
   `msg.String()` against Bubble Tea's key names (`"enter"`, `"alt+c"`); a key that types
   something has `msg.Text` set (any script; `String()` then returns the text, and `"space"`

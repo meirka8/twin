@@ -786,10 +786,12 @@ func (msg drivesListedMsg) apply(m *model) tea.Cmd {
 	if msg.seq != m.driveSeq {
 		return nil
 	}
+	m.driveDone = msg.seq
 	if msg.err != nil {
+		m.driveErr = msg.err.Error()
 		return m.reportError(msg.err)
 	}
-	m.driveList = msg.list
+	m.driveList, m.driveErr = msg.list, ""
 	return nil
 }
 
@@ -803,22 +805,31 @@ func (m *model) listDrivesCmd() tea.Cmd {
 	}
 }
 
-// driveMountedMsg is a filesystem mounted: dev at mountPoint. Going there is the UI's choice.
+// driveMountedMsg is a filesystem mounted: dev at mountPoint, for the pane paneID (noPane
+// for none), which goes there.
 type driveMountedMsg struct {
 	dev, mountPoint string
+	paneID          int
 	err             error
 }
 
-// apply reports a failure, and reads the drives again either way.
+// apply moves the pane that asked to the mount point (closing its picker), or reports the
+// failure and offers to run a refused udisksctl in the terminal; it reads the drives again
+// either way.
 func (msg driveMountedMsg) apply(m *model) tea.Cmd {
-	return tea.Batch(m.reportError(msg.err), m.drivesChanged())
+	m.driveFinished(msg.dev)
+	if msg.err != nil {
+		return tea.Batch(m.reportError(msg.err), m.offerDriveTerminal(msg.err), m.drivesChanged())
+	}
+	return tea.Batch(m.mountedGo(msg.paneID, msg.mountPoint), m.drivesChanged())
 }
 
-// mountDriveCmd mounts v, the filesystem as the user chose it from a listing.
-func mountDriveCmd(v driveInfo) tea.Cmd {
+// mountDriveCmd mounts v, the filesystem as the user chose it from a listing, for the pane
+// paneID (noPane for none).
+func mountDriveCmd(v driveInfo, paneID int) tea.Cmd {
 	return func() tea.Msg {
 		at, err := mountDrive(context.Background(), v)
-		return driveMountedMsg{dev: v.path, mountPoint: at, err: err}
+		return driveMountedMsg{dev: v.path, mountPoint: at, paneID: paneID, err: err}
 	}
 }
 
@@ -870,7 +881,8 @@ type driveUnmountedMsg struct {
 // apply reports a failure, reloads the panes that were on the mount points and reads the
 // drives again.
 func (msg driveUnmountedMsg) apply(m *model) tea.Cmd {
-	cmds := []tea.Cmd{m.reportError(msg.listErr), m.reportError(msg.err), m.drivesChanged()}
+	m.driveFinished(append([]string{msg.dev}, msg.mounts...)...)
+	cmds := []tea.Cmd{m.reportError(msg.listErr), m.reportError(msg.err), m.offerDriveTerminal(msg.err), m.drivesChanged()}
 	if msg.err == nil {
 		cmds = append(cmds, m.reloadPanesOn(msg.mounts))
 	}
@@ -980,9 +992,10 @@ type drivePoweredOffMsg struct {
 // apply reports how it went, reloads the panes that were on what was unmounted and reads
 // the drives again.
 func (msg drivePoweredOffMsg) apply(m *model) tea.Cmd {
+	m.driveFinished(msg.disk)
 	cmds := []tea.Cmd{m.drivesChanged(), m.reloadPanesOn(msg.unmounted)}
 	if msg.err != nil {
-		cmds = append(cmds, m.reportError(msg.err))
+		cmds = append(cmds, m.reportError(msg.err), m.offerDriveTerminal(msg.err))
 	} else {
 		cmds = append(cmds, m.notify(fmt.Sprintf("%s is powered off: it can be unplugged", msg.disk)))
 	}
