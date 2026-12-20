@@ -1,4 +1,4 @@
-module twin
+module github.com/meirka8/twin
 
 go 1.26.0
 

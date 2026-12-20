@@ -12,7 +12,7 @@ audio and video details and archive listings. See "Previews" in the documentatio
 
 The command line (`:` or Alt+X) runs a line of your shell in the active pane's folder, with
 history, path completion and Alt+Enter or Ctrl+X to type names into it. Ctrl+O drops to your
-shell and back. `eval "$(twin --shell-init bash)"` (also zsh and fish) gives a `tw` function
+shell and back. `eval "$(twin-fm --shell-init bash)"` (also zsh and fish) gives a `tw` function
 that leaves your shell in the folder Twin ended in, and inside tmux or zellij the shell and the
 editor can open in a new pane. See "Command line" in the documentation.
 
@@ -22,6 +22,16 @@ drive picker that mounts, unmounts and powers off drives through `udisksctl`, an
 of `~/.ssh/config`; Alt+S connects a pane to a server over SFTP through your own `ssh`, where you
 can browse, view, copy both ways, make folders, rename and delete. See "Archives", "Pack",
 "Drive picker" and "SFTP" in the documentation.
+
+## Install
+
+Download an archive from the [releases page](https://github.com/meirka8/twin/releases) and put
+`twin-fm` on your `PATH`. The command is `twin-fm`, because Debian ships an unrelated `twin`;
+the config and state folders are still `twin/`.
+
+`go install github.com/meirka8/twin@latest` also works, but Go names the binary after the last
+element of the module path, so it installs `twin`; rename it
+to `twin-fm`, or build from a checkout with `go build -o twin-fm .`.
 
 ## Running the Application
 
@@ -34,8 +44,8 @@ go run .
 Or build it first:
 
 ```bash
-go build .
-./twin
+go build -o twin-fm .
+./twin-fm
 ```
 
 ## Development
@@ -57,3 +67,7 @@ works:
 ```bash
 TWIN_XDEV_DIR=/dev/shm go test ./...
 ```
+
+## License
+
+[MIT](LICENSE).

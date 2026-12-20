@@ -30,3 +30,9 @@ func TestVersionString(t *testing.T) {
 		})
 	}
 }
+
+func TestVersionLine(t *testing.T) {
+	if got := versionLine("v1.0.0", nil); got != "twin-fm v1.0.0" {
+		t.Errorf("got %q", got)
+	}
+}

@@ -8,7 +8,7 @@ Twin Manager: a minimalistic two-pane TUI file manager written in Go, built with
 [Bubble Tea v2](https://github.com/charmbracelet/bubbletea) (MVU framework),
 [Lipgloss v2](https://github.com/charmbracelet/lipgloss) (styling) and `textinput` from
 [Bubbles v2](https://github.com/charmbracelet/bubbles), imported as `charm.land/.../v2`.
-Linux-focused (drive detection reads `/proc/mounts`, drives are listed with `lsblk` and mounted, unmounted and powered off with `udisksctl`, `umount` as the fallback; see `drives.go`).
+The command is `twin-fm` (Debian ships an unrelated `twin`); the product is still Twin and the config and state folders stay `twin/`. The module is `github.com/meirka8/twin` and the licence MIT (`LICENSE`). Linux-focused (drive detection reads `/proc/mounts`, drives are listed with `lsblk` and mounted, unmounted and powered off with `udisksctl`, `umount` as the fallback; see `drives.go`).
 
 ## Commands
 
@@ -17,7 +17,7 @@ build/run the package (`.`), not an individual file.
 
 ```bash
 go run .              # run the app
-go build .            # build the ./twin binary
+go build -o twin-fm .  # build the ./twin-fm binary (a plain go build gives ./twin, the module's last element)
 go vet ./...          # static checks
 gofmt -l .            # check formatting
 golangci-lint run     # standard linters, configured in .golangci.yml
@@ -1218,8 +1218,8 @@ between get patch tags. Only the user tags and pushes.
    (`.goreleaser.yaml`) builds linux/amd64 and linux/arm64 tar.gz archives with checksums and
    publishes the GitHub release, with notes from the merged PRs. Only the release job has
    `contents: write`.
-5. Check the release page, then download an archive and run `twin --version`: it prints
-   `twin vX.Y.Z`. A build without the linker flag (`go build`) falls back to
+5. Check the release page, then download an archive and run `twin-fm --version`: it prints
+   `twin-fm vX.Y.Z`. A build without the linker flag (`go build`) falls back to
    `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `main.go`).
 
 To try the build without publishing: `goreleaser check` and `goreleaser release --snapshot
