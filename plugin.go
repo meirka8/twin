@@ -320,6 +320,9 @@ type pluginRun struct {
 
 // runPlugin runs e on the panes, as a job: see the top of the file.
 func (m *model) runPlugin(e pluginEntry) tea.Cmd {
+	if cmd, held := m.pluginHeld(); held { // A plugin just moved what it would act on
+		return cmd
+	}
 	what := "Plugin " + e.label()
 	p, other := m.activePane(), m.inactivePane()
 	if !pluginApplies(e, p) {

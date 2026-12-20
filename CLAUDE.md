@@ -621,7 +621,10 @@ responsibility rather than by feature:
   pane's `loadSeq` and `stillOn`, when it lands). A focus, select or goto that applies sets
   `m.pluginMoved` (by `keyClock`); for `pluginMoveGuard` (0.5 s) `action.do` refuses the
   `pluginGuarded` actions (copy, move, trash, trash_ask, delete_permanently, rename,
-  multi_rename, pack) with "press again" (`pluginJustMoved`). After a
+  multi_rename, pack, user_menu, chmod, chown, and every `plugin.*`: `isPluginGuarded`) with
+  "press again" (`pluginJustMoved`, `pluginHeldNotice`), and the places that choose the work
+  check again through `m.pluginHeld` (`openUserMenu`, `runMenuEntry`, `runPlugin`,
+  `chmodTargets`, `chownTargets`). After a
   terminal plugin `m.startMoves` asks for the gotos, then lists the other shown panes in one command,
   `pluginRelistedMsg`, whose `apply` installs the listings and then does the focus and select and
   the notice. `pane.namedEntry` (exact name among `files`: twice, hidden, missing), `focusNamed`,
@@ -1276,7 +1279,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   inside a command (`get`; `invalidate` is safe in `Update`), and `parseGitStatus` /
   `marks` / `dirMark` turn it into per-entry marks. Browsed repositories are untrusted: read
   the "Trust" comment before changing how git is run — repo-scope filters are pinned, no
-  fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Every run drops `GIT_CONFIG` and the pathspec variables from the environment and pins `core.hooksPath` and `diff.orderFile`. The diff for the previews: `gitDiff(ctx, gitDiffSpec)` runs the plumbing (`diff-files`, `diff-index`), never `git diff`, which writes nothing; `gitDiffSpec.check` keeps its paths inside the repository and `diffSizes` sizes every blob first (`gitDiffMaxFile`, `errTooBigToDiff`); output stops at `gitDiffLimit`. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
+  fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Every run drops `GIT_CONFIG` and the pathspec variables from the environment and pins `core.hooksPath` and `diff.orderFile`; `gitCommand` finds git by `absoluteLookPath` and gives it `absoluteEnv(gitEnv(...))`, so neither git nor a program the user's config starts through a shell in the repository (a git-lfs filter) is found by a relative PATH entry. The diff for the previews: `gitDiff(ctx, gitDiffSpec)` runs the plumbing (`diff-files`, `diff-index`), never `git diff`, which writes nothing; `gitDiffSpec.check` keeps its paths inside the repository and `diffSizes` sizes every blob first (`gitDiffMaxFile`, `errTooBigToDiff`); output stops at `gitDiffLimit`. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
 - `utils.go` — small pure helpers (`sgrOnly` keeps only SGR sequences of a renderer's output, `stripControls` readies a file's text for a renderer; `unsafeRune` also names U+10EEEE, Kitty's placeholder, and the prepended concatenation marks; `fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
 

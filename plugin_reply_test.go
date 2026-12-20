@@ -804,3 +804,103 @@ func TestCheckPluginsTerminal(t *testing.T) {
 		t.Errorf("%v %+v", err, c.Plugins)
 	}
 }
+
+// The guard holds the user menu (opening it and running an entry), every plugin's action,
+// Permissions and Owner too: each would act on what the plugin just put under the cursor.
+func TestPluginMoveGuardMenuPluginsAttrs(t *testing.T) {
+	const held = "A plugin just changed the panes; press again"
+	noPause := false
+	m, _, calls := menuModel(t, menuEntry{Title: "Show", Key: "x", Command: "cat %f", Pause: &noPause})
+	now := goldenNow()
+	m.keyClock = func() time.Time { return now }
+	m = sendKeepingNotice(t, m, replyFor(t, m, `{"version":1,"focus":{"name":"b"}}`, false))
+
+	// F2 50 ms after the move opens nothing; the entry's key 50 ms later runs nothing.
+	now = now.Add(50 * time.Millisecond)
+	next, _ := m.Update(press(tea.KeyF2))
+	got := next.(model)
+	if len(got.modals) != 0 || got.notice != held {
+		t.Errorf("F2: modals %d, notice %q", len(got.modals), got.notice)
+	}
+	now = now.Add(50 * time.Millisecond)
+	got = sendKeepingNotice(t, got, key('x'))
+	if len(*calls) != 0 {
+		t.Errorf("the entry ran: %d calls", len(*calls))
+	}
+	// Reached another way (a menu already open, say), the entry refuses itself.
+	m.notice = ""
+	if cmd := m.runMenuEntry(m.cfg.Menu[0]); cmd != nil {
+		_ = cmd() // A notice's tick, or the run the guard is there to stop
+	}
+	if len(*calls) != 0 || m.notice != held {
+		t.Errorf("runMenuEntry: %d calls, notice %q", len(*calls), m.notice)
+	}
+	// Permissions and Owner, by their actions and their own entry points.
+	for _, name := range []string{"chmod", "chown"} {
+		a, ok := m.actionNamed(name)
+		if !ok {
+			t.Fatalf("no action %s", name)
+		}
+		c := m
+		c.notice = ""
+		c.modals = nil
+		_ = a.do(&c)
+		if len(c.modals) != 0 || c.notice != held {
+			t.Errorf("%s: modals %d, notice %q", name, len(c.modals), c.notice)
+		}
+	}
+	for name, open := range map[string]func(*model) tea.Cmd{"chmodTargets": (*model).chmodTargets, "chownTargets": (*model).chownTargets} {
+		c := m
+		c.notice = ""
+		c.modals = nil
+		_ = open(&c)
+		if len(c.modals) != 0 || c.notice != held {
+			t.Errorf("%s: modals %d, notice %q", name, len(c.modals), c.notice)
+		}
+	}
+
+	// Past the guard each goes: the menu opens and its entry runs, the dialogs open.
+	now = now.Add(pluginMoveGuard)
+	after := sendKeepingNotice(t, m, press(tea.KeyF2))
+	if len(after.modals) != 1 {
+		t.Fatalf("F2 after the guard: modals %d, notice %q", len(after.modals), after.notice)
+	}
+	sendKeepingNotice(t, after, key('x'))
+	if len(*calls) != 1 || !slices.Contains((*calls)[0].args, "./b") {
+		t.Errorf("the entry after the guard: %d calls", len(*calls))
+	}
+	for _, open := range []func(*model) tea.Cmd{(*model).chmodTargets, (*model).chownTargets} {
+		c := m
+		c.modals = nil
+		_ = open(&c)
+		if len(c.modals) != 1 {
+			t.Errorf("dialog after the guard: modals %d, notice %q", len(c.modals), c.notice)
+		}
+	}
+}
+
+func TestPluginMoveGuardPluginAction(t *testing.T) {
+	const held = "A plugin just changed the panes; press again"
+	dir := t.TempDir()
+	writeFiles(t, dir, "x", "a", "b")
+	t.Setenv(fakePluginEnv, "reply")
+	t.Setenv(fakePluginText, `{"version":1}`)
+	m := cursorTo(t, withPlugins(t, newTestModel(t, dir, dir), fakeConfig(t, pluginEntry{})), "a")
+	now := goldenNow()
+	m.keyClock = func() time.Time { return now }
+	m = sendKeepingNotice(t, m, replyFor(t, m, `{"version":1,"focus":{"name":"b"}}`, false))
+	now = now.Add(50 * time.Millisecond)
+	next, _ := m.Update(alt('g'))
+	if got := next.(model); len(got.jobs.list()) != 0 || got.notice != held {
+		t.Errorf("Alt+G: jobs %d, notice %q", len(got.jobs.list()), got.notice)
+	}
+	direct := m
+	if _ = direct.runPlugin(direct.cfg.Plugins[0]); len(direct.jobs.list()) != 0 || direct.notice != held {
+		t.Errorf("runPlugin: jobs %d, notice %q", len(direct.jobs.list()), direct.notice)
+	}
+	now = now.Add(pluginMoveGuard)
+	next, _ = m.Update(alt('g'))
+	if got := next.(model); len(got.jobs.list()) != 1 {
+		t.Errorf("Alt+G after the guard: jobs %d, notice %q, log %q", len(got.jobs.list()), got.notice, logText(got))
+	}
+}

@@ -594,6 +594,9 @@ func chownJob(src Source, dir string, dirID fileID, files []file, userName, grou
 // chmodTargets is the Permissions action: it opens the dialog for the targets of the
 // active pane.
 func (m *model) chmodTargets() tea.Cmd {
+	if cmd, held := m.pluginHeld(); held { // A plugin just moved what it would act on
+		return cmd
+	}
 	p := m.activePane()
 	if err := localOnly("Permissions", p.source); err != nil {
 		return m.reportError(err)
@@ -612,6 +615,9 @@ func (m *model) chmodTargets() tea.Cmd {
 // chownTargets is the Owner action: it opens the dialog for the targets of the active
 // pane.
 func (m *model) chownTargets() tea.Cmd {
+	if cmd, held := m.pluginHeld(); held { // A plugin just moved what it would act on
+		return cmd
+	}
 	p := m.activePane()
 	if err := localOnly("Owner", p.source); err != nil {
 		return m.reportError(err)

@@ -165,8 +165,9 @@ The reply may also move the panes. These fields are part of version 1, and all o
   or the pane has a quick search, since the pane would move under your next key, also when the
   dialog opens before the folder is listed. A `reload`, which keeps the folder, still applies.
 - For half a second after a plugin moved a cursor, a selection or a pane, Copy, Move, Trash,
-  Delete, Rename, Multi-Rename and Pack refuse with "A plugin just changed the panes; press
-  again", so a key you pressed at that instant does not act on what the plugin chose.
+  Delete, Rename, Multi-Rename, Pack, Permissions, Owner, the user menu (opening it and running
+  an entry) and every plugin refuse with "A plugin just changed the panes; press again", so a
+  key you pressed at that instant does not act on what the plugin chose.
 - A field Twin refuses, a wrong name or a value of the wrong JSON type alike, is reported as an
   error, and the other fields still apply. The notice says what was selected.
 - These move the panes and nothing else. Twin's own operations still check every entry again
