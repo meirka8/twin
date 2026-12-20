@@ -116,6 +116,9 @@ type styles struct {
 	// ls gives names their LS_COLORS styles instead of their kind's colour, with [theme]
 	// ls_colors on; nil otherwise, and always without colour (see restyle).
 	ls *lsColors
+	// eza gives names the styles of eza's theme.yml (filenames, extensions), under
+	// LS_COLORS' own; nil without colour or on 16 colours (see restyle, eza_theme.go).
+	eza *ezaNames
 }
 
 // entryKind is what an entry is, as far as its colour goes.
@@ -403,6 +406,11 @@ func (s *styles) entry(f file, selected, cursor, active bool) lipgloss.Style {
 		return s.selected
 	}
 	ls, ok := s.ls.style(f)
+	if s.eza != nil && (!ok || !s.ls.beforeNames(f)) { // LS_COLORS over theme.yml, as in eza
+		if st, named := s.eza.style(f); named {
+			ls, ok = st, true
+		}
+	}
 	switch {
 	case ok && cursor:
 		return s.lsOnCursor(ls, pane)

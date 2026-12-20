@@ -225,7 +225,7 @@ func TestConfigReloadsWhenItChanges(t *testing.T) {
 	// check runs one check of the config file, as Init and every configMsg schedule it.
 	check := func(m model) model {
 		t.Helper()
-		msg := watchConfigCmd(m.configPath, m.configStamp)()
+		msg := watchConfigCmd(m.configPath, m.configStamp, m.ezaStamp)()
 		next, cmd := m.Update(msg)
 		if cmd == nil {
 			t.Fatal("no next check scheduled")

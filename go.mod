@@ -21,6 +21,7 @@ require (
 	github.com/pkg/sftp v1.13.13
 	github.com/sahilm/fuzzy v0.1.3
 	github.com/therootcompany/xz v1.0.1
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/image v0.45.0
 	golang.org/x/sys v0.47.0
 )

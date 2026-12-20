@@ -237,8 +237,12 @@ type themeConfig struct {
 	// LSColors gives names the colours of the LS_COLORS variable, as ls draws them,
 	// instead of the theme's; see lscolors.go.
 	LSColors bool `toml:"ls_colors"`
+	// Eza takes colours from eza's theme.yml: true finds it as eza does, a string is its
+	// path; see eza_theme.go.
+	Eza any `toml:"eza"`
 
 	colors map[string]color.Color // Colors parsed by check
+	eza    ezaLoad                // The theme file Eza names, read by loadConfig
 }
 
 // check validates the section and parses its colours. Every mistake is reported.
@@ -250,6 +254,7 @@ func (t *themeConfig) check() error {
 	if t.Mode != "" && !slices.Contains(themeModes, t.Mode) {
 		errs = append(errs, fmt.Errorf("theme.mode: %q is not a mode; the modes are %s", t.Mode, strings.Join(themeModes, ", ")))
 	}
+	errs = append(errs, t.checkEza())
 	var p palette
 	names := make(map[string]bool)
 	for _, tk := range p.tokens() {
@@ -311,25 +316,57 @@ func parseColor(v any) (color.Color, error) {
 
 // pick returns the palette for a terminal with profile and a light or dark background,
 // whether to draw without colour, and whether the config's colours were left out. The
-// theme the config names (or the default) gets the config's colours; a terminal with 16
-// colours gets the ansi theme instead, and one with none (or the mono theme) no colour at
-// all, both without the config's colours, which were chosen for another theme. An unknown
-// profile, before the terminal has said, counts as true colour.
+// theme the config names (or the default) gets the config's colours, over the eza theme's
+// (eza_theme.go); a terminal with 16 colours gets the ansi theme instead, and one with none
+// (or the mono theme) no colour at all, both without the config's colours or the eza
+// theme's, which were chosen for another theme. An unknown profile, before the terminal has
+// said, counts as true colour.
 func (t themeConfig) pick(profile colorprofile.Profile, lightBG bool) (p palette, plain, dropped bool) {
 	name := cmp.Or(t.Name, defaultTheme)
+	own := len(t.colors) > 0 || t.ezaHas()
 	switch {
 	case name == monoTheme || profile == colorprofile.NoTTY || profile == colorprofile.ASCII:
-		return palette{}, true, len(t.colors) > 0
-	case profile == colorprofile.ANSI && name != "ansi":
-		return themes["ansi"].mode(t.Mode, lightBG), false, len(t.colors) > 0
+		return palette{}, true, own
+	case !t.ownColors(profile):
+		return themes["ansi"].mode(t.Mode, lightBG), false, own
 	}
 	p = themes[name].mode(t.Mode, lightBG)
 	for _, tk := range p.tokens() {
 		if c, ok := t.colors[tk.name]; ok {
 			*tk.color = c
+		} else if c, ok := t.ezaTokens()[tk.name]; ok {
+			*tk.color = c
 		}
 	}
 	return p, false, false
+}
+
+// ownColors reports whether a terminal with profile gets the config's own colours
+// ([theme.colors] and the eza theme): not without colour, the mono theme or, unless the
+// theme is ansi, on 16 colours.
+func (t themeConfig) ownColors(profile colorprofile.Profile) bool {
+	name := cmp.Or(t.Name, defaultTheme)
+	switch {
+	case name == monoTheme || profile == colorprofile.NoTTY || profile == colorprofile.ASCII:
+		return false
+	case profile == colorprofile.ANSI && name != "ansi":
+		return false
+	}
+	return true
+}
+
+// ezaHas reports whether the eza theme gives any colour.
+func (t themeConfig) ezaHas() bool {
+	th := t.eza.theme
+	return th != nil && (len(th.tokens) > 0 || th.names != nil)
+}
+
+// ezaTokens are the eza theme's colours by token, nil without one.
+func (t themeConfig) ezaTokens() map[string]color.Color {
+	if t.eza.theme == nil {
+		return nil
+	}
+	return t.eza.theme.tokens
 }
 
 // mode returns the theme's dark or light palette for mode ("" is auto).
@@ -354,13 +391,23 @@ func (m *model) restyle() {
 	if m.cfg.Theme.LSColors && !plain {
 		m.styles.ls = parseLSColors(m.env.lsColors)
 	}
+	if th := m.cfg.Theme.eza.theme; th != nil && m.cfg.Theme.ownColors(m.profile) {
+		m.styles.eza = th.names
+	}
 	if dropped && !m.colorsDropped {
 		m.colorsDropped = true
 		used := "ansi"
 		if plain {
 			used = "mono"
 		}
-		m.logNotice(fmt.Sprintf("[theme.colors] not used: this terminal gets the %s theme (name = \"ansi\" keeps them on 16 colours)", used))
+		var what []string
+		if len(m.cfg.Theme.colors) > 0 {
+			what = append(what, "[theme.colors]")
+		}
+		if m.cfg.Theme.ezaHas() {
+			what = append(what, "the eza theme")
+		}
+		m.logNotice(fmt.Sprintf("%s not used: this terminal gets the %s theme (name = \"ansi\" keeps them on 16 colours)", strings.Join(what, " and "), used))
 	}
 }
 

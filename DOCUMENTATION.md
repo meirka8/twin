@@ -2603,6 +2603,71 @@ ls_colors = true
 - An entry Twin cannot read is skipped without a message, as `ls` does. A change to the setting
   applies within two seconds; Twin reads the variable once, at start.
 
+With `eza` in `[theme]`, Twin takes colours from the `theme.yml` of
+[eza](https://eza.rocks), so the panes match `eza -l`:
+
+```toml
+[theme]
+eza = true                          # find theme.yml as eza does
+# eza = "~/themes/eza/onedark.yml"  # or name the file
+```
+
+- `eza = true` reads `$EZA_CONFIG_DIR/theme.yml` when `EZA_CONFIG_DIR` is an absolute path,
+  otherwise `$XDG_CONFIG_HOME/eza/theme.yml` (`~/.config/eza/theme.yml`); `theme.yaml` in the
+  same folder when there is no `theme.yml`. With `EZA_CONFIG_DIR` set, Twin does not fall back
+  to the XDG folder. A relative `EZA_CONFIG_DIR` is not used (eza would read it from its
+  working folder) and the error log says so. Without a file the theme keeps its own colours,
+  and the error log says where Twin looked; a `theme.yml` that is a symlink to nothing is
+  reported as an error. A path (absolute, or starting with `~/`) is read as given, and a
+  missing file is an error.
+- Colours are written as eza writes them: a name, in any case (`Black`, `Red`, `Green`,
+  `Yellow`, `Blue`, `Purple` or `Magenta`, `Cyan` and `White` are the terminal's colours 0 to
+  7; `DarkGray`, `LightRed`, `LightGreen`, `LightYellow`, `LightBlue`, `LightPurple` or
+  `LightMagenta`, `LightCyan` and `LightGray` its bright ones, 8 to 15; `Default` is the
+  terminal's text), a number from 0 to 255, or `"#rrggbb"`. A style is a
+  mapping such as `{foreground: Blue, is_bold: true}`.
+- What Twin uses, and the colour it sets:
+
+  | `theme.yml` | Twin's colour |
+  | --- | --- |
+  | `filekinds.directory` | `dir` |
+  | `filekinds.executable` | `exec` |
+  | `filekinds.symlink` | `symlink` |
+  | `broken_symlink` | `symlink.broken` |
+  | `git.modified` | `git.modified` |
+  | `git.new` | `git.untracked` |
+  | `git.conflicted` | `git.conflicted` |
+  | `git.ignored` | `git.ignored` |
+  | `size.number_byte`, `number_kilo`, `number_mega`, `number_giga` | `size.b`, `size.kb`, `size.mb`, `size.gb` |
+  | `punctuation` | `muted` (separators, permissions) |
+  | `filenames.NAME.filename` | A file of that whole name |
+  | `extensions.EXT.filename` | A file whose name ends in `.EXT`, in any case |
+
+  For the colours of the table Twin takes the foreground only. A name's style from `filenames`
+  or `extensions` keeps its foreground, bold and italic; its background, underline and reverse
+  are left out, so the cursor row and the selection still read. They colour regular files that
+  are not executable, as in eza (an executable has `exec`), with or without `ls_colors`. An
+  extension's key matches in any case (`RS` as `rs`); eza is stricter and matches only a key in
+  lower case.
+- The rest of eza's theme is not used: `perms`, `users`, `links`, `git_repo`, `date`, `inode`,
+  `blocks`, `header`, `octal`, `flags`, `security_context`, `file_type`, `symlink_path`,
+  `control_char`, `broken_path_overlay`, the other keys of `filekinds`, `size` and `git`, and the
+  icons (Twin has its own, see `[view] icons`). The error log lists the ones a file has, once
+  each time the config is read. Keys eza does not know are ignored, as eza ignores them.
+- Precedence, as in eza, which lays `LS_COLORS` over its `theme.yml`: a colour of the table
+  comes from `[theme.colors]`, else from `theme.yml`, else from the theme. With
+  `ls_colors = true`, `LS_COLORS` comes over these, as it always does: a type it sets (`di`,
+  `ex`, `ln`, `or`...) wins over the kind's colour, and a suffix it matches (or `su`, `sg`) wins
+  over `filenames` and `extensions`. Its `fi`, the colour of any file, does not: a name's colour
+  from `theme.yml` beats it, as in eza. Twin does not read `EZA_COLORS`.
+- On 16 colours (unless `name = "ansi"`), with no colour and with `mono`, `theme.yml` is not used,
+  as `[theme.colors]` is not.
+- Twin reads the file when it reads the config, and again when either changes (within two
+  seconds). A file it cannot read (not a regular file, over 64 KiB, not UTF-8, not YAML, more
+  than 20,000 YAML nodes) is reported and left out; a value it cannot read is reported and
+  left out, and the rest of the file is used. A mistake in `theme.yml` never makes Twin ignore
+  `config.toml`.
+
 On the cursor row, an entry keeps its own colour (directory, executable, link) only where it
 reads on the cursor's background, with a contrast of at least 3:1; otherwise its name takes the
 `cursor.fg` colour. A selected entry under the cursor is bold and underlined. On a 16-colour

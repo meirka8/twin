@@ -215,6 +215,7 @@ type model struct {
 	cfg         config    // The config file as last read without a mistake
 	configPath  string    // config.toml, watched for changes; "" when there is none (tests)
 	configStamp fileStamp // The config file as last read
+	ezaStamp    ezaStamp  // The eza theme file as last read, with [theme] eza (eza_theme.go)
 	statePath   string    // Where the state is saved; "" when it is not (tests)
 	startErr    error     // From reading the config and the state; Init reports it
 
@@ -340,6 +341,8 @@ func initialModel() model {
 		c, actions, err := loadConfig(path)
 		if err == nil {
 			m.setConfig(c, actions)
+			m.ezaStamp = c.Theme.eza.stamp
+			errs = append(errs, c.Theme.eza.err)
 		}
 		errs = append(errs, err) // With a mistake in the file, the default keys stay
 	}
@@ -454,7 +457,7 @@ func (m model) Init() tea.Cmd {
 		cmds = append(cmds, func() tea.Msg { return shellNestedMsg{level: level} })
 	}
 	if m.configPath != "" {
-		cmds = append(cmds, watchConfigCmd(m.configPath, m.configStamp))
+		cmds = append(cmds, watchConfigCmd(m.configPath, m.configStamp, m.ezaStamp))
 	}
 	if m.cfg.History.Zoxide {
 		cmds = append(cmds, zoxideCmd())
