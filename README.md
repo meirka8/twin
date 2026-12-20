@@ -2,7 +2,8 @@
 
 [![CI](https://github.com/meirka8/twin/actions/workflows/ci.yml/badge.svg)](https://github.com/meirka8/twin/actions/workflows/ci.yml)
 
-A minimalistic two-pane TUI file manager in Go. [DOCUMENTATION.md](DOCUMENTATION.md) describes the
+A minimalistic two-pane TUI file manager in Go. The documentation site is at
+<https://meirka8.github.io/twin/>. [DOCUMENTATION.md](DOCUMENTATION.md) describes the
 keys and what every operation does; the [roadmap](Twin%20%E2%80%94%20Roadmap.md) says where Twin is
 going.
 

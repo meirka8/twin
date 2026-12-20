@@ -52,7 +52,12 @@ is the same on every machine. `TestMain` (`trash_ui_test.go`) points `XDG_DATA_H
 (`multiplexer_test.go`), so no model finds the tmux or zellij the tests may run in, let alone splits it: a test
 of splits gives its model a probe of its own. `docs_test.go` checks that the
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
-`go test -run TestDocumentationShortcutTable -update` rewrites it.
+`go test -run TestDocumentationShortcutTable -update` rewrites it. `docs_site_test.go` does the same for the documentation site, `docs/` (GitHub Pages, built by
+`.github/workflows/pages.yml` with `actions/jekyll-build-pages`, theme `jekyll-theme-minimal`): `index.md`
+(the README), `keys.md` (a table per help group, through `shortcutTable`), `configuration.md` and
+`plugins.md` (sections of DOCUMENTATION.md, other links retargeted at the manual) and `manual.md`
+(DOCUMENTATION.md whole) are generated and never edited: `go test -run TestDocsSite -update` rewrites
+them, and the test fails when they are stale.
 
 No test calls `t.Parallel`: the preview registry is global, and tests that swap it or `previewCacheLimit` would race.
 
