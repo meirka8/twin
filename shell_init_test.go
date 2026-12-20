@@ -84,7 +84,7 @@ func TestShellInitIsConstant(t *testing.T) {
 		if sh == "fish" {
 			cd = "\n        cd \"$__tw_d\"\n"
 		}
-		for _, want := range []string{"command twin '--cwd-file' \"$__tw_f\"", "command rm '-f' '--' \"$__tw_f\"", cd} {
+		for _, want := range []string{"command twin-fm '--cwd-file' \"$__tw_f\"", "command rm '-f' '--' \"$__tw_f\"", cd} {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s: no %q", sh, want)
 			}
@@ -242,7 +242,7 @@ func testShellInit(t *testing.T, sh shellRun) {
 	if err := os.Mkdir(filepath.Join(start, "plain"), 0o700); err != nil { // So a relative "plain" would lead somewhere
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stubDir, "twin"), []byte(stubTwin), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(stubDir, "twin-fm"), []byte(stubTwin), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	script, err := shellInit(sh.name)

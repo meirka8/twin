@@ -18,6 +18,9 @@ import (
 // version is set at release time with -ldflags "-X main.version=...".
 var version = ""
 
+// versionLine is what --version prints: the command's name and the version.
+func versionLine(v string, info *debug.BuildInfo) string { return "twin-fm " + versionString(v, info) }
+
 // versionString is the version for --version: the tag set by the linker in a release, else
 // what the toolchain recorded in the binary: a pseudo-version for a go build in a git checkout,
 // else the commit.
@@ -58,7 +61,7 @@ func runTwin(ctx context.Context, m model, stderr io.Writer, opts ...tea.Program
 	}
 	// A copy or move still running is cancelled, and removes its temporary file.
 	if !m.jobs.stop(quitWait) {
-		_, _ = fmt.Fprintln(stderr, "twin: a job did not stop in time; a .twin-copy-* temporary file may be left at its destination")
+		_, _ = fmt.Fprintln(stderr, "twin-fm: a job did not stop in time; a .twin-copy-* temporary file may be left at its destination")
 	}
 	// SFTP connections end, and the ssh control masters with them (ssh_transport.go).
 	if m.sftp != nil {
@@ -76,13 +79,13 @@ type cliOptions struct {
 }
 
 // usage is what --help prints.
-const usage = `Usage: twin [options]
+const usage = `Usage: twin-fm [options]
 
 Options:
   --cwd-file PATH     when Twin ends, write the active pane's directory into PATH
                       (also TWIN_CWD_FILE); see --shell-init
   --shell-init SHELL  print the tw function for bash, zsh or fish, which runs Twin and
-                      then changes to its directory: eval "$(twin --shell-init bash)"
+                      then changes to its directory: eval "$(twin-fm --shell-init bash)"
   --version           print the version
   --help              print this help
 `
@@ -92,7 +95,7 @@ Options:
 // flag.ErrHelp.
 func parseArgs(args []string, getenv func(string) string) (cliOptions, error) {
 	var o cliOptions
-	fs := flag.NewFlagSet("twin", flag.ContinueOnError)
+	fs := flag.NewFlagSet("twin-fm", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // The errors are returned, and main prints them
 	fs.Usage = func() {}
 	fs.BoolVar(&o.version, "version", false, "")
@@ -137,7 +140,7 @@ func main() {
 		fmt.Print(usage)
 		return
 	case err != nil:
-		fmt.Fprintf(os.Stderr, "twin: %v\nRun twin --help for the options.\n", err)
+		fmt.Fprintf(os.Stderr, "twin-fm: %v\nRun twin-fm --help for the options.\n", err)
 		os.Exit(2)
 	}
 	// A program Twin runs (a shell, an editor, another Twin) does not write the file. Unsetenv
@@ -146,7 +149,7 @@ func main() {
 	switch {
 	case opts.version:
 		info, _ := debug.ReadBuildInfo()
-		fmt.Println("twin", versionString(version, info))
+		fmt.Println(versionLine(version, info))
 		return
 	case opts.shellInit != "":
 		fmt.Print(opts.script)
@@ -167,19 +170,19 @@ func main() {
 	if fm, ok := final.(model); ok {
 		if bye := fm.graphicsGoodbye(); bye != "" {
 			if _, werr := io.WriteString(os.Stdout, bye); werr != nil && !hungUp {
-				fmt.Fprintf(os.Stderr, "twin: could not delete the pictures shown: %v\n", werr)
+				fmt.Fprintf(os.Stderr, "twin-fm: could not delete the pictures shown: %v\n", werr)
 			}
 		}
 	}
 	if err := saveOnExit(final); err != nil {
-		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
+		fmt.Fprintf(os.Stderr, "twin-fm: %v\n", err)
 	}
 	// cd-on-exit (cwdfile.go), whichever way the program ended.
 	if err := writeExitDir(opts.cwdFile, final); err != nil {
-		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
+		fmt.Fprintf(os.Stderr, "twin-fm: %v\n", err)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "twin: %v\n", err)
+		fmt.Fprintf(os.Stderr, "twin-fm: %v\n", err)
 		os.Exit(1)
 	}
 }

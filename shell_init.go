@@ -5,7 +5,7 @@ package main
 //
 // Rules:
 //   - The scripts are constants: nothing of the environment, the user or a path goes in, so
-//     what `eval "$(twin --shell-init bash)"` runs is always this text.
+//     what `eval "$(twin-fm --shell-init bash)"` runs is always this text.
 //   - The directory is data, never code: it is read whole into a variable (a trailing
 //     newline kept: the `printf x` guard in sh, `string collect -N` in fish), never evaluated,
 //     and used only quoted, and only when it is absolute (so no `-`, no CDPATH) and a
@@ -28,7 +28,7 @@ const shellInitSh = `function tw {
     local '__tw_f' '__tw_d' '__tw_s'
     __tw_f=$(command mktemp "${TMPDIR:-/tmp}/twin-cwd.XXXXXXXXXX") || return 1
     __tw_s=0
-    command twin '--cwd-file' "$__tw_f" "$@" || __tw_s=$?
+    command twin-fm '--cwd-file' "$__tw_f" "$@" || __tw_s=$?
     __tw_d=$(command cat '--' "$__tw_f"; builtin printf '%s' 'x')
     __tw_d=${__tw_d%x}
     command rm '-f' '--' "$__tw_f" || builtin true
@@ -46,7 +46,7 @@ const shellInitFish = `function tw --description 'Run Twin, then change to the d
         set __tw_tmp $TMPDIR
     end
     set -l __tw_f (command mktemp "$__tw_tmp/twin-cwd.XXXXXXXXXX"); or return 1
-    command twin '--cwd-file' "$__tw_f" $argv
+    command twin-fm '--cwd-file' "$__tw_f" $argv
     set -l __tw_s $status
     set -l __tw_d (command cat '--' "$__tw_f" | builtin string collect -N)
     command rm '-f' '--' "$__tw_f"

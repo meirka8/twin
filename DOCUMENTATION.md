@@ -27,18 +27,18 @@ pick files in one pane and act on them towards the other. It is Linux-focused.
 go run .
 ```
 
-or build the `twin` binary first:
+or build the `twin-fm` binary first:
 
 ```bash
-go build .
-./twin
+go build -o twin-fm .
+./twin-fm
 ```
 
 The left pane, active, starts in the current directory. The right pane reopens in the directory
 it was in when Twin last quit, or in the current directory if that one is gone (see
 [State](#state)).
 
-`twin --help` lists the options; `twin --version` prints the version. Any other argument is an
+`twin-fm --help` lists the options; `twin-fm --version` prints the version. Any other argument is an
 error.
 
 ### Changing the shell's directory on exit
@@ -49,16 +49,16 @@ when Twin ended. In the trash or in search results, that is the folder the pane 
 one line to your shell's startup file:
 
 ```bash
-eval "$(twin --shell-init bash)"     # ~/.bashrc
-eval "$(twin --shell-init zsh)"      # ~/.zshrc
-twin --shell-init fish | source      # ~/.config/fish/config.fish
+eval "$(twin-fm --shell-init bash)"     # ~/.bashrc
+eval "$(twin-fm --shell-init zsh)"      # ~/.zshrc
+twin-fm --shell-init fish | source      # ~/.config/fish/config.fish
 ```
 
 Then start Twin as `tw` (arguments are passed on). `tw` makes a temporary file with `mktemp`,
-runs `twin --cwd-file FILE`, reads the folder from the file as data (never as a command, so
+runs `twin-fm --cwd-file FILE`, reads the folder from the file as data (never as a command, so
 any folder name works, even one with a newline at the end), changes to it if it is an absolute
 path to a folder, removes the file and returns Twin's exit status. The function is the same
-fixed text every time; `twin --shell-init bash` prints it for you to read first. Your own
+fixed text every time; `twin-fm --shell-init bash` prints it for you to read first. Your own
 aliases and functions (of `cat`, `rm`, `printf`, `test`, zsh global aliases) do not change what
 it runs, and in fish it calls your `cd`, so a wrapper such as zoxide's keeps working. If the
 shell itself is killed while Twin runs, the empty temporary file stays in `$TMPDIR`.
