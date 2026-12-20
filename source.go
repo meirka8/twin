@@ -16,8 +16,8 @@ import (
 
 // A Source is where a pane's entries come from. A pane lists, enters and previews only
 // through its source, so it works the same on any of them: the local filesystem, the trash
-// (trash_source.go) and search results ("panelize", search_source.go); archives and SFTP
-// are to come. Paths are the
+// (trash_source.go), search results ("panelize", search_source.go), archives
+// (archive_source.go) and SFTP servers (sftp_source.go). Paths are the
 // source's own; on the local filesystem they are absolute OS paths.
 //
 // Changing files (copy, move, delete, mkdir) and handing them to other programs work only
@@ -45,7 +45,8 @@ type statSource interface {
 }
 
 // A contextOpener opens files whose reading may take long before the first byte comes (a
-// member deep in a compressed archive, unpacked from the start), so that a cancel stops it.
+// member deep in a compressed archive, unpacked from the start) or in the middle of a read (a
+// remote file on a slow server, sftp_source.go), so that a cancel stops it.
 // It is optional: openIn uses it where it has a context.
 type contextOpener interface {
 	// OpenContext is Open, whose reader stops with ctx's error once ctx ends.
@@ -108,8 +109,8 @@ type importSource interface {
 }
 
 // An uploadDest is a source files may be copied into from the local filesystem (a remote
-// filesystem). Declared so that transferRoute knows the case; the writing side comes with
-// the first such source, and until then a copy into one is refused (errUploadNotYet).
+// filesystem: sftpSource). Declared so that transferRoute knows the case; until its writing
+// side comes, a copy into one is refused (errUploadNotYet).
 type uploadDest interface {
 	Source
 	uploadDest()

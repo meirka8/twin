@@ -169,6 +169,9 @@ type transferPlannedMsg struct {
 
 // apply reports the rejected files and runs the batch, or first asks about its conflicts.
 func (msg transferPlannedMsg) apply(m *model) tea.Cmd {
+	if i := slices.Index(m.planning, msg.src); i >= 0 { // The plan is in: see holdsSource
+		m.planning = slices.Delete(slices.Clone(m.planning), i, i+1)
+	}
 	var cmd tea.Cmd
 	if len(msg.plan.rejected) > 0 {
 		cmd = m.reportError(errors.New(strings.Join(msg.plan.rejected, "\n")))

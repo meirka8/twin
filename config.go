@@ -46,6 +46,8 @@ type config struct {
 	Shell shellConfig `toml:"shell"`
 	// Archives is the [archives] section; see archive_source.go.
 	Archives archivesConfig `toml:"archives"`
+	// SSH is the [ssh] section: the ssh program of SFTP panes; see ssh_transport.go.
+	SSH sshConfig `toml:"ssh"`
 }
 
 // archivesConfig is the [archives] section.
@@ -196,7 +198,7 @@ func loadConfig(path string) (config, []action, error) {
 		return config{}, nil, inFile(path, err)
 	}
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), c.Preview.check(), c.Shell.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), c.Preview.check(), c.Shell.check(), c.SSH.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	return c, actions, nil

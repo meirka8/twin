@@ -60,6 +60,10 @@ func runTwin(ctx context.Context, m model, stderr io.Writer, opts ...tea.Program
 	if !m.jobs.stop(quitWait) {
 		_, _ = fmt.Fprintln(stderr, "twin: a job did not stop in time; a .twin-copy-* temporary file may be left at its destination")
 	}
+	// SFTP connections end, and the ssh control masters with them (ssh_transport.go).
+	if m.sftp != nil {
+		m.sftp.closeAll()
+	}
 	return final, err
 }
 

@@ -492,6 +492,18 @@ func (p pane) breadcrumb(home string, width int) (string, bool) {
 		full := label + safeText(p.path)
 		return truncateStart(full, max(width, 0)), ansi.StringWidth(full) <= width
 	}
+	if r, ok := p.source.(*sftpSource); ok { // "host:" and the remote path, its home as "~"
+		host := safeText(r.label) + ":"
+		w := ansi.StringWidth(host)
+		if width > w {
+			if dir, ok := breadcrumb(p.path, r.home, width-w); ok {
+				return host + dir, true
+			}
+		}
+		full, _ := breadcrumb(p.path, r.home, math.MaxInt)
+		full = host + full
+		return truncateStart(full, max(width, 0)), ansi.StringWidth(full) <= width
+	}
 	s, ok := p.source.(*searchSource)
 	if !ok || p.path != s.top {
 		return breadcrumb(p.path, home, width)

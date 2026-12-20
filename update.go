@@ -86,7 +86,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	flash := m.syncJobs()
 	read := m.syncPanel()
-	return m, tea.Batch(cmd, refit, flash, read, m.syncImages())
+	return m, tea.Batch(cmd, refit, flash, read, m.syncImages(), m.syncConns())
 }
 
 // route is Update without the jobs' snapshot.

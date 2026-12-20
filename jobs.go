@@ -171,6 +171,9 @@ type jobSpec struct {
 	// keys are the opaque keys of the files it reads of a source that is not local (see
 	// jobKeyer, sourceJobPaths), which the overlap rule compares with other keys only.
 	keys []string
+	// sources are the sources that are not local the job reads (an SFTP connection): kept
+	// open while the job is queued or running (see holds, syncConns).
+	sources []Source
 	// morePaths, if set, adds to paths those that take reading the disk to know (the trash
 	// directory a trash writes into). It runs on the job's goroutine, as paths are resolved.
 	morePaths func() []string
@@ -812,6 +815,18 @@ func (msg jobDoneMsg) apply(m *model) tea.Cmd {
 	return tea.Batch(cmd, m.refreshSearches()) // A result listed there may have gone
 }
 
+// holds reports whether a job that is not over reads from src.
+func (jm *jobManager) holds(src Source) bool {
+	jm.mu.Lock()
+	defer jm.mu.Unlock()
+	for _, j := range jm.queue {
+		if slices.Contains(j.sources, src) {
+			return true
+		}
+	}
+	return false
+}
+
 // startJob adds a job and returns the commands that run it and, if none is out, the
 // subscription to the progress. The job's command comes first.
 func (m *model) startJob(spec jobSpec) tea.Cmd {
@@ -845,6 +860,10 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, d
 	}
 	local, keys := sourceJobPaths(src, srcPaths)
 	paths = append(paths, local...)
+	var sources []Source
+	if !readsLocal(src) {
+		sources = []Source{src}
+	}
 	kind := jobCopy
 	if move {
 		kind = jobMove
@@ -855,6 +874,7 @@ func transferJob(src Source, items []transferItem, dst Source, destDir string, d
 		dest:     destDir,
 		paths:    paths,
 		keys:     keys,
+		sources:  sources,
 		undoWait: move,
 		work: func(ctx context.Context, prog progress) (result, error) {
 			route, err := transferRouteFor(move, src, dst)

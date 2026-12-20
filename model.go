@@ -281,6 +281,13 @@ type model struct {
 	sshDropped int
 	sshSeq     int
 	sshErr     string
+	// sftp holds the SFTP connections (ssh_transport.go), shared between the model's copies;
+	// syncConns closes those no pane holds.
+	sftp *sshRegistry
+	// planning are the sources that are not local of the copies being planned
+	// (planTransferCmd), one entry per plan, so that their connections stay open until the
+	// plan is in (see holdsSource). Copied before a change: model copies share it.
+	planning []Source
 }
 
 // initialModel creates the model Twin starts with: the left pane on the working directory,
@@ -353,6 +360,7 @@ func newModel(left, right string) model {
 		watchTick: tea.Tick,
 		// No file: a test never touches the real history.
 		cmdHistory: newCmdHistory("", 0),
+		sftp:       newSSHRegistry(),
 	}
 	m.leftPane.active = true
 	m.setActions(defaultActions())

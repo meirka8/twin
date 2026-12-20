@@ -323,8 +323,8 @@ responsibility rather than by feature:
   OS paths: the trash, search results) is `routeCopy` (copy.go); a copy from an
   `importSource` (marker interface: an archive or a remote filesystem whose files are read
   through `List`/`Open`, the listing giving mode, size, time and `LinkTarget`) is `routeImport`
-  (import.go), and a move from one `errCopyOnly`; local into an `uploadDest` (declared, no
-  implementation yet) is refused with `errUploadNotYet`; anything else as `localOnly` words it.
+  (import.go), and a move from one `errCopyOnly`; local into an `uploadDest` (`*sftpSource`, whose
+  writing side is still to come) is refused with `errUploadNotYet`; anything else as `localOnly` words it.
   `readsLocal(src)` is local or `localBacked`. `localOnly` refuses a `trashSource` with
   `errTrashReadOnly`, a `*searchSource` with `errSearchReadOnly` and an `importSource` with
   `errImportReadOnly`; `localFiles(action, src)` is `localOnly` that also
@@ -531,6 +531,54 @@ responsibility rather than by feature:
   `sshErrorsMax`) are reported once each. `usableSSHHost` drops a name that could not be an
   ssh host argument (leading `-` or `ssh://`, `sshRefusedChars`, whitespace, control, Cf or
   `unsafeRune` characters, not UTF-8). Missing config: an empty list, no error.
+- `ssh_transport.go` — the system `ssh` as the SFTP transport (the header comment has the rules;
+  Twin never sees a password or accepts a host key). `[ssh] program` is `sshConfig` (`check`,
+  `program()`). `sshTarget` (`host`, `user`, `port`; comparable, `check`, `label`,
+  `identity` = `-l`/`-p`) comes from `parseSSHTarget` (`[user@]host[:port][/path]`, `host:path`).
+  `sshArgv` is `ssh -o BatchMode=yes` + `sshCommonOptions` (ControlMaster=auto, ControlPath
+  `DIR/%C`, ControlPersist=60, ServerAlive, ConnectTimeout) `[-l][-p] -s -- HOST sftp`;
+  `sshLoginArgv` (`-f -N`) is what `m.connectInTerminal(paneID, target, dir)` runs through
+  `execProcess` (`sshLoginMsg` connects again); `sshExitArgv` is `-O exit`. `sshControlDir` is
+  this process's `$XDG_RUNTIME_DIR/twin/ssh/PID` (else `$TMPDIR` or `/tmp` `twin-UID/ssh/PID`),
+  every level `ownDir`/`checkOwnDir` (0700, the user's, no symlink), only `safeControlPath`
+  characters, within `sshPathMax`. `startSSH` runs it in its own session with our own pipes
+  (`sshProc`: `kill`, `failure`, `lost`; stdout counted by `rxCounter`, whose `watch` cancels a
+  listing past a byte limit), stderr in a `cappedBuffer`. `sshFailure` turns exit 255 with
+  `sshNeedsTerminalSigns` into `errSSHNeedsTerminal`. `sshConn` (target, program) has two `linkSlot`s,
+  `linkMain` and `linkList` (listings only, one at a time under `listMu`, so the `rxCounter`
+  byte watch counts the listing alone); `link(slot, redial)` dials a slot under its `dialMu`
+  (`sshDialTimeout`, the watchdog's `Stop` checked); `do(ctx, slot, redial, limit, …)` / `on` run a call
+  with an idle watchdog (`sftpTimeout` of silence, put off while `rxCounter.lastRead` moves),
+  a limit in all (`sftpCallLimit`, `sftpReadLimit` by `sftpMinRate`, `errSFTPTooSlow`) and the
+  context (`sftpCancelGrace` after it ends), each taking the link down so the call returns; a
+  timeout or a lost link (`lostConnection`, `errSFTPLost`) takes the link down via `broken`;
+  only `List` redials, so Ctrl+R reconnects; `transportError` tells the connection's errors
+  from the server's answers; `close`). `addMaster` refuses after `closeAll`. `sshRegistry` (`m.sftp`, shared by the model's copies):
+  `newSource`, `adopt`, `find`, `adoptedSources`, `drop`, `count`, and `closeAll` (from
+  `runTwin`: close all, `-O exit` each `sshMaster`, remove the folder). Tests: `TestMain` runs
+  `fakeSSH` (`sftp_fake_test.go`) when `TWIN_FAKE_SSH=1`: the test binary as ssh, argv logged,
+  pkg/sftp's request server over a folder, with failure and lying modes (`fakeServer`).
+- `sftp_source.go` — `*sftpSource` (`conn`, `label`, `home`; the header comment has the rules):
+  an `importSource`, `uploadDest` (copying in refused for now), `statSource`, `spaceReporter`
+  (statvfs@openssh.com), `nestedSource` (`Leave` at `/` → `pane.back`) and `jobKeyer`
+  (`sftp://label/path`); not a `dirIdentifier`, not an `exactSource` (never cached), not
+  watched. `List` keeps `listedName` entries once each (`sftpListMax`, `sftpListBytes`) and
+  `readLinks` (`sftpLinkMax`, a few workers, within `sftpListDeadline` with the listing) fills
+  link targets, folders and broken links and reports links the connection kept it from;
+  `Open` is `OpenContext` (a `contextOpener`, reached through `openIn(ctx, src, path)` in `source.go`, used
+  by the import engine and `previewRequest.open`, so a job's or a preview's cancel ends a read
+  under way) and checks regular before and after (`sftpFile` reads at most `sftpReadMax` per
+  call). The
+  model: `m.connectSFTP(paneID, target, dir)` (shares an adopted connection, else
+  `sftpConnectedMsg`, which adopts it and loads the pane); `offerSFTPLogin` opens an
+  `sftpLoginOffer` (a `confirmModal` per target, `openBelow`) for `connectInTerminal` on
+  `errSSHNeedsTerminal`, from a connect or from `directoryLoadedMsg` of an `*sftpSource`; `openSFTPConnect` is the palette's
+  `sftp_connect` prompt; `syncConns` (after every message, in `Update`) closes connections no
+  pane, tab (or archive entered from it: `enteredFrom`), pending listing, plan (`m.planning`, set by `transfer`, cleared by
+  `transferPlannedMsg`), conflict dialog or job (`jobSpec.sources`, `jobManager.holds`) holds. The header
+  draws `label:` and the path with the remote home as `~` (`pane.breadcrumb`). A reload that fails
+  for the connection (`transportError`) sets `directoryLoadedMsg.keepShown`, and
+  `applyListing` keeps the listing shown.
 - `open.go` — Enter on a file. `openRule` is one `[[open]]` entry of the config, checked by
   `checkOpenRules` (errors read `open[N]`); `pickOpener` returns the first rule matching by name
   and by `detectMIME` (gabriel-vasile/mimetype on the first 3 KiB, read lazily); `argv` puts the
@@ -785,8 +833,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `m.driveErr` say a listing is under way or failed. `offerDriveTerminal` turns polkit's
   refusal (`driveTerminalArgv`) into a question to run udisksctl through `runInTerminal`, over the
   picker when it is on top, else `openBelow`; it runs with `runOptions.relist`, and
-  `programExitedMsg.relist` reads the drives again. Enter on a host calls `m.connectHost(paneID, host)`, the hook for SFTP
-  (`errConnectLater` until then). `driveGlyphs` has the Unicode and ASCII marks.
+  `programExitedMsg.relist` reads the drives again. Enter on a host calls `m.connectHost(paneID, host)`, which
+  connects the pane with `m.connectSFTP` (target `sshTarget{host: Name}`, the remote home). `driveGlyphs` has the Unicode and ASCII marks.
 - `mount.go` — `mountOf` returns a `mountKey`: the mount ID from `STATX_MNT_ID` (Linux 5.8),
   else `st_dev`, which cannot tell a bind mount of the same filesystem. Tests replace the
   `mountOf` variable to make a directory look like a mount point.
@@ -843,7 +891,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]`, `[preview]`, `[shell]` and `[archives]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `config.go` — `config.toml` (sections `[keys]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`). `config.actions()` applies its
   `[keys]` (`renamedActions` gives the error for an old action name, `delete`) to `defaultActions()`: a named action gets exactly the listed keys, and other actions
   lose those keys. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press

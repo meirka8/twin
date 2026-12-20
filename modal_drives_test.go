@@ -529,18 +529,27 @@ func TestDrivePickerGoToSwap(t *testing.T) {
 	}
 }
 
-// Enter on a host is the connect hook, which says it is not there yet.
+// Enter on a host connects the pane to it over SFTP, on the remote home, by the name as
+// the config writes it.
 func TestDrivePickerHost(t *testing.T) {
 	pickerHome(t, "Host box\n")
+	root, log := fakeServer(t, "")
+	mkdirs(t, root, "home/user")
+	writeFiles(t, filepath.Join(root, "home", "user"), "x", "notes")
 	dir := t.TempDir()
 	m := newTestModel(t, dir, dir)
+	m.cfg.SSH.Program = fakeProgram(t)
+	t.Cleanup(m.sftp.closeAll)
 	f := &fakeDrives{lsblk: []string{stickJSON("u1")}}
 	f.install(t)
 	m = send(t, m, altF1)
 	m = pickerTo(t, m, "hbox")
 	m = send(t, m, press(tea.KeyEnter))
-	if note := picker(t, m).note; !strings.Contains(note, "later step") {
-		t.Fatalf("note %q", note)
+	if !isSFTP(m.leftPane.source) || m.leftPane.path != "/home/user" || len(m.modals) != 0 {
+		t.Fatalf("pane on %T at %q, modals %d, log %+v", m.leftPane.source, m.leftPane.path, len(m.modals), m.errLog)
+	}
+	if argv := fakeArgvs(t, log)[0]; argv[len(argv)-2] != "box" {
+		t.Errorf("argv %q", argv)
 	}
 }
 
