@@ -212,11 +212,21 @@ func explainExit(program string, err error) error {
 }
 
 // fileOpenedMsg reports a program started on a file: only a failure to start is reported.
+// hint, when set, is a notice for the user either way (what to install to browse the file).
 type fileOpenedMsg struct {
-	err error
+	err  error
+	hint string
 }
 
-func (msg fileOpenedMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }
+func (msg fileOpenedMsg) apply(m *model) tea.Cmd {
+	switch {
+	case msg.hint == "":
+		return m.reportError(msg.err)
+	case msg.err != nil:
+		return m.reportError(fmt.Errorf("%w. %s", msg.err, msg.hint))
+	}
+	return m.notify(msg.hint)
+}
 
 // openFileMsg asks for the file f of src, listed in the pane paneID on dir, to be opened,
 // with the [[open]] rules of the config at the time it arrives; or entered, if it is an

@@ -50,20 +50,21 @@ jobs:
         run: |
           sudo mkdir -p /mnt/twin-xdev
           sudo mount -t tmpfs -o size=64m,mode=1777 tmpfs /mnt/twin-xdev
-      - name: Install the shells the quoting is checked against, and tmux for the splits
+      - name: Install the shells the quoting is checked against, tmux for the splits and 7-Zip
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zsh fish ksh mksh tmux
+          sudo apt-get install -y --no-install-recommends zsh fish ksh mksh tmux p7zip-full # 7-Zip itself on Ubuntu 24.04, through the transitional package
       - name: go test
         shell: bash # Runs with pipefail, so a failing test fails the step despite tee
         env:
           TWIN_XDEV_DIR: /mnt/twin-xdev
           TWIN_SHELLS_REQUIRED: "1" # TestQuoteRoundTripRealShells fails if sh, dash, bash, zsh, fish, ksh or mksh is missing
           TWIN_TMUX_REQUIRED: "1" # The real tmux tests fail rather than skip without tmux 3.0 or GNU env -C
+          TWIN_7Z_REQUIRED: "1" # TestSevenZipRealProgram fails rather than skips without 7zz, 7z or 7za
         run: go test -race -count=1 -v ./... | tee "$RUNNER_TEMP/test.log"
-      - name: Check the cross-device, shell and tmux tests ran
+      - name: Check the cross-device, shell, tmux and 7-Zip tests ran
         run: |
-          for test in TestMoveAcrossRealDevices TestTrashAcrossRealDevices TestTrashKeyAcrossRealDevices TestQuoteRoundTripRealShells TestRealTmuxSplit TestRealTmuxDetection TestRealTmuxSplitFolderGone; do
+          for test in TestMoveAcrossRealDevices TestTrashAcrossRealDevices TestTrashKeyAcrossRealDevices TestQuoteRoundTripRealShells TestRealTmuxSplit TestRealTmuxDetection TestRealTmuxSplitFolderGone TestSevenZipRealProgram; do
             if ! grep -q -- "--- PASS: $test " "$RUNNER_TEMP/test.log"; then
               echo "::error::$test did not pass (for the cross-device tests: TWIN_XDEV_DIR is not on another filesystem, or has no usable trash)"
               exit 1

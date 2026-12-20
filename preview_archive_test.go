@@ -661,7 +661,7 @@ func TestArchiveCompressions(t *testing.T) {
 	mustNotContain(t, lines, "damaged")
 
 	lines = archiveLines(t, archiveIn(t, dir, "small.7z", read("small.7z")))
-	mustContain(t, lines, "7z archive", "Twin does not list the contents of 7-Zip archives")
+	mustContain(t, lines, "7z archive", "Install 7-Zip")
 }
 
 // A cancelled preview stops and reports the cancel, for a zip and a tar's second stage.

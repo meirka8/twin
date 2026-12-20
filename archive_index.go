@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -22,7 +23,8 @@ import (
 // in memory. Rules:
 //
 //   - Formats: zip (by its central directory), tar, and tar compressed with gzip, bzip2,
-//     xz or zstd (archive_read.go). 7-Zip and single compressed files are not indexed.
+//     xz or zstd (archive_read.go); 7-Zip through its program (archive_7z.go), which lists it
+//     into this same index. Single compressed files are not indexed.
 //   - Names are the archive's bytes, UTF-8 or not, drawn only through safeText. A name is
 //     split at "/" (and in a zip at "\" too, which Windows tools write) into parts; empty
 //     and "." parts are dropped, a leading "/" makes no difference (the name is read from
@@ -66,7 +68,7 @@ const archiveNodeCost = 200
 
 var (
 	errIndexFull       = errors.New("full")
-	errNotIndexed      = errors.New("not an archive Twin browses (a zip or a tar)")
+	errNotIndexed      = errors.New("not an archive Twin browses (a zip, a tar or, with 7-Zip installed, a 7z)")
 	errMemberEncrypted = errors.New("is encrypted; Twin cannot read it")
 	errMemberSparse    = errors.New("is a sparse file; Twin cannot read those inside an archive")
 	errMemberDamaged   = errors.New("is damaged in the archive: its checksum does not match")
@@ -78,7 +80,8 @@ var (
 type memberAt struct {
 	off    int64 // A zip's: of its local header, in the file; a tar's: of its data, in the unpacked stream
 	zip    zipMember
-	sparse bool // A sparse tar member: its data is not one run
+	sparse bool            // A sparse tar member: its data is not one run
+	sz     *sevenZipMember // A 7z member: how 7-Zip is asked for it (archive_7z.go)
 }
 
 // archiveNode is an entry of the index.
@@ -107,6 +110,8 @@ type archiveIndex struct {
 
 	// What was left out or changed, for the notes.
 	dotdot, absolute, nul, dups, clashes, hardMissing, unknown int
+	garbled, noLink                                            int   // A 7z's: entries its listing garbled, links whose target was not read
+	solid                                                      bool  // A solid 7z: a member read unpacks its block up to it
 	stop                                                       error // Why it ended before the archive did
 }
 
@@ -165,7 +170,16 @@ func (ix *archiveIndex) split(raw string) (parts []string, ok bool) {
 }
 
 // cost is what n is counted for in memory.
-func (n *archiveNode) cost() int64 { return int64(archiveNodeCost + len(n.name) + len(n.link)) }
+func (n *archiveNode) cost() int64 {
+	c := int64(archiveNodeCost + len(n.name) + len(n.link))
+	if n.at.sz != nil {
+		c += int64(sevenZipMemberCost + len(n.at.sz.path))
+	}
+	return c
+}
+
+// sevenZipMemberCost is what a sevenZipMember takes besides its name.
+const sevenZipMemberCost = 48
 
 // refund takes the node n, replaced, off what the index holds. A replaced folder holds no
 // entries: only a file is ever replaced.
@@ -272,6 +286,8 @@ func (ix *archiveIndex) notes() []string {
 	count(ix.clashes, "of the same name as a folder: the folder is listed")
 	count(ix.hardMissing, "left out as hard links to entries not in the archive")
 	count(ix.unknown, "of a type Twin does not know left out")
+	count(ix.garbled, "whose listing by 7-Zip Twin could not read left out")
+	count(ix.noLink, "listed as symlinks whose target Twin did not read")
 	switch {
 	case errors.Is(ix.stop, errIndexFull):
 		out = append(out, fmt.Sprintf("only the first %d entries are listed: %v", ix.nodes, ix.stop))
@@ -346,6 +362,12 @@ func buildArchiveIndex(ctx context.Context, ra io.ReaderAt, size int64, name str
 	format, comp := sniffArchive(name, head)
 	switch format {
 	case zipArchive, tarArchive:
+	case sevenZipArchive:
+		f, ok := ra.(*os.File)
+		if !ok || !has7zMagic(head) {
+			return nil, errNotIndexed
+		}
+		return build7zIndex(ctx, f, size, prog)
 	case compressedStream:
 		format = tarArchive
 	default:

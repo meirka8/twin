@@ -22,16 +22,19 @@ import (
 )
 
 // The listing of an archive (5.9), in quick view and F3: what it holds, read in-process,
-// never unpacked to disk and never by another program.
+// never unpacked to disk and never by another program but 7-Zip, for a 7z archive.
 //
 // Rules:
 //
 //   - Formats: zip (and what is a zip inside: jar, docx, epub...), tar, tar compressed with
 //     gzip, bzip2, xz or zstd, and one file compressed with one of those (its name and, when
 //     cheap, its size: gzip's trailer on a local file, zstd's frame header). A 7-Zip archive
-//     is named, not listed: the Go readers of 7z decompress its header in memory with no
-//     bound and pull in a dozen modules. The format comes from the magic bytes of the head,
-//     then from the extension (a zip with a stub in front, an old tar).
+//     is listed by the 7-Zip program, never in-process: the Go readers of 7z decompress its
+//     header in memory with no bound and pull in a dozen modules. Without the program it is
+//     named only. The format comes from the magic bytes of the head,
+//     then from the extension (a zip with a stub in front, an old tar). With 7-Zip installed
+//     (and [preview] programs on), a 7z archive on a local file is listed by it, in a second
+//     stage, within archiveTimeBudget (archive_7z.go has the rules of running it).
 //   - Nothing an archive holds touches the filesystem: the names are only drawn, through
 //     safeText, in the order stored. An entry whose name, or whose link's target, is
 //     absolute or has a ".." part is counted and marked "(unsafe path)", never resolved; a
@@ -102,8 +105,7 @@ func (archivePreviewer) preview(req previewRequest) (previewStage, error) {
 		}
 		return previewStage{doc: previewDoc{kind: archiveKind, lines: l.lines(req.styles, g, req.width)}}, nil
 	case sevenZipArchive:
-		lines := []string{"7z archive, " + formatBytes(req.file.Size), "Twin does not list the contents of 7-Zip archives"}
-		return previewStage{doc: previewDoc{kind: archiveKind, lines: lines}}, nil
+		return sevenZipStages(req, g), nil
 	case tarArchive:
 		return tarStages(req, uncompressed, g), nil
 	case compressedStream:
@@ -136,6 +138,89 @@ func tarStages(req previewRequest, comp compression, g treeGlyphs) previewStage 
 		return previewStage{doc: previewDoc{kind: archiveKind, lines: l.lines(req.styles, g, req.width)}}, nil
 	}
 	return previewStage{doc: first, next: next}
+}
+
+// sevenZipStages is a 7z archive's listing through 7-Zip (archive_7z.go): a line saying it
+// is being read, then the listing; without the program (or with programs off), a note that
+// says so, transient.
+func sevenZipStages(req previewRequest, g treeGlyphs) previewStage {
+	title := "7z archive, " + formatBytes(req.file.Size)
+	tool := ""
+	if !req.opts.noPrograms {
+		tool = sevenZipTool()
+	}
+	if tool == "" {
+		line := "Install 7-Zip (7zz or 7z) to list the contents of 7z archives."
+		if req.opts.noPrograms {
+			line = "Listing a 7z archive needs 7-Zip, and [preview] programs is off."
+		}
+		st := noteStage(archiveKind, line)
+		st.doc.lines = append([]string{title}, st.doc.lines...)
+		return st
+	}
+	first := previewDoc{kind: archiveKind, lines: []string{title, "Reading the listing" + g.ellipsis}}
+	next := func(ctx context.Context) (previewStage, error) {
+		req := req
+		req.ctx = ctx
+		l := archiveListing{format: "7z", size: req.file.Size, declared: -1}
+		passing, err := list7zPreview(req, tool, &l)
+		if err != nil {
+			return previewStage{}, err
+		}
+		return previewStage{doc: previewDoc{kind: archiveKind, lines: l.lines(req.styles, g, req.width)}, transient: passing}, nil
+	}
+	return previewStage{doc: first, next: next}
+}
+
+// list7zPreview lists the 7z archive req.file into l, within the time budget. Only a local
+// file is listed: 7-Zip gets it as fd 3. transient is a listing that is not cached: cut by
+// the time budget, or the program failed (another try may do better).
+func list7zPreview(req previewRequest, tool string, l *archiveListing) (transient bool, _ error) {
+	rc, err := req.open()
+	if err != nil {
+		return false, err
+	}
+	defer rc.Close()
+	of := osFileOf(rc)
+	if of == nil {
+		l.unlisted = "A 7z archive is listed on local files only; enter it (Enter) to browse it"
+		return false, nil
+	}
+	if st, err := of.Stat(); err == nil {
+		l.size = st.Size()
+	}
+	run, stop := context.WithTimeout(req.ctx, archiveTimeBudget)
+	defer stop()
+	head, err := list7z(run, tool, of, 0, func(it sevenZipItem) error {
+		if it.garbled != nil {
+			return nil
+		}
+		e := archiveEntry{name: it.path, mode: oneType(it.mode), size: it.size, mod: it.mtime, encrypted: it.encrypted}
+		if e.mode.IsDir() {
+			e.size = -1
+		}
+		l.add(e)
+		return nil
+	})
+	if head.solid {
+		l.notes = append(l.notes, "Solid: each file read unpacks the archive up to it")
+	}
+	switch {
+	case req.ctx.Err() != nil:
+		return false, req.ctx.Err()
+	case err == nil:
+		return false, nil
+	case errors.Is(err, context.DeadlineExceeded):
+		l.stop = errTimeBudget
+	case errors.Is(err, errSevenZipLocked):
+		l.unlisted = "Its names are encrypted: Twin cannot list it"
+		return false, nil
+	case l.seen == 0:
+		l.unlisted = "7-Zip could not list it: " + oneLine(err)
+	default:
+		l.stop = err
+	}
+	return true, nil
 }
 
 // The budgets a listing stops at; see the rules at the top.
@@ -254,8 +339,9 @@ type archiveListing struct {
 	declared  int // How many entries the archive says it has; -1 when it does not say
 	encrypted int
 	unsafe    int
-	stop      error  // Why it ended before the archive did: a budget, or damage
-	unlisted  string // Why it was not read at all
+	stop      error    // Why it ended before the archive did: a budget, or damage
+	unlisted  string   // Why it was not read at all
+	notes     []string // Said under the totals (a solid 7z)
 }
 
 // archiveDocMax is the most bytes of lines a listing draws: rows past it are counted in
@@ -346,6 +432,9 @@ func (l archiveListing) lines(st *styles, g treeGlyphs, width int) []string {
 		} else {
 			out = append(out, note("The archive is damaged: "+oneLine(l.stop)))
 		}
+	}
+	for _, n := range l.notes {
+		out = append(out, note(n))
 	}
 	if l.encrypted > 0 {
 		out = append(out, note(nEntries(l.encrypted)+" encrypted: names and sizes only"))

@@ -27,7 +27,9 @@ import (
 //     inside (unpacked a little to tell, under guardArchive); or it has no name of the
 //     archive preview's and its content is a plain archive by its type (a zip, not a docx).
 //     A .jar, a .docx, an .epub are zips that open as what they are, with their program, as
-//     a single compressed file and a 7-Zip archive do. A member of an archive (any source
+//     a single compressed file does. A 7-Zip archive (by its content, whatever its name; by
+//     its name inside an archive) is entered with 7-Zip installed (archive_7z.go), else it
+//     opens with its program and a notice says what to install. A member of an archive (any source
 //     that is not local) is entered by its name alone (namedArchive): nothing of it is read
 //     in the command that decides, and its content is checked by the job that indexes it.
 //     Not when [archives] enter = false, nor when an [[open]] rule matches the file by its
@@ -244,9 +246,12 @@ func (s *archiveSource) OpenContext(ctx context.Context, p string) (io.ReadClose
 	}
 	var r io.ReadCloser
 	err = guardSource("open", func() (err error) { // A decoder's constructor is not Twin's code either
-		if s.idx.format == zipArchive {
+		switch s.idx.format {
+		case zipArchive:
 			r, err = openZipMember(ra, s.file.size, n.at.zip, n.size)
-		} else {
+		case sevenZipArchive:
+			r, err = open7zMember(ctx, ra, n)
+		default:
 			r, err = openTarMember(ctx, ra, s.file.size, s.idx.comp, n.at, n.size)
 		}
 		return err
@@ -291,7 +296,7 @@ func namedArchive(name string) bool {
 // local file it reads the start of it; on any other, it decides by the name.
 func browsable(src Source, f file) bool {
 	if !readsLocal(src) {
-		return namedArchive(f.Name)
+		return namedArchive(f.Name) || named7z(f.Name) && sevenZipTool() != ""
 	}
 	head, _, err := readHead(src, f.Path, mimeHead)
 	if err != nil {
@@ -305,6 +310,8 @@ func browsable(src Source, f file) bool {
 		if namedArchive(f.Name) {
 			return true
 		}
+	case sevenZipArchive: // Whatever its name, with 7-Zip to read it
+		return has7zMagic(head) && sevenZipTool() != ""
 	case compressedStream:
 		if namedTar(f.Name) {
 			return true
@@ -591,8 +598,26 @@ func enterOrOpenCmd(msg openFileMsg, rules []openRule) tea.Cmd {
 		if err := localOnly("Open", msg.src); err != nil {
 			return fileOpenedMsg{err: err}
 		}
-		return openWithCmd(msg.src, msg.f.Path, rules)()
+		opened := openWithCmd(msg.src, msg.f.Path, rules)()
+		if o, ok := opened.(fileOpenedMsg); ok && sevenZipUnbrowsed(msg.src, msg.f) {
+			o.hint = "Install 7-Zip (7zz or 7z) to browse 7z archives in Twin"
+			return o
+		}
+		return opened
 	}
+}
+
+// sevenZipUnbrowsed reports whether f of src is a 7z archive that Enter would enter with
+// 7-Zip installed.
+func sevenZipUnbrowsed(src Source, f file) bool {
+	if sevenZipTool() != "" {
+		return false
+	}
+	if !readsLocal(src) {
+		return named7z(f.Name)
+	}
+	head, _, err := readHead(src, f.Path, mimeHead)
+	return err == nil && has7zMagic(head)
 }
 
 // rereadArchiveCmd looks at the archive s of the pane paneID: the same file, the pane
