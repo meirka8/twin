@@ -8,7 +8,7 @@ title: Configuration
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys (and their preset), the theme, the view, the panes, the previews, the jobs, the copy options and the programs that open files. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys (and their preset), the theme (also from eza's `theme.yml`), the view, the panes, the previews, the jobs, the copy options, the programs that open files and the [plugins](manual.html#plugins). Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml

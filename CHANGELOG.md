@@ -15,19 +15,34 @@ Phase 8, to be released as 1.0.0.
 ### Added
 
 - Key presets: `[keymap] preset` is `twin` (the default), `mc`, `tc` or `vim`, with
-  `type_to_search` and the keys of `[keys]` over the preset. The vim preset moves with hjkl, g,
-  G, Ctrl+D and Ctrl+U.
-- `[theme] eza = true` reads eza's `theme.yml`, under `[theme.colors]` and over the built-in theme.
-- Plugins: `[[plugin]]` entries run a program as an action, with a versioned JSON contract
-  (plugin API v1): the program gets the pane's folder and targets on stdin and answers with
-  notices and moves of the interface (focus, select, go to, reload). Twin never does file
-  operations on a plugin's say.
-- Packages: `.deb` and `.rpm` from the release workflow, a Nix flake (`nix run
-  github:meirka8/twin`), a man page (`man twin-fm`) generated from the actions registry.
-- Speed: a folder of 100,000 entries reads and draws in under 100 ms on a warm cache; a
-  benchmark and a CI gate (250 ms, and counting gates on the work done) keep it so.
+  `type_to_search` and the keys of `[keys]` over the preset. The vim preset moves with `hjkl`,
+  `g`, `G`, Ctrl+D and Ctrl+U, and gives `d` (trash, always asking first), `r`, `v`, `o` and `q`
+  to actions that ask or can be undone; `/` starts the quick search and no letter does. New
+  actions for it and for any `[keys]`: Swap Panes, Parent, Quick Search, Cursor Down and Up,
+  First and Last Entry, Half Page Down and Up, Open and Trash (Ask).
+- `[theme] eza = true` (or a path) reads eza's `theme.yml`: file kinds, git states, sizes and
+  punctuation map to Twin's colours, and `filenames` and `extensions` colour names. It goes under
+  `[theme.colors]` and `LS_COLORS`.
+- Plugins: `[[plugin]]` entries run a program as the action `plugin.NAME`, with a versioned JSON
+  contract (plugin API 1). The program is opened and checked (a regular executable file, yours or
+  root's, not writable by others) and run from that descriptor, with no shell, in a job with a
+  timeout and limits. It gets the panes' folders, selection and targets on stdin and answers with
+  a notice or an error and, optionally, moves of the interface: put the cursor on an entry,
+  select entries, go to a folder, read a pane again. Each move applies only while the pane still
+  shows what the request described and while you have not moved on or opened a dialog.
+  Twin never changes a file on a plugin's say.
+- Terminal plugins: `terminal = true` runs a plugin in Twin's terminal (a picker such as fzf),
+  with the request on file descriptor 3 and the reply on 4.
+- Packages: `.deb` and `.rpm` for amd64 and arm64 from the release workflow, a Nix flake (`nix run
+  github:meirka8/twin`) and a man page (`man twin-fm`) generated from the actions registry and
+  the flags.
+- Speed: a folder of 100,000 entries reads and draws in about 70 ms on a warm cache (before,
+  about 460 ms; Ryzen 9 3900X, tmpfs). The folder is read by file descriptor with `statx`, in
+  parallel above 2,000 entries, and only the rows on screen are styled. A benchmark, counting
+  gates in every test run and a wall-clock gate in CI (250 ms) keep it so.
 - Demo GIFs in the README, recorded with vhs by a manual workflow.
-- A documentation site built from DOCUMENTATION.md and the actions registry, on GitHub Pages.
+- A documentation site at <https://meirka8.github.io/twin/>, built on GitHub Pages from
+  DOCUMENTATION.md and the actions registry.
 - Fuzz tests for the parsers of input Twin does not control: LS_COLORS, SSH targets and
   config, menu commands, archive names, git status, shell words and eza's theme.
 - `renamedSettings`: a setting renamed in a later version still works, with a notice.
@@ -40,6 +55,17 @@ Phase 8, to be released as 1.0.0.
   `twin-fm`. `go install github.com/meirka8/twin@latest` installs a binary called `twin`.
 - The module is `github.com/meirka8/twin`.
 - The licence is MIT.
+- A folder is listed with its identity taken when it is opened, so a folder swapped while it is
+  read is reported and never shown under another's identity.
+
+### Security
+
+- Every program Twin starts in a browsed folder (openers, the editor, the user menu, Ctrl+O,
+  the splits and plugins) gets only the absolute entries of `PATH`, so a program planted in the
+  folder, or `.` or an empty entry in `PATH`, cannot stand in for one.
+- For half a second after a plugin moved a cursor, a selection or a pane, Copy, Move, Trash,
+  Delete, Rename, Multi-Rename and Pack refuse and ask to press again, so a key pressed at that
+  instant does not act on what the plugin chose.
 
 ## 0.9.0 - Virtual filesystems
 

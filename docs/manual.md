@@ -51,7 +51,11 @@ it was in when Twin last quit, or in the current directory if that one is gone (
 [State](#state)).
 
 `twin-fm --help` lists the options; `twin-fm --version` prints the version. Any other argument is an
-error.
+error. The release archives, the packages and the Nix flake install a man page, `man twin-fm`, which
+lists the options, the actions with their keys and the environment variables.
+
+A folder of 100,000 entries is read and drawn in about 70 ms on a warm cache (a desktop, a
+tmpfs); the entries are read in parallel above 2,000 and only the rows on screen are styled.
 
 ### Changing the shell's directory on exit
 
@@ -2333,7 +2337,7 @@ active.
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
-`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys (and their preset), the theme, the view, the panes, the previews, the jobs, the copy options and the programs that open files. Twin checks
+`XDG_CONFIG_HOME` is not set. The file is optional, and it sets the keys (and their preset), the theme (also from eza's `theme.yml`), the view, the panes, the previews, the jobs, the copy options, the programs that open files and the [plugins](#plugins). Twin checks
 it every two seconds and applies a change right away, without a restart.
 
 ```toml
@@ -2890,7 +2894,12 @@ These are tracked in the [roadmap](https://github.com/meirka8/twin/blob/main/Twi
 - A bind mount of the same filesystem is detected through the kernel's mount ID, which kernels
   before 5.8 do not give. There Twin cannot tell one inside a tree being deleted, copied or moved
   from the rest of it, and may refuse a btrfs subvolume as another filesystem.
-- The config file sets the keys, the theme, the view, the panes, the previews, the archives, the jobs and the copy options so far.
+- Plugins are programs started by Twin as you, with no sandbox beyond the checks on the program
+  and its limits; there is no embedded scripting language. A plugin's reply moves the panes and
+  never changes a file.
+- The presets have no chords (mc's Ctrl+X C, vim's `dd` and `gg`) and no counts; see
+  [Key presets](#key-presets). eza's `is_bold` and the other styles of its file kinds are not
+  used; see [Theme](#theme).
 - A pane's directory history is not saved; only the visit counts behind Recent are.
 - A pane's sort, filter and hidden-files choice are not saved in `state.json`; each session
   starts from `[panes]`.
@@ -2971,6 +2980,9 @@ the list showing.
 | `multirename.go`, `modal_multirename.go` | Multi-rename: the rule, the plan and the job; the dialog |
 | `watch.go` | Watching the panes' directories and reloading them when they change |
 | `config.go` | Reading `config.toml`, applying its keys and watching it for changes |
+| `keymaps.go` | The key presets (`mc`, `tc`, `vim`) and `type_to_search` |
+| `eza_theme.go` | Reading eza's `theme.yml` for `[theme] eza` |
+| `plugin.go`, `plugin_contract.go`, `plugin_reply.go`, `plugin_terminal.go` | Plugins: running the program, the JSON request and reply, the moves a reply asks for, terminal plugins |
 | `state.go` | Saving and reading the state: favorites, visit counts and the right pane's directory |
 | `history.go`, `modal_history.go` | Each pane's directory history, the visit counts behind Recent, the zoxide import; the history list |
 | `view.go`, `styles.go` | Rendering and its styles |

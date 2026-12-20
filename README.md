@@ -24,6 +24,13 @@ of `~/.ssh/config`; Alt+S connects a pane to a server over SFTP through your own
 can browse, view, copy both ways, make folders, rename and delete. See "Archives", "Pack",
 "Drive picker" and "SFTP" in the documentation.
 
+Key presets (`[keymap] preset = "mc"`, `"tc"` or `"vim"`) bring the keys you know; `[theme] eza =
+true` takes colours from eza's `theme.yml`. A `[[plugin]]` entry runs a program of yours as an
+action, with a JSON contract for the folders and the selection it is given and for the notices
+and moves it may answer with; Twin never changes a file on a plugin's say. A folder of 100,000
+entries is read and drawn in about 70 ms. See "Key presets", "Plugins" and "Theme" in the
+documentation, and `man twin-fm`.
+
 ## Demos
 
 ![The tour: two panes, navigation, quick view and the palette](docs/demo/tour.gif)
@@ -66,6 +73,8 @@ are recommended, not required. With Nix (flakes enabled):
 nix run github:meirka8/twin                # try it
 nix profile install github:meirka8/twin   # install it
 ```
+
+An AUR package is coming.
 
 `go install github.com/meirka8/twin@latest` also works, but Go names the binary after the last
 element of the module path, so it installs `twin`; rename it
