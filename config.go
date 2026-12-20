@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -53,6 +55,9 @@ type config struct {
 	Archives archivesConfig `toml:"archives"`
 	// SSH is the [ssh] section: the ssh program of SFTP panes; see ssh_transport.go.
 	SSH sshConfig `toml:"ssh"`
+
+	// renamed are the notices for settings the file gives under an old name (renamedSettings).
+	renamed []string
 }
 
 // archivesConfig is the [archives] section.
@@ -169,19 +174,167 @@ func xdgDir(env, fallback string) (string, error) {
 }
 
 // readConfig reads the config file at path; a missing file is an empty config. A setting
-// Twin does not know is an error, so that a typo does not go unnoticed.
+// Twin does not know is an error, so that a typo does not go unnoticed. One that is in
+// renamedSettings works under its old name, with a notice.
 func readConfig(path string) (config, error) {
-	var c config
-	md, err := toml.DecodeFile(path, &c)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return config{}, nil
 	}
+	if err != nil {
+		return config{}, err
+	}
+	var c config
+	md, err := toml.Decode(string(data), &c)
 	if err != nil {
 		if dotted := dottedKeys(path); dotted != nil {
 			return config{}, dotted
 		}
 		return config{}, err
 	}
+	if old := renamedIn(md); len(old) > 0 {
+		return readRenamed(string(data), old)
+	}
+	return c, unknownSettings(md)
+}
+
+// renamedSetting says what a setting that was renamed is now: to is its dotted name now
+// (bare names only, no quoting), or empty for one that cannot be mapped, which why explains.
+type renamedSetting struct {
+	to, why string
+}
+
+// renamedSettings are the names config settings had in earlier versions, by dotted name
+// ("view.watch", as toml.Key.String writes it). A config that still uses one works, with a
+// notice that names the new one, for the whole minor series after the rename (see Stability
+// in DOCUMENTATION.md); one that cannot be mapped is an error that says what to write. A
+// setting inside an array of tables ([[open]], [[menu]], [[plugin]]) cannot be listed here.
+// No setting has been renamed yet.
+var renamedSettings = map[string]renamedSetting{}
+
+// renamedIn returns the settings of the file that md did not decode and that are in
+// renamedSettings, as their keys, sorted by name.
+func renamedIn(md toml.MetaData) []toml.Key {
+	var old []toml.Key
+	for _, key := range md.Undecoded() {
+		if _, ok := renamedSettings[key.String()]; ok {
+			old = append(old, key)
+		}
+	}
+	slices.SortFunc(old, func(a, b toml.Key) int { return strings.Compare(a.String(), b.String()) })
+	return old
+}
+
+// readRenamed decodes data again with the settings of old moved to their new names, which
+// is how they decode, and returns the config with a notice for each. A setting that cannot
+// be mapped, or that the file also gives under its new name, is an error.
+func readRenamed(data string, old []toml.Key) (config, error) {
+	var raw map[string]any
+	if _, err := toml.Decode(data, &raw); err != nil {
+		return config{}, err
+	}
+	var errs []error
+	var notices, moved []string
+	for _, key := range old {
+		name := key.String()
+		r := renamedSettings[name]
+		if r.to == "" {
+			errs = append(errs, fmt.Errorf("setting %s is not used any more: %s", name, r.why))
+			continue
+		}
+		to := strings.Split(r.to, ".")
+		if _, there := lookupSetting(raw, to); there {
+			errs = append(errs, fmt.Errorf("setting %s is now %s, and the file gives both; keep %s", name, r.to, r.to))
+			continue
+		}
+		v, ok := lookupSetting(raw, key)
+		if !ok {
+			errs = append(errs, fmt.Errorf("setting %s cannot be renamed automatically; write it as %s", name, r.to))
+			continue
+		}
+		removeSetting(raw, key)
+		if err := storeSetting(raw, to, v); err != nil {
+			errs = append(errs, fmt.Errorf("setting %s is now %s: %w", name, r.to, err))
+			continue
+		}
+		moved = append(moved, fmt.Sprintf("%s (now %s)", name, r.to))
+		notices = append(notices, fmt.Sprintf("setting %s is now called %s; the old name still works for now", name, r.to))
+	}
+	if len(errs) > 0 {
+		return config{}, errors.Join(errs...)
+	}
+	what := "setting " + strings.Join(moved, ", ")
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(raw); err != nil {
+		return config{}, fmt.Errorf("%s: %w", what, err)
+	}
+	var c config
+	md, err := toml.Decode(buf.String(), &c) // The positions in buf mean nothing to the user
+	if err != nil {
+		err = errors.New(tomlPosition.ReplaceAllString(err.Error(), ""))
+		return config{}, fmt.Errorf("%s: %w", what, err)
+	}
+	if err := unknownSettings(md); err != nil {
+		return config{}, err
+	}
+	c.renamed = notices
+	return c, nil
+}
+
+// tomlPosition is the "toml: line 2 (last key "view.watch"): " the decoder starts an error
+// with, which in text made from a map points nowhere in the user's file.
+var tomlPosition = regexp.MustCompile(`^toml: (line \d+( \(last key "[^"]*"\))?: )?`)
+
+// lookupSetting finds the setting with these key parts in the decoded file; false when a
+// part is missing or is not a table (an array of tables is not walked).
+func lookupSetting(raw map[string]any, parts []string) (any, bool) {
+	cur := raw
+	for _, part := range parts[:len(parts)-1] {
+		next, ok := cur[part].(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		cur = next
+	}
+	v, ok := cur[parts[len(parts)-1]]
+	return v, ok
+}
+
+// removeSetting deletes the setting with these key parts, and the tables it leaves empty.
+func removeSetting(raw map[string]any, parts []string) {
+	if len(parts) == 1 {
+		delete(raw, parts[0])
+		return
+	}
+	if sub, ok := raw[parts[0]].(map[string]any); ok {
+		removeSetting(sub, parts[1:])
+		if len(sub) == 0 {
+			delete(raw, parts[0])
+		}
+	}
+}
+
+// storeSetting sets the setting with these key parts, making the tables on the way.
+func storeSetting(raw map[string]any, parts []string, v any) error {
+	cur := raw
+	for _, part := range parts[:len(parts)-1] {
+		switch next := cur[part].(type) {
+		case nil:
+			sub := make(map[string]any)
+			cur[part] = sub
+			cur = sub
+		case map[string]any:
+			cur = next
+		default:
+			return fmt.Errorf("%s is not a section", part)
+		}
+	}
+	cur[parts[len(parts)-1]] = v
+	return nil
+}
+
+// unknownSettings returns an error for each setting of the file that Twin does not know.
+func unknownSettings(md toml.MetaData) error {
 	var errs []error
 	unknown := make(map[string]bool)
 	for _, key := range md.Undecoded() {
@@ -194,7 +347,7 @@ func readConfig(path string) (config, error) {
 		}
 		errs = append(errs, fmt.Errorf("unknown setting %s", key))
 	}
-	return c, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // loadConfig reads the config file at path and returns it with the actions it gives keys
@@ -205,6 +358,7 @@ func loadConfig(path string) (config, []action, error) {
 	if err != nil {
 		return config{}, nil, inFile(path, err)
 	}
+	c = c.withRenamedActions()
 	actions, keysErr := c.actions()
 	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), checkPlugins(c.Plugins), c.Preview.check(), c.Shell.check(), c.SSH.check()); err != nil {
 		return config{}, nil, inFile(path, err)
@@ -226,6 +380,9 @@ func (m *model) setConfig(c config, actions []action) {
 	m.applyPanes(m.cfg.Panes, c.Panes)
 	m.cfg = c
 	m.ezaNotices()
+	for _, note := range c.renamed {
+		m.logNotice(note)
+	}
 	m.jobs.setLimit(c.Jobs.concurrency())
 	m.setHistoryLimit()
 	m.setActions(actions)
@@ -262,11 +419,49 @@ func inFile(path string, err error) error {
 	return errors.Join(errs...)
 }
 
-// renamedActions are the names actions had in earlier versions, with what replaced them,
-// for the error a config that still uses one gets.
-var renamedActions = map[string]string{
-	"delete":      `"trash" (move to the trash) or "delete_permanently"`,
-	"select_size": `"folder_size" (Space no longer selects; "select" is Insert)`,
+// renamedAction says what an action that was renamed is now: to is its name now, or empty
+// for one that cannot be mapped, which why explains.
+type renamedAction struct {
+	to, why string
+}
+
+// renamedActions are the names actions had in earlier versions. A [keys] entry that still
+// uses one gives its keys to the action named by to, with a notice (see withRenamedActions),
+// for the whole minor series after the rename; one with no to is an error that says what to
+// write, since no single action replaces it.
+var renamedActions = map[string]renamedAction{
+	"delete":      {why: `it is now "trash" (move to the trash) or "delete_permanently"`},
+	"select_size": {to: "folder_size"},
+}
+
+// withRenamedActions returns c with the [keys] entries that use a renamed action's old name
+// moved to the new name, and a notice for each (c.renamed). An old name that is an action
+// again, or whose new name is in [keys] too, is left for actions to report; so is one that
+// has no replacement, which gets its reason.
+func (c config) withRenamedActions() config {
+	if len(c.Keys) == 0 {
+		return c
+	}
+	current := make(map[string]bool)
+	for _, a := range defaultActions() {
+		current[a.name] = true
+	}
+	keys := maps.Clone(c.Keys)
+	notices := slices.Clone(c.renamed)
+	for _, old := range slices.Sorted(maps.Keys(c.Keys)) {
+		r, ok := renamedActions[old]
+		if !ok || current[old] || r.to == "" {
+			continue
+		}
+		if _, both := keys[r.to]; both {
+			continue // actions reports the old name, which names the new one
+		}
+		keys[r.to] = keys[old]
+		delete(keys, old)
+		notices = append(notices, fmt.Sprintf("action %s is now called %s; the old name in [keys] still works for now", old, r.to))
+	}
+	c.Keys, c.renamed = keys, notices
+	return c
 }
 
 // actions returns the default actions with the keys of c's preset ([keymap] preset, see
@@ -307,8 +502,10 @@ func applyKeys(actions []action, given map[string][]string, section string) ([]a
 	taken := make(map[string]string)  // Key → the action given it
 	for _, name := range slices.Sorted(maps.Keys(given)) {
 		if !slices.ContainsFunc(actions, func(a action) bool { return a.name == name }) {
-			if now, ok := renamedActions[name]; ok {
-				errs = append(errs, fmt.Errorf("%s: no action is called %q any more; it is now %s", section, name, now))
+			if r, ok := renamedActions[name]; ok && r.to != "" {
+				errs = append(errs, fmt.Errorf("%s: no action is called %q any more; it is now %q", section, name, r.to))
+			} else if ok {
+				errs = append(errs, fmt.Errorf("%s: no action is called %q any more; %s", section, name, r.why))
 			} else if plugin, ok := strings.CutPrefix(name, pluginPrefix); ok {
 				errs = append(errs, fmt.Errorf("%s: no [[plugin]] is called %q", section, plugin))
 			} else {

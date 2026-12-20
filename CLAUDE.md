@@ -57,7 +57,9 @@ shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 (the README), `keys.md` (a table per help group, through `shortcutTable`), `configuration.md` and
 `plugins.md` (sections of DOCUMENTATION.md, other links retargeted at the manual) and `manual.md`
 (DOCUMENTATION.md whole) are generated and never edited: `go test -run TestDocsSite -update` rewrites
-them, and the test fails when they are stale.
+them, and the test fails when they are stale. `man_test.go` generates the man page `twin-fm.1` the same way (`go test -run TestManPage -update`), its flags checked
+against `newFlagSet` in `main.go`. `fuzz_test.go` holds the parsers' fuzz targets; a plain `go test` runs
+only their seeds, and most check only for panics.
 
 No test calls `t.Parallel`: the preview registry is global, and tests that swap it or `previewCacheLimit` would race.
 
@@ -1117,7 +1119,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 - `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[[plugin]]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`); the `Plugins` field holds the `[[plugin]]` entries, checked by `checkPlugins` (`plugin.go`), whose actions `pluginActions` appends to `defaultActions()` before the keys. `config.actions()` applies the
   `[keymap]` preset (keymaps.go) and then its `[keys]` to `defaultActions()`, both through
-  `applyKeys` (`renamedActions` gives the error for an old action name, `delete`): a named action gets exactly the listed keys, and other actions
+  `applyKeys` (`renamedActions`, a `renamedAction{to, why}` per old name, maps an old `[keys]` name to its new action through `withRenamedActions` with a notice, or explains one with no replacement, `delete`; `renamedSettings` / `readRenamed` do the same for config settings, read from the same bytes, so a v1.x rename keeps old configs working): a named action gets exactly the listed keys, and other actions
   lose those keys; quit must keep one. `normalizeKey` spells a key as Bubble Tea does and rejects one no key press
   could match: names come from `keyNames`, built from Bubble Tea's own, and a keypad name
   alone or with Shift (`plus`) becomes its character (`keypadChars`). Keys in `paneKeys`
@@ -1302,6 +1304,10 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   for a space). Text fields are `bubbles/textinput`; pastes arrive as `tea.PasteMsg`.
 
 ## Releasing
+
+The man page and `CHANGELOG.md` ship in the archives and the deb/rpm; goreleaser's before hook writes
+`twin-fm.1.gz` at the repo root (gitignored), since hooks run before `--clean` empties `dist/`. At a
+release tag, rename the CHANGELOG's "Unreleased" section to the version and date.
 
 Demos: `demo/*.tape` (vhs) and `demo/setup.sh`, which builds `twin-fm` and a fixture tree in a temp dir with `HOME` and `XDG_*` there. The Demos workflow (`workflow_dispatch` only, `.github/workflows/demos.yml`) renders them to `docs/demo/*.gif` and uploads them as an artifact; commit them by hand. `TestDemoSizes` holds each GIF to 1.5 MiB and all to 6 MiB.
 

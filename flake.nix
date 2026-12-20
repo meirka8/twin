@@ -20,6 +20,7 @@
           version = "unstable-${self.shortRev or self.dirtyShortRev or "dirty"}";
           src = self;
           subPackages = [ "." ];
+          nativeBuildInputs = [ pkgs.installShellFiles ];
 
           # The hash of the vendored modules. When go.mod or go.sum changes, the `nix` job of CI
           # fails and prints the new one ("got: sha256-..."): paste it here.
@@ -39,6 +40,7 @@
           # The module is named twin, so Go names the binary twin; the command is twin-fm.
           postInstall = ''
             mv $out/bin/twin $out/bin/twin-fm
+            installManPage twin-fm.1
           '';
 
           meta = {

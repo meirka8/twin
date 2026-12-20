@@ -2737,6 +2737,33 @@ reports why. A directory with some entries that cannot be read is shown with the
 error says which entry and how many more. After a reload the cursor stays on the same file, even
 if it moved in the list. A listing that arrives after the pane went elsewhere is dropped.
 
+## Stability
+
+From 1.0.0 Twin follows [Semantic Versioning](https://semver.org/). Within 1.x:
+
+- No `config.toml` setting, no value it accepts, no action name (the names in the shortcut
+  table, which `[keys]` uses), no `state.json` field and no field of the
+  [plugin](#plugins) API v1 (what a plugin is given and what it may answer, `TWIN_PLUGIN_API=1`)
+  is removed, and none changes its meaning. A new one may be added; a plugin and a config
+  written for 1.0 keep working in every 1.x.
+- A rename keeps the old name working, with a notice in the error log (Alt+L), for the whole
+  minor series that follows it: a setting renamed in 1.3 works under both names through 1.4.
+  An old setting name is mapped to the new one when the config is read (`renamedSettings` in
+  `config.go`), and an old action name in `[keys]` to the new action (`renamedActions`). One
+  that no single new name replaces is an error that says what to write. A change that cannot
+  keep an old name working is made in a new major version.
+- Default keys of the `twin` preset, the look of the screen, the text of messages and the
+  exact output of previews may change in a minor version; the presets `mc`, `tc` and `vim`
+  follow the programs they imitate, so their keys may be added to. What a key does
+  (a destructive action asking first, a copy never overwriting without a question) does not
+  get weaker.
+- The command line (`twin-fm --cwd-file`, `--shell-init`, `--version`, `--help`), the
+  environment variables listed in the man page (`man twin-fm`) and the paths of the config, the
+  state and the history keep their meaning.
+- A fix for a safety problem may change any behaviour that it needs to.
+
+The [changelog](CHANGELOG.md) lists every change by version.
+
 ## Known limitations
 
 These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).

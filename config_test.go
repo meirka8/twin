@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -268,5 +269,105 @@ copy = ["cmd+k"]`) // A mistake: reported once, and the keys stay
 	}
 	if m = check(m); m.keymap["alt+c"].name != "copy" {
 		t.Fatal("config file removed: Alt+C does not copy again")
+	}
+}
+
+// withRenamedSettings makes table the renamed settings for the test.
+func withRenamedSettings(t *testing.T, table map[string]renamedSetting) {
+	t.Helper()
+	old := renamedSettings
+	renamedSettings = table
+	t.Cleanup(func() { renamedSettings = old })
+}
+
+func TestRenamedSettings(t *testing.T) {
+	withRenamedSettings(t, map[string]renamedSetting{
+		"view.auto_refresh": {to: "view.watch"},
+		"old_section.thing": {to: "panes.show_hidden"},
+		"view.gone":         {why: "write [view] mode instead"},
+	})
+	t.Run("an old name still works, with a notice", func(t *testing.T) {
+		c, err := readConfig(writeConfig(t, "[view]\nauto_refresh = false\nicons = \"none\"\n\n[old_section]\nthing = true\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.View.Watch == nil || *c.View.Watch || c.View.Icons != "none" {
+			t.Errorf("view = %+v; want watch = false and icons = none", c.View)
+		}
+		if c.Panes.ShowHidden == nil || !*c.Panes.ShowHidden {
+			t.Errorf("panes = %+v; want show_hidden = true", c.Panes)
+		}
+		want := []string{
+			"setting old_section.thing is now called panes.show_hidden; the old name still works for now",
+			"setting view.auto_refresh is now called view.watch; the old name still works for now",
+		}
+		if !slices.Equal(c.renamed, want) {
+			t.Errorf("notices = %q; want %q", c.renamed, want)
+		}
+	})
+	t.Run("the notices are logged when the config is set", func(t *testing.T) {
+		m := newModel(t.TempDir(), t.TempDir())
+		c, err := readConfig(writeConfig(t, "[view]\nauto_refresh = false\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.setConfig(c, defaultActions())
+		if !strings.Contains(fmt.Sprint(m.errLog), "view.auto_refresh is now called view.watch") {
+			t.Errorf("log = %v; want the notice", m.errLog)
+		}
+	})
+	t.Run("both names are an error", func(t *testing.T) {
+		_, err := readConfig(writeConfig(t, "[view]\nauto_refresh = false\nwatch = true\n"))
+		if err == nil || !strings.Contains(err.Error(), "view.auto_refresh is now view.watch") {
+			t.Errorf("err = %v; want it to name the new setting", err)
+		}
+	})
+	t.Run("one that cannot be mapped says what to write", func(t *testing.T) {
+		_, err := readConfig(writeConfig(t, "[view]\ngone = 1\n"))
+		if err == nil || !strings.Contains(err.Error(), "write [view] mode instead") {
+			t.Errorf("err = %v; want the reason", err)
+		}
+	})
+	t.Run("a mistake after the move names the old setting without positions", func(t *testing.T) {
+		_, err := readConfig(writeConfig(t, "[view]\nauto_refresh = \"yes\"\n"))
+		if err == nil || !strings.Contains(err.Error(), "setting view.auto_refresh (now view.watch): ") || strings.Contains(err.Error(), "line") {
+			t.Errorf("err = %v; want it to name the setting and no line", err)
+		}
+	})
+	t.Run("an unknown setting is still an error", func(t *testing.T) {
+		_, err := readConfig(writeConfig(t, "[view]\nauto_refresh = false\nbogus = 1\n"))
+		if err == nil || !strings.Contains(err.Error(), "unknown setting view.bogus") {
+			t.Errorf("err = %v; want unknown setting view.bogus", err)
+		}
+	})
+}
+
+// TestRenamedSettingsAreMappable checks that no entry of the real table is inside an array of
+// tables, which the mapping does not walk, and that a quoted key part reads as one part.
+func TestRenamedSettingsAreMappable(t *testing.T) {
+	for old := range renamedSettings {
+		switch first, _, _ := strings.Cut(old, "."); first {
+		case "open", "menu", "plugin":
+			t.Errorf("renamedSettings[%q] is inside an array of tables, which cannot be mapped", old)
+		}
+	}
+	withRenamedSettings(t, map[string]renamedSetting{`view."odd.name"`: {to: "view.watch"}})
+	c, err := readConfig(writeConfig(t, "[view]\n\"odd.name\" = false\n"))
+	if err != nil || c.View.Watch == nil || *c.View.Watch {
+		t.Errorf("config %+v, err %v; want watch = false", c.View, err)
+	}
+	withRenamedSettings(t, map[string]renamedSetting{"open.x": {to: "view.watch"}})
+	if _, err := readConfig(writeConfig(t, "[[open]]\nx = 1\n")); err == nil || !strings.Contains(err.Error(), "cannot be renamed automatically") {
+		t.Errorf("err = %v; want a refusal to map inside an array of tables", err)
+	}
+}
+
+// TestRenamedSettingsAreComplete checks that each entry of the real table says what the
+// setting is now, or why it cannot be mapped.
+func TestRenamedSettingsAreComplete(t *testing.T) {
+	for old, r := range renamedSettings {
+		if r.to == "" && r.why == "" {
+			t.Errorf("renamedSettings[%q] has neither a new name nor a reason", old)
+		}
 	}
 }

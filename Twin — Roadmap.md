@@ -6,7 +6,7 @@ Twin is an orthodox two-pane commander at roughly mc-1995 feature level, wrapped
 
 ## Where Twin stands today
 
-**What works:** two panes with Tab switching; arrow/Home/End/PgUp/PgDn navigation; `..` parent entry with cursor restored on the way up; Insert to select; copy, move, delete, mkdir with a side-by-side conflict dialog (overwrite, skip, rename, overwrite if older); copy path to clipboard with an OSC 52 fallback; a plain-text preview (100 KB cap, binary detection); a favorites + mounted-drives popup with unmount; sync panes (Alt+I) and open-dir-in-other-pane (Alt+O); xdg-open on Enter; prefix-then-fuzzy quick search; a one-line F-key bar, a command palette (Ctrl+P, F9) and a help screen (F1).
+Twin is at 1.0: a two-pane commander with the file safety of Phases 0 to 3 (no silent overwrite, every operation re-checks what it acts on, trash and undo, jobs you can pause and cancel), the commander features of Phase 4 (selection, sort and filter, tabs, multi-rename, compare and synchronize, find, quick view, the user menu), previews of text, Markdown, images, PDFs, media, archives and folders, a command line and cd-on-exit, archives, SFTP and drives as folders, key presets (twin, mc, tc, vim), eza's theme, plugins with a JSON contract, packages (deb, rpm, Nix) with a man page, and a folder of 100,000 entries that draws in under 100 ms. Its promise to users is in DOCUMENTATION.md under "Stability" and its history in CHANGELOG.md. The rest of this document is the record of how it got here.
 
 **What's good about the architecture:**
 
