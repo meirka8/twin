@@ -74,6 +74,7 @@ const (
 	jobLink    // Symlinks or hard links (links.go)
 	jobScan    // Compares two trees, for Synchronize Directories
 	jobSync    // Runs a plan of Synchronize Directories: copies both ways, trashes
+	jobPack    // Makes a new archive (pack.go)
 )
 
 func (k jobKind) String() string {
@@ -98,6 +99,8 @@ func (k jobKind) String() string {
 		return "scan"
 	case jobSync:
 		return "sync"
+	case jobPack:
+		return "pack"
 	default:
 		return "delete"
 	}

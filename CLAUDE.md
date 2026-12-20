@@ -598,6 +598,29 @@ responsibility rather than by feature:
   and checks the result afterwards, removing the link again if it is not right. `createdLink`
   records each link made; `undoLink` in `undo.go` removes it only while it is still that link
   and never a file's last name.
+- `pack.go` — Pack (Alt+F5, `pack`; the header comment has the rules): a **new** archive (zip,
+  tar.gz, tar.zst, tar: `packFormat`, `packFormats`, `withPackExt`, `packName`,
+  `defaultPackName`) of the active pane's targets in the other pane's folder; never an existing
+  archive changed, never a taken name. `checkPack` is the pure check (`..`, `checkFileName`, two
+  targets of one name); `packTargets` refuses a source that is not local or search results
+  (`localFiles`) and a destination that is not local (`localOnly`). `packJob` (`jobPack`) runs
+  `packFiles`: the destination only while it is `destID` (`errDestReplaced`), the targets' folder
+  by `listedDir` (a search result's by `searchSource.openFolder`), each target `stillUnchanged`;
+  `treeSizeAt` for the totals and, for a plain tar, `checkPackSpace`. The archive goes to a
+  `.twin-pack-*` temp (`createTempNamed`), is fsynced, chmodded `0666 &^ umask` and placed by
+  `placeOwn` (RENAME_NOREPLACE; `errAppeared` becomes `errNameTaken`), the folder fsynced. The
+  `packer` walks by descriptor: symlinks as links, `errPackSpecial` (devices, FIFOs, sockets) and
+  inner mounts (`onMountAt`) skipped and named, its own temp skipped by `fileKey`; a file whose
+  size or mtime changed while read is `errPackChanged` and fails the whole pack; one whose content
+does not match its size before it is read (`sizeHolds`: `errPackLonger`, `errPackShorter`, procfs
+and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made. `archiveWriter`
+  is `packTarWriter` (GNU format for a non-UTF-8 name, hard links as link entries) or
+  `packZipWriter` (klauspost flate). `packedMsg` notifies and refocuses the destination pane. No
+  undo entry.
+- `modal_pack.go` — `packModal`, the Pack dialog in place of the active pane (default name from
+  `packFolderOf`: the folder searched for search results): the name field
+  (drawn through `safeText`) and the format chooser (Tab/↑↓ between them, ←→ on the format; the
+  extension follows), a `note` for a refused name (one the destination pane lists, `taken`).
 - `rename.go` — rename in place (Shift+F6, Alt+R; the header comment has the rules).
   `renameTargets` opens an `inputModal` filled by `withValue` (cursor from `renameCursor`) for one
   target, and calls `multiRename(p, files)` (`multirename.go`) for two or more.
@@ -627,7 +650,7 @@ responsibility rather than by feature:
   holds while a placeholder is half typed), `submit` (Enter only when `counts` finds no problem),
   and `layout` (`mrLayout`), which drops the optional parts to fit the box. Ctrl+M is the
   `multi_rename` action (`multiRenameTargets`).
-- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`, `chmodJob`, `chownJob`, `linkJob`; the kinds are `jobChmod`, `jobChown`, `jobLink`)
+- `jobs.go` — the job manager. `jobManager.add` takes a `jobSpec` (`transferJob`, `deleteJob`, `trashJob`, `chmodJob`, `chownJob`, `linkJob`, `packJob`; the kinds are `jobChmod`, `jobChown`, `jobLink`, `jobPack`)
   and returns the `tea.Cmd` that is the job; `m.startJob` is the entry for `Update`. The
   command resolves the job's paths (`jobpaths.go`), waits in `schedule` for a free slot (`[jobs]
   concurrency`, `setLimit`) and for every earlier unfinished job whose paths overlap, runs the

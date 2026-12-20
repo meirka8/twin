@@ -240,6 +240,7 @@ action as in the last column.
 | | | Make a symlink in the other pane's folder to the entry under the cursor, or to each selected one; never over an existing name | `symlink` |
 | | | Make a symlink holding the relative path, in the other pane's folder, to the entry under the cursor or each selected one | `symlink_relative` |
 | | | Make a hard link in the other pane's folder to the file under the cursor or each selected one; same filesystem only, never a folder | `hardlink` |
+| `Alt+F5` | | Pack the selection or the entry under the cursor into a new archive (zip, tar.gz, tar.zst or tar) in the other pane's folder; never over an existing name | `pack` |
 | `Alt+D` `Delete` | `F8` | Move to the trash; asks first for more than 100 items | `trash` |
 | `Shift+F8` `Shift+Delete` | | Delete permanently, after asking | `delete_permanently` |
 | `Ctrl+Z` | | Undo the last move, rename, trash, new folder or links made, after asking | `undo` |
@@ -1004,6 +1005,54 @@ itself, not what it points to.
 
 [Undo](#undo) (Ctrl+Z) removes the links a command made, while each is still the link that was
 made, and never removes a file's last name.
+
+### Pack
+
+Alt+F5 packs the [targets](#which-files-an-operation-acts-on) of the active pane into a **new**
+archive in the other pane's folder, as a [job](#jobs) with its progress in the strip (pause and
+cancel it from the jobs panel). Twin never changes an archive that exists and never writes over
+a name that is taken.
+
+The dialog asks for the name and the format: zip, tar.gz, tar.zst or tar. The name starts as the
+target's name (or, for several, the folder's name: on search results, the folder searched) with the format's extension. Tab and the up
+and down arrows move between the name and the format; on the format, left and right choose it,
+and the name's extension follows. A name with no extension of the format gets it (`backup`
+becomes `backup.zip`; `.tgz` and `.tzst` are kept for tar.gz and tar.zst). Enter starts the job;
+a name the other pane already lists, or one that is not a plain file name, is refused in the
+dialog. Esc closes it.
+
+What goes in:
+
+- Folders with everything in them, empty ones included. Names are stored relative to the
+  active pane's folder, with `/` between folders, never absolute and never with `..`. A name
+  that is not valid UTF-8 keeps its bytes (a tar writes it in GNU format; a zip leaves its UTF-8
+  flag off).
+- Symlinks are stored as links, with their target as it is; they are never followed, not even
+  a target that is a link to a folder.
+- A file with several hard links is stored once in a tar, the other names as hard links to the
+  first; a zip has no hard links and stores the data again.
+- Permissions (with setuid, setgid and sticky) and modification times (whole seconds in a tar);
+  a tar also keeps the numeric owner and group.
+
+What is left out, each named in the [log](#errors), the archive still made and the job shown as
+failed: devices, FIFOs and sockets; a folder on another mount inside a target (a target that is
+itself a mount point is packed); an entry that cannot be read; a file that holds more or less
+than its size says (files of `/proc` and `/sys` list sizes that are not what they hold). When
+everything is left out, no archive is made. The archive being written is never packed into
+itself, so a folder can be packed into itself.
+
+A file that changes while it is read (its size or modification time) fails the whole pack, so
+an archive never holds half of a file that was being written: pack again once it is still.
+
+The archive is written to a temporary `.twin-pack-*` file in the destination folder, flushed to
+disk and only then given its name, never replacing anything: if the name was taken meanwhile,
+the pack fails and what is there is kept. A cancelled or failed pack removes its temporary file
+and leaves nothing. Twin checks the free space first for a plain tar; a compressed archive's size
+is not known beforehand, and a full disk fails the pack with the folder named. The destination
+must still be the folder the other pane listed, and the targets the entries listed. The panes
+may be on the local filesystem or (the active one) on search results, whose items are packed
+under their own names (two with one name are refused). Pack is not undone: it only adds a file,
+which you can delete.
 
 ### Jobs
 
