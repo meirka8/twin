@@ -308,9 +308,19 @@ type model struct {
 // left one's first on the working directory), and the keys and favorites from the config
 // and the state.
 func initialModel() model {
-	cwd, err := os.Getwd()
+	m, err := loadModel(readTerminalEnv(os.Getenv))
 	if err != nil {
 		log.Fatal(err)
+	}
+	return m
+}
+
+// loadModel is initialModel for the terminal env, or the error of a working directory that
+// cannot be read: what a Session (session.go) starts from too.
+func loadModel(env terminalEnv) (model, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return model{}, err
 	}
 	var errs []error
 	stateFile, err := statePath()
@@ -322,7 +332,7 @@ func initialModel() model {
 	}
 
 	m := newModel(cwd, startDir(st.RightDir, cwd))
-	m.env = readTerminalEnv(os.Getenv)
+	m.env = env
 	m.shellLevel = shellLevelOf(os.Getenv)
 	m.statePath = stateFile
 	m.stateUnread = unread
@@ -358,7 +368,7 @@ func initialModel() model {
 		m.cmdHistory = newCmdHistory(path, m.cfg.Shell.historySize()) // Init loads it
 	}
 	m.startErr = errors.Join(errs...)
-	return m
+	return m, nil
 }
 
 // newModel returns a model with the left pane, active, on left and the right one on right,
@@ -452,8 +462,12 @@ func (msg startErrorMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err)
 // dark mode), reports what went wrong reading the config and the state, starts watching
 // the config file and the panes' directories, and reads zoxide's directories if the config
 // says to.
-func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd(), tea.RequestBackgroundColor}
+func (m model) Init() tea.Cmd { return m.initCmd(tea.RequestBackgroundColor) }
+
+// initCmd is Init with background as the request for the terminal's background: nil in a
+// Session, whose host sends the colours (session.go).
+func (m model) initCmd(background tea.Cmd) tea.Cmd {
+	cmds := []tea.Cmd{m.leftPane.initialLoadCmd(), m.rightPane.initialLoadCmd(), background}
 	if err := m.startErr; err != nil {
 		cmds = append(cmds, func() tea.Msg { return startErrorMsg{err: err} })
 	}

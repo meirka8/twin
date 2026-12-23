@@ -330,8 +330,15 @@ func refreshDrivesCmd() tea.Cmd {
 // touch the real one.
 var writeClipboard = clipboard.WriteAll
 
+// copyToClipboardCmd puts text on the clipboard: the system's (writeClipboard), else the
+// terminal's through OSC 52. In a Session (session.go) it is the host's, else the system's,
+// and a failure is reported, since no terminal reads an OSC 52 there.
 func copyToClipboardCmd(text string) tea.Cmd {
+	h := activeHost.Load() // The session's as the command is made, not when it runs
 	return func() tea.Msg {
+		if h != nil {
+			return h.copy(text)
+		}
 		if err := writeClipboard(text); err != nil {
 			// No clipboard tool (wl-copy, xclip, xsel): ask the terminal to set the clipboard
 			// with OSC 52. Whether it does cannot be known, so there is nothing to report.
@@ -340,3 +347,8 @@ func copyToClipboardCmd(text string) tea.Cmd {
 		return nil
 	}
 }
+
+// clipboardFailedMsg is a Session's clipboard that failed.
+type clipboardFailedMsg struct{ err error }
+
+func (msg clipboardFailedMsg) apply(m *model) tea.Cmd { return m.reportError(msg.err) }

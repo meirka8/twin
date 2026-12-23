@@ -106,6 +106,13 @@ type watchStartedMsg struct {
 	err     error
 }
 
+// drop closes the watcher of a result never applied (a Session that ended: session.go).
+func (msg watchStartedMsg) drop() {
+	if msg.watcher != nil {
+		msg.watcher.close()
+	}
+}
+
 // startWatchCmd starts a watcher with start.
 func startWatchCmd(gen int, start func() (dirWatcher, error)) tea.Cmd {
 	return func() tea.Msg {

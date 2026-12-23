@@ -292,10 +292,34 @@ func opens(md modal) func(*model) tea.Cmd {
 // a bounded time for them to clean up (see jobManager.stop).
 func (m *model) quit() tea.Cmd {
 	if running, queued := m.jobs.counts(); running+queued > 0 {
-		m.openModal(newConfirmModal(quitQuestion(running, queued), (*model).quitNow))
+		m.openModal(newQuitQuestion(running, queued))
 		return nil
 	}
 	return m.quitNow()
+}
+
+// quitQuestionModal is the question quit asks while jobs run: a confirmModal of its own
+// type, so that a Session's RequestQuit (session.go) does not ask it twice.
+type quitQuestionModal struct{ confirmModal }
+
+var _ uncoverer = quitQuestionModal{}
+
+func newQuitQuestion(running, queued int) quitQuestionModal {
+	return quitQuestionModal{newConfirmModal(quitQuestion(running, queued), (*model).quitNow)}
+}
+
+func (q quitQuestionModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
+	next, cmd := q.confirmModal.update(m, msg)
+	if c, ok := next.(confirmModal); ok {
+		q.confirmModal = c
+		return q, cmd
+	}
+	return next, cmd
+}
+
+func (q quitQuestionModal) uncovered(m *model) modal {
+	q.confirmModal = q.confirmModal.uncovered(m).(confirmModal)
+	return q
 }
 
 // quitNow quits without asking.

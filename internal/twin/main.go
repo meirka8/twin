@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -57,18 +58,53 @@ func versionString(v string, info *debug.BuildInfo) string {
 // if one did not.
 func runTwin(ctx context.Context, m model, stderr io.Writer, opts ...tea.ProgramOption) (tea.Model, error) {
 	final, err := tea.NewProgram(m, append([]tea.ProgramOption{tea.WithContext(ctx)}, opts...)...).Run()
+	if !endRun(m, final, quitWait) {
+		_, _ = fmt.Fprintln(stderr, "twin-fm: "+errJobLeft.Error())
+	}
+	return final, err
+}
+
+// errJobLeft is a job that did not stop in time when Twin ended.
+var errJobLeft = errors.New("a job did not stop in time; a .twin-copy-* temporary file may be left at its destination")
+
+// endRun is what follows the end of the program's loop, in twin-fm (runTwin) and in a
+// Session (Close) alike: m is the model the run started from (its jobs and connections are
+// every copy's), final the one it ended with, nil after a panic. It reports whether every
+// job stopped within wait.
+func endRun(m model, final tea.Model, wait time.Duration) bool {
 	if fm, ok := final.(model); ok {
 		fm.stopWatching() // A window close ends Run without Quit, which closes the watcher
 	}
 	// A copy or move still running is cancelled, and removes its temporary file.
-	if !m.jobs.stop(quitWait) {
-		_, _ = fmt.Fprintln(stderr, "twin-fm: a job did not stop in time; a .twin-copy-* temporary file may be left at its destination")
-	}
+	stopped := m.jobs.stop(wait)
 	// SFTP connections end, and the ssh control masters with them (ssh_transport.go).
 	if m.sftp != nil {
 		m.sftp.closeAll()
 	}
-	return final, err
+	return stopped
+}
+
+// afterRun is what follows endRun, in twin-fm (Main) and in a Session (Close) alike: the
+// pictures sent through the Kitty protocol go with Twin (preview_kitty.go), by goodbye,
+// and the state is saved. After a panic recovered in Update there is no final model, and
+// no goodbye: the pictures stay until the terminal's quota evicts them.
+func afterRun(final tea.Model, goodbye func(string) error) (byeErr, saveErr error) {
+	if fm, ok := final.(model); ok {
+		if bye := fm.graphicsGoodbye(); bye != "" {
+			byeErr = goodbye(bye)
+		}
+	}
+	return byeErr, saveOnExit(final)
+}
+
+// ChildMain runs the role a process of Twin's may be re-executed in (the Markdown
+// renderer) and exits with its code; in a process that has no such role it returns at
+// once. A program built on this package calls it first in main, before anything else
+// starts, as Main does.
+func ChildMain() {
+	if os.Getenv(markdownChildEnv) == "1" { // A Markdown renderer, nothing else (preview_markdown.go)
+		os.Exit(markdownChild(os.Stdin, os.Stdout))
+	}
 }
 
 // cliOptions are what the command line asked for.
@@ -140,9 +176,7 @@ func parseArgs(args []string, getenv func(string) string) (cliOptions, error) {
 // Main is twin-fm: the program cmd/twin-fm runs. It exits the process itself with the exit
 // code (2 for a bad command line, 1 when the program failed).
 func Main() {
-	if os.Getenv(markdownChildEnv) == "1" { // A Markdown renderer, nothing else (preview_markdown.go)
-		os.Exit(markdownChild(os.Stdin, os.Stdout))
-	}
+	ChildMain()
 	opts, err := parseArgs(os.Args[1:], os.Getenv)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -173,18 +207,15 @@ func Main() {
 	hungUp := ctx.Err() != nil // A signal: the terminal may be gone
 	stopQuit()
 	stop()
-	// The pictures sent through the Kitty protocol go with Twin (preview_kitty.go). After a
-	// panic recovered in Update there is no final model, and no goodbye: they stay until
-	// the terminal's quota evicts them.
-	if fm, ok := final.(model); ok {
-		if bye := fm.graphicsGoodbye(); bye != "" {
-			if _, werr := io.WriteString(os.Stdout, bye); werr != nil && !hungUp {
-				fmt.Fprintf(os.Stderr, "twin-fm: could not delete the pictures shown: %v\n", werr)
-			}
-		}
+	byeErr, saveErr := afterRun(final, func(bye string) error {
+		_, err := io.WriteString(os.Stdout, bye)
+		return err
+	})
+	if byeErr != nil && !hungUp { // After a signal the terminal may be gone
+		fmt.Fprintf(os.Stderr, "twin-fm: could not delete the pictures shown: %v\n", byeErr)
 	}
-	if err := saveOnExit(final); err != nil {
-		fmt.Fprintf(os.Stderr, "twin-fm: %v\n", err)
+	if saveErr != nil {
+		fmt.Fprintf(os.Stderr, "twin-fm: %v\n", saveErr)
 	}
 	// cd-on-exit (cwdfile.go), whichever way the program ended.
 	if err := writeExitDir(opts.cwdFile, final); err != nil {

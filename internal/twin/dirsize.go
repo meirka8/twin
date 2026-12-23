@@ -228,6 +228,9 @@ type dirSizeMsg struct {
 	slice       time.Duration   // How long a slice runs; see dirSizeSlice
 }
 
+// drop closes the walk of a result never applied (a Session that ended: session.go).
+func (msg dirSizeMsg) drop() { msg.walk.close() }
+
 func (msg dirSizeMsg) apply(m *model) tea.Cmd {
 	for _, p := range m.panes() {
 		if p.id == msg.paneID {

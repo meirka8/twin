@@ -526,7 +526,7 @@ func TestQuitAsksWhileJobsRun(t *testing.T) {
 	j, cmd := m.jobs.add(b.spec("job", filepath.Join(dir, "x")))
 
 	m = send(t, m, alt('q'))
-	c, ok := top(m).(confirmModal)
+	c, ok := top(m).(quitQuestionModal)
 	if !ok || m.quitting {
 		t.Fatalf("quit with a job queued: %T, quitting %v", top(m), m.quitting)
 	}

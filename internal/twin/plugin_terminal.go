@@ -62,6 +62,15 @@ var (
 	pluginFlush = flushInput
 )
 
+// pluginInTerminal is execPlugin, except in a process where a Session (session.go) ran,
+// which refuses the plugin.
+func pluginInTerminal(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd {
+	if h, ok := inSession(); ok {
+		return h.exec(c, fn)
+	}
+	return execPlugin(c, fn)
+}
+
 // pluginTerminalCmd runs the terminal plugin of run: see the top of the file.
 func pluginTerminalCmd(run pluginRun) tea.Cmd {
 	return func() tea.Msg {
@@ -70,7 +79,7 @@ func pluginTerminalCmd(run pluginRun) tea.Cmd {
 			return pluginDoneMsg{what: run.what, err: err, targets: run.targets}
 		}
 		x := &pluginExec{run: run, prep: prep}
-		return execPlugin(x, x.done)()
+		return pluginInTerminal(x, x.done)()
 	}
 }
 

@@ -422,8 +422,9 @@ func (m *model) cellSizeCmd() tea.Cmd {
 	if !m.env.kitty && m.cfg.Preview.Images != "kitty" {
 		return nil
 	}
+	host := activeHost.Load() // In a Session (session.go), its host says: Twin's stdout is not the window
 	return func() tea.Msg {
-		w, h := readCellSize()
+		w, h := cellSizeOf(host)
 		return cellSizeMsg{width: w, height: h}
 	}
 }

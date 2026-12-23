@@ -15,7 +15,8 @@ The command is `twin-fm` (Debian ships an unrelated `twin`); the product is stil
 All of Twin's code is `package twin` in `internal/twin/`, split across many files, so always
 build/run the package, not an individual file. `cmd/twin-fm/main.go` (`package main`) only calls `twin.Main()`. The
 code is a package, not `package main`, because a second program (`twin-gui`, built on the `dev` branch) must share
-it and Go cannot import `package main`; `internal/twin` exports only `Main` for now.
+it and Go cannot import `package main`; `internal/twin` exports `Main` and, for the GUI's host, the
+session of `session.go` (below).
 
 ```bash
 go run ./cmd/twin-fm     # run the app
@@ -1285,6 +1286,35 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Every run drops `GIT_CONFIG` and the pathspec variables from the environment and pins `core.hooksPath` and `diff.orderFile`; `gitCommand` finds git by `absoluteLookPath` and gives it `absoluteEnv(gitEnv(...))`, so neither git nor a program the user's config starts through a shell in the repository (a git-lfs filter) is found by a relative PATH entry. The diff for the previews: `gitDiff(ctx, gitDiffSpec)` runs the plumbing (`diff-files`, `diff-index`), never `git diff`, which writes nothing; `gitDiffSpec.check` keeps its paths inside the repository and `diffSizes` sizes every blob first (`gitDiffMaxFile`, `errTooBigToDiff`); output stops at `gitDiffLimit`. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
 - `utils.go` — small pure helpers (`sgrOnly` keeps only SGR sequences of a renderer's output, `stripControls` readies a file's text for a renderer; `unsafeRune` also names U+10EEEE, Kitty's placeholder, and the prepended concatenation marks; `fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
+- `session.go` — the model run without `tea.Program`, for a host that is not a terminal (the GUI;
+  the comment at the top has the runtime's rules and the one on `Session` the host's contract).
+  `NewSession(SessionOptions)` is `loadModel` plus `initCmd` with the host's seams: `Clipboard`,
+  `CellSize`, `Graphics` (what Twin sends as `tea.RawMsg`, and the goodbye), `Wake` (the frame may
+  have changed), and the terminal environment from the options (`NerdFont`, `LSColors`, `Kitty`),
+  never the process's. One loop goroutine runs `Update`; each command runs on its own; a batch
+  and a sequence are run as Bubble Tea runs them and `tea.QuitMsg` ends the loop; any other
+  message of the bubbletea package is reported in the error log, never dropped silently. `Send`
+  takes only the host's input (key, paste, mouse, window size, background colour, colour
+  profile). `Frame()` is the last `m.render()` with a `Seq` that grows when it changes, rendered
+  when the queue is empty or every 16 ms. `RequestQuit` is the window's close button: the quit
+  action, and with jobs running an armed `quitQuestionModal` on top (the quit key opens the same
+  type unarmed, so they never stack). `Close(timeout)` cancels the jobs first, waits for the loop
+  (at least `minLoopWait`), then runs what `twin-fm` runs after its program: `endRun` (stop
+  watching, `jobs.stop`, `sftp.closeAll`) and `afterRun` (graphics goodbye, `saveOnExit`), both in
+  `main.go` and shared with `runTwin` / `Main`; it also stops finds and size counts. A loop that
+  does not end is `errLoopStuck`: nothing is saved and, as after a job that did not stop
+  (`errJobLeft`), no other session starts in the process (`errSessionStuck`). A result that
+  arrives after the end and owns something has a `drop()` (`watchStartedMsg`, `dirSizeMsg`).
+  The seams go through `activeHost`, one `sessionHost` a process (`ErrSessionOpen`); `twin-fm`
+  never sets it, so each seam falls through to what it did: `copyToClipboardCmd`, `cellSize()`,
+  `programInTerminal` (what `runWith` and the ssh login call in place of `execProcess`) and
+  `pluginInTerminal` (in place of `execPlugin`). A session has no terminal, so those two refuse
+  with `errNeedsTerminal` and still run the callback that releases what the command held; once a
+  session ran in the process (`sessionsRan`) a late one never reaches `tea.Exec`.
+  `TestTeaCallsAllowlisted` fails on a bubbletea function used outside its allowlist and on a
+  direct `execProcess(` / `execPlugin(` call, so a new `tea.` helper cannot go dead in the GUI
+  unnoticed. `ChildMain` is the re-exec role a program's `main` calls first (the Markdown
+  child); `KeyNames` and `BoundKeys` are for the host's key translation test.
 
 Outside `internal/twin`:
 

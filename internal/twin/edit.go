@@ -32,6 +32,15 @@ var execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
 	return tea.Exec(&flushingExec{Cmd: c}, fn)
 }
 
+// programInTerminal is execProcess, except in a process where a Session (session.go) ran,
+// which refuses the program: every program Twin runs in its terminal goes through here.
+func programInTerminal(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+	if h, ok := inSession(); ok {
+		return h.exec(&flushingExec{Cmd: c}, fn)
+	}
+	return execProcess(c, fn)
+}
+
 // noPane is the paneID of a program run for no pane in particular.
 const noPane = -1
 
@@ -226,7 +235,7 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 		closeDir(opts.dirFile)
 		return programExitedMsg{err: fmt.Errorf("%s: %w", what, c.Err), paneID: paneID, relist: opts.relist}
 	}
-	return execProcess(c, func(err error) tea.Msg {
+	return programInTerminal(c, func(err error) tea.Msg {
 		closeDir(opts.dirFile) // The program has run: the folder is not needed any more
 		switch {
 		case errors.Is(err, syscall.E2BIG) && opts.tooBig != "":

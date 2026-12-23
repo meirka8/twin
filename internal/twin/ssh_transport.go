@@ -1045,7 +1045,7 @@ func (m *model) connectInTerminal(paneID int, t sshTarget, dir string) tea.Cmd {
 		if c.Err != nil {
 			return sshLoginMsg{paneID: paneID, target: t, dir: dir, err: fmt.Errorf("SFTP %s: %s: %w", t.label(), argv[0], c.Err)}
 		}
-		return execProcess(c, func(err error) tea.Msg {
+		return programInTerminal(c, func(err error) tea.Msg {
 			if err != nil {
 				err = fmt.Errorf("SFTP %s: logging in with ssh: %w", t.label(), err)
 			}
