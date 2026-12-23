@@ -1286,6 +1286,23 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 - `utils.go` — small pure helpers (`sgrOnly` keeps only SGR sequences of a renderer's output, `stripControls` readies a file's text for a renderer; `unsafeRune` also names U+10EEEE, Kitty's placeholder, and the prepended concatenation marks; `fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
 
+Outside `internal/twin`:
+
+- `internal/cellgrid` — for the GUI: `Parse(frame, w, h)` / `ParseInto` turn a rendered frame
+  (`m.render()`'s text with SGR sequences) into a `*Grid` of `Cell`s the window draws one by one
+  (the package comment has the rules). One cell per column; a wide cluster is a head cell of
+  `Width` 2 and a continuation cell; clusters and widths are `ansi.StringWidth`'s, line by line,
+  as lipgloss laid the frame out, so a column never shifts. Only SGR changes anything: whatever
+  else a frame holds is left out and counted in `Grid.Skipped` (0 for a frame that is all drawn);
+  `Truncated` says the byte limit came before the last row. `Color` keeps Default, Indexed and
+  RGB apart, Reverse stays an attribute (`Style.Resolve`), a Kitty placeholder is one cell with
+  `Placeholder` set. `Runs(y)` gives a row as runs of one style; `Plain()` and `ANSI()` serve the
+  tests. It imports nothing of `internal/twin`. The `frame` helper of `golden_test.go` parses
+  every frame it cuts and panics unless the grid reads as the golden text, leaves nothing out and
+  gives each cluster its `ansi.StringWidth` columns: every golden test is a test of the grid too.
+  `TestParseGoldenANSI` does the same from the colour goldens' files and checks styles against
+  lipgloss's canvas; `FuzzParse` holds the invariants.
+
 ### Key conventions
 
 - File operations (copy/move) always operate from the *active* pane to the *inactive* pane's

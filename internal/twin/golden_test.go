@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/exp/golden"
+	"github.com/meirka8/twin/internal/cellgrid"
 )
 
 // Golden snapshots of the screen. Each test renders the model after a few keys and compares
@@ -232,8 +233,15 @@ func goldenModel(t *testing.T, width, height int, src Source, left, right string
 
 // frame is the screen of m as plain text, as a terminal of its size shows it: lines past
 // its height and cells past its width are cut, and spaces at the end of a line dropped.
+//
+// Every frame taken here is also read as a grid of cells, as the GUI draws it
+// (internal/cellgrid): the grid must hold this very text, leave nothing of the frame out
+// and give every cluster the columns ansi.StringWidth gives it, so every snapshot proves
+// the window shows what the terminal does, in the same columns. It panics otherwise,
+// there being no test to fail here.
 func frame(m model) string {
-	lines := strings.Split(ansi.Strip(m.render()), "\n")
+	raw := m.render()
+	lines := strings.Split(ansi.Strip(raw), "\n")
 	if m.height > 0 && len(lines) > m.height {
 		lines = lines[:m.height]
 	}
@@ -243,6 +251,21 @@ func frame(m model) string {
 			line = ansi.Truncate(line, m.width, "")
 		}
 		s.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	w, h := m.width, m.height
+	if w <= 0 || h <= 0 { // Not cut above: the size the frame fills
+		w, h = lipgloss.Width(raw), lipgloss.Height(raw)
+	}
+	grid := cellgrid.Parse(raw, w, h)
+	if got, want := strings.TrimRight(grid.Plain(), "\n"), strings.TrimRight(s.String(), "\n"); got != want || grid.Skipped != 0 {
+		panic(fmt.Sprintf("the cell grid of a %d×%d frame left %d things out and reads\n%s\nwant\n%s", w, h, grid.Skipped, got, want))
+	}
+	for y := range grid.Height() {
+		for x, c := range grid.Row(y) {
+			if !c.Continuation() && int(c.Width) != ansi.StringWidth(c.Text) {
+				panic(fmt.Sprintf("the cell grid of a %d×%d frame gives %q %d columns at row %d, column %d, and ansi.StringWidth %d", w, h, c.Text, c.Width, y, x, ansi.StringWidth(c.Text)))
+			}
+		}
 	}
 	return s.String()
 }
