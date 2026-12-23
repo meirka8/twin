@@ -50,6 +50,16 @@ listing, one statx an entry, one owner lookup a uid, a 100k render under 3× a 1
 100k on-disk cases. `TWIN_XDEV_DIR=/dev/shm go test -run '^$' -bench FirstPaint100k -benchtime 10x ./internal/twin`
 gives the time of each stage (the goal: 100 ms on a desktop, warm).
 
+The `gui` job checks the nested module, run inside `gui/` with the Go version of `gui/go.mod`: `gofmt`,
+`go mod tidy -diff` and `go mod verify` (a change of the root `go.mod` usually needs `go mod tidy` in
+`gui/` too), `go vet` and golangci-lint (the root's `.golangci.yml`) both without and with `-tags prod`,
+a `CGO_ENABLED=0 -tags prod` build of `twin-gui` for linux/amd64 and linux/arm64, and `go test -race`
+with and without the tag, with `fonts-dejavu-core` installed and no display or GPU. Twin's packages
+are tested twice: the `test` job runs them on the versions the root `go.mod` pins, which `twin-fm`
+ships with, and the last step of `gui` (`go test github.com/meirka8/twin/internal/...`) on the newer
+ones the GUI module resolves, which `twin-gui` is built with. That second run is a plain `go test`,
+without `-race`, the tmpfs or the `*_REQUIRED` variables.
+
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`; `fs_list_test.go` the parallel listing (the same entries as the serial one, a swapped folder, the parallel natural sort, `hasTargets`, the key bar's height). `update_test.go` drives
 `Update` with key messages and runs the returned commands (see its `send` helper; `sendDropping` does the same but skips the messages a callback names), which is
 how to test anything that goes through the modal flow. A model from `newModel` has no config
@@ -1452,8 +1462,8 @@ root pins) never enter `twin-fm`'s `go.mod`, `go.sum` or binary: a change in `gu
 `git diff -- go.mod go.sum` at the root empty. Go's `internal` rule lets the nested module import
 `internal/twin` and `internal/cellgrid`, since its path is below the root module's. `twin-gui`
 therefore runs Twin's code on the GUI module's versions of the shared dependencies; `go test
-github.com/meirka8/twin/internal/twin` run inside `gui/` (with a scratch `-modfile` and `-mod=mod`,
-for the test-only dependencies) runs Twin's own tests on them.
+github.com/meirka8/twin/internal/...` run inside `gui/` runs Twin's own tests on them (about 2
+minutes).
 
 ```bash
 cd gui                                      # everything below runs here: the root's ./... does not see this module
@@ -1461,6 +1471,8 @@ go build -tags prod ./cmd/twin-gui          # the build: without the tag F12 ope
 go vet ./... && go vet -tags prod ./...     # both tag sets
 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run ./...   # finds ../.golangci.yml by itself
 go test -race ./... && go test -race -tags prod ./...   # keys_prod_test.go is of the tagged build only
+go mod tidy -diff && go mod verify
+go test github.com/meirka8/twin/internal/...            # Twin's own tests on this module's versions
 ```
 
 The tests never open a window: `TestMain` (`helpers_test.go`) unsets `WAYLAND_DISPLAY`, `DISPLAY`
@@ -1470,8 +1482,8 @@ memory. Run them with the display variables unset all the same. They need a mono
 go-glyph looks (the system's and the user's font folders, no fontconfig): DejaVu Sans Mono is what
 CI installs, and the tests that draw with the machine's fonts fail with `needsFont` without one.
 They assert positions, sizes and pixels of rectangles, never a width a font measures.
-`TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` save its pictures there. There is no CI job
-for `gui/` yet.
+`TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` save its pictures there. CI's `gui` job runs
+all of the above ("Commands").
 
 `gui/cmd/twin-gui/main.go` calls `twin.ChildMain()` and then `host.Main`. Everything else is
 `gui/internal/host`:
@@ -1557,7 +1569,7 @@ configuration (font, size, colours, the desktop's light or dark setting, a font 
 Hebrew falls back to whatever face go-glyph finds first); pictures (Kitty placeholders are left
 blank, `Kitty` is false); dragging files out (the session's `DragPaths` is ready, the window does
 not ask yet); programs that need a terminal (a session refuses them); packaging and the release
-build; a CI job.
+build.
 
 ## Releasing
 

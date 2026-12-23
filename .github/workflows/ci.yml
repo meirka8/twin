@@ -84,6 +84,67 @@ jobs:
             fi
           done
 
+  gui:
+    # twin-gui, the nested module in gui/: the root's ./... does not see it, so the jobs above do not
+    # build, vet, lint or test it. Nothing here opens a window and no display or GPU is needed: the
+    # tests draw into memory with go-gui's test window and soft backend.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: gui/go.mod
+          # A cache of its own: with the default key the root jobs' cache, saved first, would be kept
+          cache-dependency-path: |
+            go.sum
+            gui/go.sum
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::Not gofmt-ed in gui/: $(echo "$unformatted" | tr '\n' ' ')"
+            gofmt -d .
+            exit 1
+          fi
+      - name: go.mod and go.sum are tidy and the modules verify
+        run: |
+          go mod tidy -diff
+          go mod verify
+      - name: go vet, without and with the release tag
+        run: |
+          go vet ./...
+          go vet -tags prod ./...
+      - uses: golangci/golangci-lint-action@v9 # Finds ../.golangci.yml, the root's, from gui/
+        with:
+          version: v2.14
+          working-directory: gui
+      - name: golangci-lint with the release tag
+        run: golangci-lint run --build-tags=prod # The action above put it on PATH
+      - name: Build twin-gui for linux/amd64 and linux/arm64
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          for arch in amd64 arm64; do
+            GOARCH=$arch go build -trimpath -tags prod -o "$RUNNER_TEMP/twin-gui-$arch" ./cmd/twin-gui
+          done
+      - name: Install the monospace font the tests measure
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - name: go test, without and with the release tag
+        run: |
+          go test -race -count=1 ./...
+          go test -race -count=1 -tags prod ./...
+      - name: Twin's own packages on the GUI module's dependency versions
+        # twin-gui builds internal/ with newer x/sys, x/text, x/image, x/sync, regexp2 and goldmark
+        # than the root go.mod pins (the highest version any requirement asks for). A compatibility
+        # run only: the test job above is the one with -race, the required tools and the tmpfs.
+        run: go test -count=1 github.com/meirka8/twin/internal/...
+
   packages:
     # The deb and rpm of .goreleaser.yaml: built as a snapshot, so a mistake in nfpms fails here
     # and not on the tag. Nothing is published.
