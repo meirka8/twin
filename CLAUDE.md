@@ -1396,6 +1396,13 @@ A tag that failed can be deleted (`git push origin :refs/tags/vX.Y.Z`, `git tag 
 the problem fixed on `main` and the tag made again; never move a tag that has a published
 release, make a patch tag instead.
 
+Tag only commits that are on `main`; never tag from `dev` or a feature branch. `release.yml`
+starts with an `on-main` job that fails the run, before CI or goreleaser start, unless the
+tagged commit is reachable from `origin/main`; its error says to delete the tag and tag the
+merge commit on `main`. The other workflows publish nothing from other branches: `ci.yml` runs
+on every branch and only builds and checks, `pages.yml` deploys on pushes to `main` (run its
+`workflow_dispatch` from `main` only), `demos.yml` is by hand and uploads an artifact.
+
 ## Agent team
 
 Subagents in `.claude/agents/`. The main session orchestrates them (subagents cannot start

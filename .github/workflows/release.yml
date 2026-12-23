@@ -9,11 +9,35 @@ permissions:
   contents: read
 
 jobs:
+  # Releases are cut from main only: a tag on dev or any other branch must publish nothing.
+  # Runs first; ci and release both need it.
+  on-main:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the whole history of every branch, so main's ancestry is complete
+      - name: The tag is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          # ^{commit} peels an annotated tag to its commit, whichever the SHA names.
+          commit=$(git rev-parse --verify "${GITHUB_SHA}^{commit}")
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::tag $TAG ($commit) is not on main: releases are cut from main only. Merge to main, then tag the merge commit. Delete this tag: git push origin :refs/tags/$TAG"
+            exit 1
+          fi
+          echo "tag $TAG ($commit) is on main"
+
   ci:
+    needs: on-main
     uses: ./.github/workflows/ci.yml
 
   release:
-    needs: ci
+    needs: [on-main, ci]
     runs-on: ubuntu-latest
     permissions:
       contents: write
