@@ -14,18 +14,22 @@ The command is `twin-fm` (Debian ships an unrelated `twin`); the product is stil
 
 All of Twin's code is `package twin` in `internal/twin/`, split across many files, so always
 build/run the package, not an individual file. `cmd/twin-fm/main.go` (`package main`) only calls `twin.Main()`. The
-code is a package, not `package main`, because a second program (`twin-gui`, built on the `dev` branch) must share
-it and Go cannot import `package main`; `internal/twin` exports `Main` and, for the GUI's host, the
-session of `session.go` (below).
+code is a package, not `package main`, because a second program (`twin-gui`, in the nested module `gui/`: see
+"The GUI module" below) must share it and Go cannot import `package main`; `internal/twin` exports `Main` and, for
+the GUI's host, the session of `session.go` (below).
 
 ```bash
 go run ./cmd/twin-fm     # run the app
 go build ./cmd/twin-fm   # build the ./twin-fm binary (named after the command's folder)
 go vet ./...          # static checks
-gofmt -l .            # check formatting
+gofmt -l .            # check formatting (the one command here that also reads gui/)
 golangci-lint run     # standard linters, configured in .golangci.yml
 go test ./...         # run the tests
 ```
+
+`./...` here is Twin's module only: `gui/` has a `go.mod` of its own, so `go build`, `go vet`, `go test` and
+`golangci-lint run` at the root never see `twin-gui` or its tests. A change there, or one to what it builds on
+(`session.go`, `internal/cellgrid`), is checked by the same commands run inside `gui/` ("The GUI module").
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push and must stay green: fix lint
 findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs so
@@ -1434,6 +1438,126 @@ Outside `internal/twin`:
   `msg.String()` against Bubble Tea's key names (`"enter"`, `"alt+c"`); a key that types
   something has `msg.Text` set (any script; `String()` then returns the text, and `"space"`
   for a space). Text fields are `bubbles/textinput`; pastes arrive as `tea.PasteMsg`.
+
+## The GUI module (`gui/`)
+
+`twin-gui` is Twin in a window of its own: the same model and `Update`, run by a `Session`
+(`internal/twin/session.go`), its rendered frame drawn as a grid of cells (`internal/cellgrid`) by
+[go-gui](https://github.com/go-gui-org/go-gui) (immediate-mode, CGO-free, pinned exactly at
+v0.102.0, no fork). It lives in `gui/`, a nested module (`github.com/meirka8/twin/gui`) with its
+own `go.mod` and `go.sum`, a `require github.com/meirka8/twin v0.0.0` and `replace
+github.com/meirka8/twin => ../`. Nested, so that go-gui and what it brings (go-glyph, purego, xgb,
+dbus, go-text, and newer versions of x/sys, x/text, x/image, x/sync, regexp2 and goldmark than the
+root pins) never enter `twin-fm`'s `go.mod`, `go.sum` or binary: a change in `gui/` must leave
+`git diff -- go.mod go.sum` at the root empty. Go's `internal` rule lets the nested module import
+`internal/twin` and `internal/cellgrid`, since its path is below the root module's. `twin-gui`
+therefore runs Twin's code on the GUI module's versions of the shared dependencies; `go test
+github.com/meirka8/twin/internal/twin` run inside `gui/` (with a scratch `-modfile` and `-mod=mod`,
+for the test-only dependencies) runs Twin's own tests on them.
+
+```bash
+cd gui                                      # everything below runs here: the root's ./... does not see this module
+go build -tags prod ./cmd/twin-gui          # the build: without the tag F12 opens go-gui's inspector over the grid
+go vet ./... && go vet -tags prod ./...     # both tag sets
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run ./...   # finds ../.golangci.yml by itself
+go test -race ./... && go test -race -tags prod ./...   # keys_prod_test.go is of the tagged build only
+```
+
+The tests never open a window: `TestMain` (`helpers_test.go`) unsets `WAYLAND_DISPLAY`, `DISPLAY`
+and `GOGUI_WAYLAND` (and calls `twin.ChildMain` first, the test binary being a program built on
+`internal/twin`), and everything is drawn on `gui.NewTestWindow` and go-gui's `soft` backend, into
+memory. Run them with the display variables unset all the same. They need a monospace font where
+go-glyph looks (the system's and the user's font folders, no fontconfig): DejaVu Sans Mono is what
+CI installs, and the tests that draw with the machine's fonts fail with `needsFont` without one.
+They assert positions, sizes and pixels of rectangles, never a width a font measures.
+`TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` save its pictures there. There is no CI job
+for `gui/` yet.
+
+`gui/cmd/twin-gui/main.go` calls `twin.ChildMain()` and then `host.Main`. Everything else is
+`gui/internal/host`:
+
+- `host.go` — the package's rules (the comment at the top) and its constants: the font (`fontFamily`
+  "monospace", which go-glyph resolves itself, `fontSize`), the window's default colours
+  (`defaultFG`, `defaultBG`: what a cell's `Default` means), the grid the window opens at and the
+  smallest it asks for, `closeTimeout` (5 s), the canvas's ID `gridID`.
+- `app.go` — `Main(args, stdout, stderr) int` (flags `--version`, `--help`; exit code 2 with "no
+  display" when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set, before any window is made) and
+  `app`, the window with its session behind the `session` interface (`Send`, `Frame`, `Painted`,
+  `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
+  `backend.Run` on the main goroutine, catches SIGTERM, SIGHUP and SIGINT, recovers a panic of the
+  loop (the stack only for a `runtime.Error`) and reports through `report`, once: exit code 1 for a
+  session that did not open or close cleanly, 2 for a failure of the window. `init` is `OnInit`:
+  it opens the session (`open`, a field for the tests) with `NerdFont` from `drawsNerdFont` (a
+  layout of a few Nerd Font symbols: each must have a glyph), sends the size, the background and
+  true colour, and starts the goroutine that waits for `Done`. `closeSession` is the only caller of
+  `Session.Close`. `wake` / `waker` pass the session's `Wake` on; `closeRequest` is the close
+  button; `view` is the one canvas; `resize` measures the cell and sends `tea.WindowSizeMsg` only
+  when the count of columns or rows changes; `version` is the canvas's `VersionFn`; `onDraw` draws,
+  says once when a frame is not drawn whole (`Grid.Skipped`, `Truncated`) and queues
+  `Session.Painted`; `onKeyDown` / `onEvent` forward keys through `send`, which says a refusal
+  other than `ErrSessionEnded` once. `exit`, `closeWait` and `loopWait` are fields for the tests.
+- `metrics.go` — `metrics`: the cell (the advance of "M" by the line height) in whole device pixels
+  for one scale, the font's own advance and ascent, the stroke thickness and where an underline and
+  a strikethrough go. `newMetrics(tm, scale)` measures, or guesses with no text measurer;
+  `gridSize(w, h)` is the columns and rows of a window in logical pixels, `px(v)` a device length
+  in the logical pixels go-gui draws in.
+- `render.go` — `renderer`: `setFrame` parses a frame into its grid only when `Seq` differs,
+  `draw(canvas)` draws it: backgrounds (one rectangle a run, those of the window's own colour left
+  out), marks, then text, each cluster alone at its cell. `canvas` is the four calls used of
+  `*gui.DrawContext` (a recorder in the tests). `fitScale` draws a cluster wider than its cells
+  smaller. `parses`, `draws`, `skipped` and `truncated` are read by `app` and the tests.
+- `boxdraw.go` — U+2500 to U+259F as rectangles: `boxArms` (the weight of each character's four
+  arms, checked against the Unicode names by `TestBoxArmsTable`), `drawLines` (light and heavy),
+  `drawDouble` (all-double), `drawCorner` (rounded corners: a quarter circle and two strokes),
+  `drawBlock` (halves, eighths, quarters, shades). `boxDrawn(r)` is false for the dashed lines, the
+  diagonals and single/double mixes, which are drawn as text with the cell declared to go-glyph.
+- `palette.go` — `indexed(n)` (0 to 15 a fixed palette, 16 to 255 xterm's cube and greys),
+  `resolve(style)`: the colours drawn, through `cellgrid.Style.Resolve` for Reverse, Faint as a
+  blend.
+- `keys.go` — `keyMsg`: the placeholder translation of this step (named keys without modifiers,
+  plain characters), to be replaced whole by the full one.
+- `version.go` — `versionLine`: the linker's `version`
+  (`-X github.com/meirka8/twin/gui/internal/host.version=...`), else the commit from the build info,
+  which names the gui module.
+
+Rules a change must keep:
+
+- **No test opens a window**, and none depends on a display: `gui.NewTestWindow`, the `soft`
+  backend, and `TestMain`'s unset variables. `backend.Run` is called from `Main` only; tests give
+  `app.run` a loop of their own.
+- **`Session.Close` exactly once, and never on the window's thread while it runs nor from `Wake`**:
+  every way out (Twin quitting, a signal, the loop returning or panicking) goes through
+  `app.closeSession`, and the window is closed only after it. The close button only calls
+  `RequestQuit`.
+- **`Wake` only invalidates.** It runs on the session's goroutine and must never wait: `wake`
+  leaves a mark in a one-slot channel, and `waker` calls `Window.InvalidateRender` (on X11 waking
+  go-gui's loop can wait for the server). Nothing of the renderer is touched outside the window's
+  thread; the frame is pulled there by `version`.
+- **The session is opened in `OnInit`**, not before the window: the fonts are known only then
+  (`NerdFont` is fixed at `NewSession`), and a window go-gui could not make (it exits by itself
+  with no GPU context, and panics otherwise) has then opened no session that would need closing.
+- **`Painted` follows a draw**: `onDraw` queues it through `Window.QueueCommand` with the `Seq` of
+  the frame it drew, so it runs on the loop's next pass, after the pixels are shown and after the
+  events dispatched meanwhile were sent; a pass that draws what go-gui kept tells Twin nothing.
+- **Positions are whole device pixels.** A cell is a whole number of them at any scale (go-gui
+  draws in logical pixels, 1.25 or 1.5 of a device pixel on a scaled display), every rectangle and
+  cluster is at column × cell width, row × cell height, and a font's advance never lays anything
+  out: `TestCellGeometry`, `TestBoxDrawingJoins` and `TestGoldenFrameRenders` hold it at whole and
+  fractional scales.
+- **Box drawing and block elements are rectangles** that reach their cell's edges in the same
+  bands in every cell, never glyphs, so borders join and half-block pictures have no seams.
+- **Nothing is drawn or parsed twice**: `setFrame` by `Seq`, `onDraw` only when go-gui's canvas
+  cache misses (`TestRedrawOnlyOnChange`), and the renderer allocates nothing per frame
+  (`TestDrawAllocatesNothing`). A pass with nothing new still costs go-gui's own work, about 5 ms
+  at 200×60 (see `version`).
+- **Build with `-tags prod`**; a test of what the tag changes goes in a `//go:build prod` file.
+
+Not there yet: the full key translation (modifiers, keypad, layouts, IME, paste) and the mouse;
+configuration (font, size, colours, the desktop's light or dark setting, a font fallback list:
+Hebrew falls back to whatever face go-glyph finds first); pictures (Kitty placeholders are left
+blank, `Kitty` is false); dragging files out (the session's `DragPaths` is ready, the window does
+not ask yet); programs that need a terminal (a session refuses them); packaging and the release
+build; a CI job.
 
 ## Releasing
 
