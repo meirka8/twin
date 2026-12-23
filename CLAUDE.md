@@ -87,7 +87,8 @@ only `cmd/twin-fm/main.go` is elsewhere:
 
 - `model.go` — the `model` struct (whole app state: both panes, the modal stack `modals`, the
   error log, favorites, `previews` (the `*previewRunner` of `preview.go`) and `viewSeq` (numbers the viewer's requests), the terminal size `width`/`height`, the config as last read `cfg`, the
-  config and state paths). `initialModel()` builds the starting state
+  config and state paths, and `onScreen`, what a `Session`'s window shows for drags, see
+  `drag_screen.go`). `initialModel()` builds the starting state
   from the working directory, the state and the config; `newModel()` is the same without them,
   for tests. `Init()` kicks off the initial directory loads for both panes, reports what went
   wrong reading the config and state (`startErrorMsg`) and starts watching the config file. `activePane()` / `inactivePane()` return pointers
@@ -416,8 +417,8 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `emptyTrash` counts first as a `jobCount` job (`planEmptyTrash`, cancellable) and then asks in
   an `asyncConfirm`, removing only what it counted. `forgetTrashed` drops the entries of items
   gone from the trash from the undo stack.
-- `update.go` — `Update()` wraps `route`, which does the routing below, and calls `m.syncJobs()`
-  and `m.syncPanel()` after every message (see `view_jobs.go`, `panel.go`). A `result` (see `msg.go`) applies itself, whatever modal
+- `update.go` — `Update()` wraps `route`, which does the routing below, and calls `m.syncJobs()`,
+  `m.syncPanel()` and `m.syncScreen()` after every message (see `view_jobs.go`, `panel.go`, `drag_screen.go`). A `result` (see `msg.go`) applies itself, whatever modal
   is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
   top of the stack if there is one, otherwise (when the panel has the keyboard) to `panelKeyPress`, otherwise to the action bound to it (`runKey`) and then to
   the active pane's `update()`; any other message (pastes) goes to the top modal or the pane
@@ -551,11 +552,38 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `m.hitTest(x, y)` is pure: it says what is under a cell from the same numbers `View` draws by
   (`pane.boxSize`, `bars`, `borderText.placement`, `keyBarHints`); `updateMouse` acts on it.
   `pane.entryAt` maps a cell to an entry (Brief mode through `briefCellWidth`). `clickMemo`
-  (`m.lastClick`) tells a double click, timed by `m.keyClock`; a quick second click on anything
+  (`m.lastClick`) tells a double click, timed by `m.keyClock`, and its `press` (a `pressMemo`) is
+  what a drag starts from, kept in a `Session` only (`drag_screen.go`); a quick second click on anything
   but an entry is ignored. A dialog opts in with the optional `clicker` (`click`) and `scroller`
   (`scroll`) interfaces, and only the top one gets events, inside its box. Questions
   (`confirmModal`, `asyncConfirm`, `inputModal`, the conflict dialog) implement neither, so no
   click answers one. A path click does nothing on a `nestedSource` (trash, search results).
+- `drag.go` — which files a drag out of a `Session`'s window takes (the header comment has the
+  rules and the risk that stays: the receiver opens the paths later); `twin-fm` never asks. A drag
+  only ever offers a copy, and Twin changes nothing for it. `m.dragAt(col, row)` is pure and gives a
+  `dragPlan` or a refusal (`ErrNothingToDrag` off an entry or under a dialog): the entry pressed, or
+  the selection (`targets()`, at most `dragMax` selected) when it is selected. It needs the press
+  (`pressMemo`): the left button without Ctrl, Shift or Alt, the same file and the same selection
+  as at the press, both on the screen for long enough by then (`drag_screen.go`).
+  `dragSource` takes the local filesystem and search results, not the trash. `dragPlan.check`
+  runs in the command: the folder and each file still the ones listed (`listedDir`, `checkResult`,
+  `checkOnDisk` through an `O_PATH` descriptor), not on a filesystem of `kernelFS` or in `/dev`
+  (`notKernelFS`), and a link only while every step of its way stays beneath the folder listed or
+  searched (`linkInside`: `openBeneath`, `openat2` with `RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS`
+  from the folder's descriptor; an absolute link never, and no link without `openat2`) and it ends at
+  the kind of file listed. Never decide it by comparing resolved paths: `/proc/self/cwd` leads
+  elsewhere for the receiver. One refused entry refuses all. The note (`dragNote`, `linksNote`) gives
+  the count, how many are out of view or left out, and the links with their targets. `dragAskMsg` is
+  the question on the loop; `dragNamed` marks an error whose text names the action already.
+- `drag_screen.go` — what the user saw as they pressed (the header comment has the rules). In a
+  `Session` only (`onScreen.on`), `m.syncScreen` compares each row in view and each pane's selection
+  (up to `dragMax`) with the last message's and gives what changed a `changeMark`: the time, and,
+  once the session publishes the frame (`screenSeen.published`), its `Seq`. The host reports each
+  frame drawn (`Session.Painted`, `paintLog`); a click is queued as a `stampedClick` whose
+  `clickStamp` says when it was sent and the last frame on the screen for `dragRowGuard` (0.5 s) by
+  then. A drag needs the marks of its row and selection `settledAt` that stamp. As states are
+  compared, a new way to move rows or to change a selection needs no hook. Tests that press on a
+  model use `hostClick` (`drag_test.go`).
 - `menu.go` — the user menu (F2; the header comment has the rules). `menuEntry` is a `[[menu]]`
   entry, checked by `checkMenu` (errors read `menu[N]`). `parseMenuCommand` splits a command into
   text and placeholders with a quote-state scan and, for a command with a placeholder, refuses
@@ -1298,7 +1326,12 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   profile). `Frame()` is the last `m.render()` with a `Seq` that grows when it changes, rendered
   when the queue is empty or every 16 ms. `RequestQuit` is the window's close button: the quit
   action, and with jobs running an armed `quitQuestionModal` on top (the quit key opens the same
-  type unarmed, so they never stack). `Close(timeout)` cancels the jobs first, waits for the loop
+  type unarmed, so they never stack). `DragPaths(col, row)` asks what a drag from the cell last
+  pressed takes (`drag.go`): queued as a `dragAskMsg` behind every message sent before, checked in
+  a command, waited for at most `dragWait` (1 s) and given up at once when the session ends
+  (`ErrSessionEnded`); never called from `Wake` or `Graphics`. `Painted(seq)` is how the host says a
+  frame is on the screen, without which no drag is allowed (`drag_screen.go`). `Notify(text)` shows the host's text
+  (a refusal, a drag's note) through `m.notify`. `Close(timeout)` cancels the jobs first, waits for the loop
   (at least `minLoopWait`), then runs what `twin-fm` runs after its program: `endRun` (stop
   watching, `jobs.stop`, `sftp.closeAll`) and `afterRun` (graphics goodbye, `saveOnExit`), both in
   `main.go` and shared with `runTwin` / `Main`; it also stops finds and size counts. A loop that

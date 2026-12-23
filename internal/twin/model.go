@@ -191,6 +191,9 @@ type model struct {
 	pluginMoved time.Time
 	// lastClick is the last click of the mouse, to tell a double click (see mouse.go).
 	lastClick clickMemo
+	// onScreen is what the panes show and since when, for drags out of a Session's window
+	// (drag_screen.go).
+	onScreen screenSeen
 
 	styles styles // Built from the config's theme for this terminal; see restyle
 	// styleGen counts the restyles, so that the preview cache never hands out a document

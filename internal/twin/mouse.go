@@ -242,6 +242,7 @@ type clickMemo struct {
 	mod    tea.KeyMod // Ctrl, Shift: a Ctrl+click then a click are two clicks
 	modals int        // How many dialogs were open
 	target string     // What was under the pointer; see clickTarget
+	press  pressMemo  // The entry pressed, for a drag from it (drag.go)
 }
 
 // clickTarget names what a click at ev would act on, for clickMemo: the entry of the
@@ -274,7 +275,7 @@ func (m model) updateMouse(msg tea.MouseMsg) (model, tea.Cmd) {
 	case tea.MouseClickMsg:
 		now := m.keyClock()
 		last := m.lastClick
-		memo := clickMemo{at: now, x: ev.X, y: ev.Y, button: ev.Button, mod: ev.Mod, modals: len(m.modals), target: m.clickTarget(ev)}
+		memo := clickMemo{at: now, x: ev.X, y: ev.Y, button: ev.Button, mod: ev.Mod, modals: len(m.modals), target: m.clickTarget(ev), press: m.pressAt(ev.X, ev.Y)}
 		double := !last.at.IsZero() && ev.Button == last.button && ev.Mod == last.mod && ev.X == last.x && ev.Y == last.y &&
 			memo.modals == last.modals && memo.target == last.target && now.Sub(last.at) <= doubleClick
 		m.lastClick = memo

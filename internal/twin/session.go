@@ -66,11 +66,13 @@ type SessionOptions struct {
 	// Graphics takes the bytes of the Kitty graphics protocol Twin sends, in order, each
 	// before the message that carried it is handled; on the session's goroutine, and the
 	// deletion of the pictures sent on the goroutine that calls Close. It must not block
-	// for long, and must never wait for the goroutine that calls Close.
+	// for long, and must never wait for the goroutine that calls Close or DragPaths, nor
+	// call either.
 	Graphics func([]byte)
 	// Wake is called whenever the frame may have changed (Seq grew, or the session ended),
 	// so the host redraws; on the session's goroutine, with no lock held. It may call Send
-	// and Frame, never Close, and must never wait for the goroutine that calls Close.
+	// and Frame, never Close or DragPaths, and must never wait for the goroutine that calls
+	// one of them.
 	Wake func()
 	// NerdFont: the window's font draws Nerd Font symbols, so [view] icons = "auto" shows
 	// icons. LSColors is what LS_COLORS would be ("" for none): the host decides, Twin
@@ -197,6 +199,9 @@ func cellSizeOf(h *sessionHost) (int, int) {
 //     the same place on a US layout, which Twin reads only for a key whose Code is not
 //     ASCII, so Ctrl and Alt shortcuts work in a Hebrew or Russian layout. KeyNames and
 //     BoundKeys spell the keys as Twin matches them.
+//   - To let the user drag files out of the window, call Painted with a frame's Seq right
+//     after drawing it: DragPaths refuses what had not been on the screen for a moment when
+//     the button went down, and everything if Painted is never called.
 //   - Redraw on Wake from Frame. Wake and Graphics are called on the session's goroutine
 //     (the goodbye of Graphics on Close's) and must never wait for the goroutine that calls
 //     Close.
@@ -217,6 +222,8 @@ type Session struct {
 	busy     bool // The loop is handling a message
 	stopping bool // Close asked the loop to end
 	ended    bool // The loop has ended: the queue takes nothing more
+	paints   paintLog
+	now      func() time.Time // time.Now, for paints and clicks; the tests' clock
 
 	frame   atomic.Pointer[Frame]
 	done    chan struct{} // Closed when the loop ends
@@ -272,7 +279,8 @@ func startSessionWith(m model, opts SessionOptions, terminal func(tea.ExecComman
 		return nil, ErrSessionOpen // Freed meanwhile by a Close: the other session was open
 	}
 	sessionsRan.Store(true)
-	s := &Session{opts: opts, host: h, first: m, last: m, final: m, done: make(chan struct{}), over: make(chan struct{})}
+	m.onScreen.on = true
+	s := &Session{now: time.Now, opts: opts, host: h, first: m, last: m, final: m, done: make(chan struct{}), over: make(chan struct{})}
 	s.cond = sync.NewCond(&s.mu)
 	s.frame.Store(&Frame{})
 	s.queue = []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.TrueColor}}
@@ -340,6 +348,81 @@ func (sessionQuitMsg) apply(m *model) tea.Cmd {
 	}
 	return m.actions[i].do(m)
 }
+
+// DragPaths is what a drag out of the window takes: the absolute paths of the files, to be
+// offered with the copy action only (see drag.go), and a note to show the user, "" for none:
+// how many files go, how many of them are out of view or left out, and where links lead.
+// (col, row) is the cell where the left button was pressed. Send that press (a
+// tea.MouseClickMsg) at once, as for any click, and ask once the pointer has moved far
+// enough, with the button still down: a drag is only of the entry the last press was on, so
+// without the press the answer is a refusal.
+//
+// The error says why nothing may be dragged, in a line to show the user (Notify);
+// ErrNothingToDrag is a press on no entry, to be ignored. Asking changes nothing in Twin.
+// It answers after every message sent before it is handled, within a second or with an
+// error, at once with ErrSessionEnded when the session ends. Safe from any goroutine, the
+// window's too, except in Wake and Graphics, which the answer would wait for. Use the
+// answer at once and once: check that the button is still down, and ask again for the next.
+func (s *Session) DragPaths(col, row int) (paths []string, note string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), dragWait)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		s.mu.Lock()
+		s.cond.Broadcast()
+		s.mu.Unlock()
+	})
+	defer stop()
+	answered := false // It and the results below are guarded by s.mu
+	var got struct {
+		paths []string
+		note  string
+		err   error
+	}
+	ask := dragAskMsg{ctx: ctx, col: col, row: row, answer: func(paths []string, note string, err error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		answered = true
+		got.paths, got.note, got.err = paths, note, err
+		s.cond.Broadcast()
+	}}
+	if !s.enqueue(ask) {
+		return nil, "", ErrSessionEnded
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for !answered && !s.stopping && !s.ended && ctx.Err() == nil {
+		s.cond.Wait()
+	}
+	switch {
+	case s.stopping || s.ended:
+		return nil, "", ErrSessionEnded
+	case !answered:
+		return nil, "", dragFailed(errDragSlow)
+	}
+	return got.paths, got.note, got.err
+}
+
+// Painted tells Twin that the frame numbered seq (Frame.Seq) is on the screen: call it right
+// after drawing it, for every frame drawn. A drag is taken only of what the user had seen for
+// half a second as they pressed, so without it DragPaths refuses every drag. Safe from any
+// goroutine, Wake's too.
+//
+// Twin believes it, and a click counts from when it is sent: Send stamps it. So give seq of
+// the frame that was drawn, not of a newer one, call Painted only once its pixels are shown,
+// and Send every click that is waiting before the next Painted: a click sent after the frame
+// that followed it reads as a press on that frame.
+func (s *Session) Painted(seq uint64) {
+	if seq > s.Frame().Seq {
+		return // No such frame yet
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.paints.add(seq, s.now())
+}
+
+// Notify shows text in Twin's status bar for a few seconds, as a notice that is not logged:
+// why a drag was refused, or its note. Safe from any goroutine.
+func (s *Session) Notify(text string) { s.enqueue(sessionNoticeMsg{text: text}) }
 
 // Done is closed once Twin has ended: it quit, Close was called or it failed (Close
 // returns why).
@@ -452,6 +535,9 @@ func (s *Session) enqueue(msg tea.Msg) bool {
 		s.mu.Unlock()
 		dropResult(msg)
 		return false
+	}
+	if click, ok := msg.(tea.MouseClickMsg); ok { // What the user saw as they pressed, not as it is handled
+		msg = stampedClick{click: click, stamp: s.paints.stamp(s.now())}
 	}
 	s.queue = append(s.queue, msg)
 	s.cond.Broadcast()
@@ -643,23 +729,28 @@ func (s *Session) step(m *model, rendered *time.Time) (more bool) {
 	if !ok {
 		return false
 	}
-	switch msg := msg.(type) {
+	switch in := msg.(type) {
 	case tea.QuitMsg:
 		return false
 	case commandPanicked:
-		s.loopErr = msg.err
+		s.loopErr = in.err
 		return false
+	case stampedClick:
+		m.onScreen.stamp = in.stamp
+		msg = in.click
 	case tea.RawMsg:
 		if g := s.opts.Graphics; g != nil && !s.host.stuck.Load() {
-			g([]byte(fmt.Sprint(msg.Msg)))
+			g([]byte(fmt.Sprint(in.Msg)))
 		}
 	}
 	next, cmd := m.Update(msg)
 	*m = next.(model)
+	m.onScreen.stamp = clickStamp{}
 	s.last, s.final = *m, *m
 	s.start(cmd)
 	if !s.queued() || time.Since(*rendered) >= frameEvery {
 		s.publish(*m)
+		m.onScreen.published(s.frame.Load().Seq)
 		*rendered = time.Now()
 	}
 	return true

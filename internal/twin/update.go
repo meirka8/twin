@@ -73,7 +73,8 @@ func (msg toastExpiredMsg) apply(m *model) tea.Cmd {
 //
 // After every message, the jobs' snapshot is taken again (see syncJobs), so that the job
 // strip shows the jobs as they are and the layout has room for it, and the quick view or
-// info panel, if on, reads the entry the cursor is on now (see syncPanel).
+// info panel, if on, reads the entry the cursor is on now (see syncPanel); and in a
+// Session, what the rows show now is noted (see syncScreen).
 //
 // Where a command comes from a method of m, it is assigned before returning because Go does
 // not order the evaluation of m against the method call in `return m, m.f()`.
@@ -86,6 +87,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	flash := m.syncJobs()
 	read := m.syncPanel()
+	m.syncScreen()
 	return m, tea.Batch(cmd, refit, flash, read, m.syncImages(), m.syncConns())
 }
 
