@@ -1,8 +1,10 @@
 # Binaries
-# Matches the directory name or explicit build output
-twin
-twin-fm
-twin_manager
+# The build output at the top only: unanchored, these would also ignore internal/twin and
+# cmd/twin-fm
+/twin
+/twin-fm
+/cmd/twin-fm/twin-fm
+/twin_manager
 *.exe
 *.exe~
 *.dll

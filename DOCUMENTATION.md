@@ -28,13 +28,13 @@ README.
 ## Running
 
 ```bash
-go run .
+go run ./cmd/twin-fm
 ```
 
 or build the `twin-fm` binary first:
 
 ```bash
-go build -o twin-fm .
+go build ./cmd/twin-fm
 ./twin-fm
 ```
 
@@ -236,7 +236,7 @@ These are the default keys, the `twin` preset. The columns mc, tc and vim are th
 palette). The [config file](#configuration) can change them, naming each action as in the last
 column.
 
-<!-- shortcuts: generated from actions.go by `go test -run TestDocumentationShortcutTable -update` -->
+<!-- shortcuts: generated from actions.go by `go test ./internal/twin -run TestDocumentationShortcutTable -update` -->
 | Key | F-key | mc | tc | vim | Action | Name |
 | --- | --- | --- | --- | --- | --- | --- |
 | `Alt+Q` `Ctrl+C` | `F10` | | | `Alt+Q` `F10` `Ctrl+C` `q` | Quit; asks first while jobs run | `quit` |
@@ -2994,5 +2994,5 @@ then runs as a job in the job manager, as a delete does.
 
 The shortcut table above, the key bar, the help screen and the palette are generated from the actions in `actions.go`.
 `docs_test.go` fails when the table is out of date, and
-`go test -run TestDocumentationShortcutTable -update` rewrites it. For development commands and CI see the
+`go test ./internal/twin -run TestDocumentationShortcutTable -update` rewrites it. For development commands and CI see the
 [README](README.md).

@@ -8,6 +8,14 @@ each tag also carries the list of merged pull requests, which goreleaser writes.
 
 The versions before 1.0 are one per phase of the roadmap, so each entry is a summary.
 
+## Unreleased
+
+### Changed
+
+- The code moved to `internal/twin`, with the command in `cmd/twin-fm`: install with
+  `go install github.com/meirka8/twin/cmd/twin-fm@latest` (the binary is `twin-fm`) and build with
+  `go build ./cmd/twin-fm`. The old path `github.com/meirka8/twin` no longer holds a command.
+
 ## 1.0.0 - 2026-12-20
 
 Phase 8, Ecosystem and 1.0.

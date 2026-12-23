@@ -68,7 +68,7 @@ jobs:
         env:
           TWIN_XDEV_DIR: /mnt/twin-xdev
           TWIN_PERF_REQUIRED: "1" # TestFirstPaint100k runs only with it; TWIN_PERF_LIMIT_MS changes the 250 ms
-        run: go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' -count=1 -v . | tee "$RUNNER_TEMP/perf.log"
+        run: go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' -count=1 -v ./internal/twin | tee "$RUNNER_TEMP/perf.log"
       - name: Check the cross-device, shell, tmux and 7-Zip tests ran
         run: |
           for test in TestMoveAcrossRealDevices TestTrashAcrossRealDevices TestTrashKeyAcrossRealDevices TestQuoteRoundTripRealShells TestRealTmuxSplit TestRealTmuxDetection TestRealTmuxSplitFolderGone TestSevenZipRealProgram; do

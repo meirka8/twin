@@ -19,7 +19,7 @@
           # A flake has no tag to read: the version is the commit, which `twin-fm --version` prints.
           version = "unstable-${self.shortRev or self.dirtyShortRev or "dirty"}";
           src = self;
-          subPackages = [ "." ];
+          subPackages = [ "cmd/twin-fm" ];
           nativeBuildInputs = [ pkgs.installShellFiles ];
 
           # The hash of the vendored modules. When go.mod or go.sum changes, the `nix` job of CI
@@ -30,16 +30,15 @@
           ldflags = [
             "-s"
             "-w"
-            "-X main.version=unstable-${self.shortRev or self.dirtyShortRev or "dirty"}"
+            "-X github.com/meirka8/twin/internal/twin.version=unstable-${self.shortRev or self.dirtyShortRev or "dirty"}"
           ];
 
           # The tests of the real programs (shells, tmux, 7-Zip, a tmpfs for the cross-device
           # move) need tools and mounts the build sandbox does not have; CI runs them.
           doCheck = false;
 
-          # The module is named twin, so Go names the binary twin; the command is twin-fm.
+          # The command's package is cmd/twin-fm, so Go names the binary twin-fm.
           postInstall = ''
-            mv $out/bin/twin $out/bin/twin-fm
             installManPage twin-fm.1
           '';
 

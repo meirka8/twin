@@ -76,22 +76,20 @@ nix profile install github:meirka8/twin   # install it
 
 An AUR package is coming.
 
-`go install github.com/meirka8/twin@latest` also works, but Go names the binary after the last
-element of the module path, so it installs `twin`; rename it
-to `twin-fm`, or build from a checkout with `go build -o twin-fm .`.
+`go install github.com/meirka8/twin/cmd/twin-fm@latest` also works and installs the binary as `twin-fm`.
 
 ## Running the Application
 
-Since the code is split into multiple files, you need to run the package, not just `main.go`.
+The code is a package in `internal/twin/`, started by `cmd/twin-fm`.
 
 ```bash
-go run .
+go run ./cmd/twin-fm
 ```
 
 Or build it first:
 
 ```bash
-go build -o twin-fm .
+go build ./cmd/twin-fm
 ./twin-fm
 ```
 

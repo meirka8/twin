@@ -12,12 +12,14 @@ The command is `twin-fm` (Debian ships an unrelated `twin`); the product is stil
 
 ## Commands
 
-The package is split across multiple files in `package main` at the repo root, so always
-build/run the package (`.`), not an individual file.
+All of Twin's code is `package twin` in `internal/twin/`, split across many files, so always
+build/run the package, not an individual file. `cmd/twin-fm/main.go` (`package main`) only calls `twin.Main()`. The
+code is a package, not `package main`, because a second program (`twin-gui`, built on the `dev` branch) must share
+it and Go cannot import `package main`; `internal/twin` exports only `Main` for now.
 
 ```bash
-go run .              # run the app
-go build -o twin-fm .  # build the ./twin-fm binary (a plain go build gives ./twin, the module's last element)
+go run ./cmd/twin-fm     # run the app
+go build ./cmd/twin-fm   # build the ./twin-fm binary (named after the command's folder)
 go vet ./...          # static checks
 gofmt -l .            # check formatting
 golangci-lint run     # standard linters, configured in .golangci.yml
@@ -34,13 +36,13 @@ step fails the run unless `TestMoveAcrossRealDevices`, `TestTrashAcrossRealDevic
 `TestTrashKeyAcrossRealDevices`, `TestQuoteRoundTripRealShells`, `TestRealTmuxSplit`,
 `TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone` and `TestSevenZipRealProgram` passed in the log.
 The tmpfs has `nr_inodes` for `perf_test.go`'s folder of 100,000 entries: a separate step, without
-`-race`, runs `TWIN_PERF_REQUIRED=1 go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' .` (the
+`-race`, runs `TWIN_PERF_REQUIRED=1 go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' ./internal/twin` (the
 first paint, best of 5, under 250 ms or `TWIN_PERF_LIMIT_MS`; skipped under `-race`), and the last
 step also fails the run unless both passed in that step's log.
 The counting gates of `perf_test.go` (`TestPerf*`: styles and icons only for the rows shown, one sort a
 listing, one statx an entry, one owner lookup a uid, a 100k render under 3× a 1k one) run in every
 `go test`; they count through `perfHooks` (`perf_hooks.go`), nil outside them. `TWIN_PERF=1` adds their
-100k on-disk cases. `TWIN_XDEV_DIR=/dev/shm go test -run '^$' -bench FirstPaint100k -benchtime 10x .`
+100k on-disk cases. `TWIN_XDEV_DIR=/dev/shm go test -run '^$' -bench FirstPaint100k -benchtime 10x ./internal/twin`
 gives the time of each stage (the goal: 100 ms on a desktop, warm).
 
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`; `fs_list_test.go` the parallel listing (the same entries as the serial one, a swapped folder, the parallel natural sort, `hasTargets`, the key bar's height). `update_test.go` drives
@@ -52,13 +54,13 @@ is the same on every machine. `TestMain` (`trash_ui_test.go`) points `XDG_DATA_H
 (`multiplexer_test.go`), so no model finds the tmux or zellij the tests may run in, let alone splits it: a test
 of splits gives its model a probe of its own. `docs_test.go` checks that the
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
-`go test -run TestDocumentationShortcutTable -update` rewrites it. `docs_site_test.go` does the same for the documentation site, `docs/` (GitHub Pages, built by
+`go test ./internal/twin -run TestDocumentationShortcutTable -update` rewrites it. `docs_site_test.go` does the same for the documentation site, `docs/` (GitHub Pages, built by
 `.github/workflows/pages.yml` with `actions/jekyll-build-pages`, theme `jekyll-theme-minimal`): `index.md`
 (the README), `keys.md` (a table per help group, through `shortcutTable`), `configuration.md` and
 `plugins.md` (sections of DOCUMENTATION.md, other links retargeted at the manual) and `manual.md`
-(DOCUMENTATION.md whole) are generated and never edited: `go test -run TestDocsSite -update` rewrites
-them, and the test fails when they are stale. `man_test.go` generates the man page `twin-fm.1` the same way (`go test -run TestManPage -update`), its flags checked
-against `newFlagSet` in `main.go`. `fuzz_test.go` holds the parsers' fuzz targets; a plain `go test` runs
+(DOCUMENTATION.md whole) are generated and never edited: `go test ./internal/twin -run TestDocsSite -update` rewrites
+them, and the test fails when they are stale. `man_test.go` generates the man page `twin-fm.1` the same way (`go test ./internal/twin -run TestManPage -update`), its flags checked
+against `newFlagSet` in `main.go`. Tests run in `internal/twin/`, so a file at the repo root (DOCUMENTATION.md, `docs/`, `twin-fm.1`, `docs/demo`) is reached through `atRoot(name)` of `repo_root_test.go` (`repoRoot` is `../..`), never by a bare relative path. `fuzz_test.go` holds the parsers' fuzz targets; a plain `go test` runs
 only their seeds, and most check only for panics.
 
 No test calls `t.Parallel`: the preview registry is global, and tests that swap it or `previewCacheLimit` would race.
@@ -71,7 +73,7 @@ model's state so a flow can wait for each step) and compares the last frame. The
 on `fixtureFS` (`memSource` of `sources_test.go` with modes and times), an in-memory source with fixed paths, modes and times (its `heads` map gives folder branches), or, for what works
 on the local filesystem only, under `longTempDir`, whose path is too long for a pane header
 to show more than its fixed tail; the tests run in UTC. So a frame never depends on the
-machine. `go test ./... -update` rewrites the golden files (and the shortcut table: both
+machine. `go test ./... -update` (or `./internal/twin`) rewrites the golden files (and the shortcut table: both
 use the `-update` flag of `x/exp/golden`, which `docs_test.go` looks up rather than defines);
 regenerate them only for a change you meant, and read the diff of `testdata/` before
 committing it.
@@ -79,7 +81,8 @@ committing it.
 ## Architecture
 
 The app follows Bubble Tea's Model-View-Update (MVU) pattern, split across files by
-responsibility rather than by feature:
+responsibility rather than by feature. The files below are all in `internal/twin/` (their names are given bare);
+only `cmd/twin-fm/main.go` is elsewhere:
 
 - `model.go` — the `model` struct (whole app state: both panes, the modal stack `modals`, the
   error log, favorites, `previews` (the `*previewRunner` of `preview.go`) and `viewSeq` (numbers the viewer's requests), the terminal size `width`/`height`, the config as last read `cfg`, the
@@ -194,7 +197,7 @@ responsibility rather than by feature:
   The text goes through `stripControls` first.
 - `preview_markdown.go` — Markdown (`markdownKind`; `bySize`, `wholeFile`): glamour renders in a
   child process, `renderInChild`, which is Twin's own executable run with `markdownChildEnv`
-  set; `main` and `TestMain` (`trash_ui_test.go`) call `markdownChild` first when it is, and
+  set; `Main` and `TestMain` (`trash_ui_test.go`) call `markdownChild` first when it is, and
   nothing else of Twin starts. The child has memory and CPU limits, its own process group and
   a `markdownOutLimit`; the parent kills it at `richBudget`. `markdownTooComplex` keeps nested
   or huge documents from it, and `safeReferences` turns numeric references to stripped
@@ -234,7 +237,7 @@ responsibility rather than by feature:
   waits for it to reach Update, relying on Bubble Tea passing a RawMsg to Update right after
   writing it. `resendImages` and `stale` redo everything after a program ran in the terminal
   (`programExitedMsg`); `refitPictures` asks again when the area or graphics change;
-  `cellSizeCmd` reads the cell size (`cellSizeMsg`, TIOCGWINSZ). `graphicsGoodbye` in `main`
+  `cellSizeCmd` reads the cell size (`cellSizeMsg`, TIOCGWINSZ). `graphicsGoodbye` in `Main`
   deletes what is sent when Twin ends. `terminalEnv.kitty` and `.tmux` (`model.go`) say what the
   terminal is. An id already placed with another picture draws half blocks.
 - `preview_tools.go` — PDF (`pdfKind`, pdftotext and pdfinfo) and media (`mediaKind`, ffprobe),
@@ -535,7 +538,7 @@ responsibility rather than by feature:
   split = "auto"`) or for `shell_split` and `edit_split`; `splitPlan.start` runs the program as
   `env -C DIR ... PWD=DIR PATH=… /abs/argv0 …` in a new pane (`envWrapped`; the program found by `absoluteLookPath`, the probe's `lookPath`, over PATH's absolute entries, and PATH set to `absolutePATH` of Twin's), never through a shell, and refuses a tmux argument ending in `;`.
   The real tmux tests re-execute the test binary in a pane (`reportMux`, `multiplexer_test.go`, handled first in `TestMain`).
-- `cwdfile.go` / `shell_init.go` — cd-on-exit. `main.go`'s `parseArgs` (std `flag`: `--cwd-file`,
+- `cwdfile.go` / `shell_init.go` — cd-on-exit. `main.go`'s `parseArgs` (`Main` is the program's entry, called by `cmd/twin-fm`) (std `flag`: `--cwd-file`,
   `--shell-init`, `--version`, `--help`; `TWIN_CWD_FILE`, absolute, unset in Twin's own environment)
   gives `cliOptions`. After `runTwin`, `writeExitDir` writes `exitDir(final)` (the active pane's folder,
   `backDir()` on a `nestedSource`) into the file: new `O_EXCL` 0600, or an existing one only if empty,
@@ -971,7 +974,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `cancel`, `clearFinished` and `counts` change or count them. There are no nil receivers:
   `newModel` always makes a manager. `jobsStatus` is the status-bar line and `quitQuestion`
   the text of the question Quit asks while `counts` is not zero. `stop(timeout)` cancels all
-  and waits; `main`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
+  and waits; `main.go`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
   `ctx` is cancelled by SIGHUP/SIGTERM (5 s).
   `jobScan` and `jobSync` are the kinds of Synchronize Directories; `jobSpec.from` is the other
   folder of a job between two, shown before `dest`. `jobIndex` ("read") reads an archive's
@@ -1190,7 +1193,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   through a temporary file. So two Twins keep each other's changes, and an unreadable file is
   never written over. Saves are numbered (`nextSave`) and an older one is dropped, since
   commands finish in any order. `m.setFavorites` saves the favorites (not after an unreadable
-  start, `stateUnread`, when they are the defaults); `main` calls `saveOnExit` for the right
+  start, `stateUnread`, when they are the defaults); `Main` calls `saveOnExit` for the right
   pane's directory, including on SIGHUP, and the favorites only if their last save
   (`favoritesSave`) was never written. `startDir` falls back to the working directory when the saved one is
   gone. `mergeState` is `updateState` for a change that only adds to the file or takes out of
@@ -1355,10 +1358,14 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 ## Releasing
 
 The man page and `CHANGELOG.md` ship in the archives and the deb/rpm; goreleaser's before hook writes
-`twin-fm.1.gz` at the repo root (gitignored), since hooks run before `--clean` empties `dist/`. At a
+`twin-fm.1.gz` at the repo root (gitignored; the root `.gitignore` anchors `/twin` and `/twin-fm`), since hooks run before `--clean` empties `dist/`. At a
 release tag, rename the CHANGELOG's "Unreleased" section to the version and date.
 
 Demos: `demo/*.tape` (vhs) and `demo/setup.sh`, which builds `twin-fm` and a fixture tree in a temp dir with `HOME` and `XDG_*` there. The Demos workflow (`workflow_dispatch` only, `.github/workflows/demos.yml`) renders them to `docs/demo/*.gif` and uploads them as an artifact; commit them by hand. `TestDemoSizes` holds each GIF to 1.5 MiB and all to 6 MiB.
+
+Merging `main` into `dev` (the GUI's trunk): a new `.go` file at the root of `main` moves to `internal/twin/` with
+its package line changed to `package twin`; a test that compares `%T` strings expects `twin.X`, not `main.X`; and
+a test reaches a root file through `atRoot`.
 
 Every phase ends with a semver tag on `main` (`v0.2.0` for Phase 1, and so on); fixes in
 between get patch tags. Only the user tags and pushes.
@@ -1374,8 +1381,8 @@ between get patch tags. Only the user tags and pushes.
    recommends, never depends; `checksums.txt` covers them). Only the release job has
    `contents: write`.
 5. Check the release page (archives, `.deb`, `.rpm`, checksums), then download an archive and run `twin-fm --version`: it prints
-   `twin-fm vX.Y.Z`. A build without the linker flag (`go build`) falls back to
-   `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `main.go`).
+   `twin-fm vX.Y.Z`. A build without the linker flag (`go build ./cmd/twin-fm`) falls back to
+   `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `internal/twin/main.go`). The flag is `-X github.com/meirka8/twin/internal/twin.version=...`, set in `.goreleaser.yaml`, which builds `./cmd/twin-fm`.
 
 To try the build without publishing: `goreleaser check` and `goreleaser release --snapshot
 --clean` (or `go run github.com/goreleaser/goreleaser/v2@v2.20.6 ...`), then delete `dist/`.
