@@ -1491,11 +1491,12 @@ all of the above ("Commands").
 - `host.go` — the package's rules (the comment at the top) and its constants: the font (`fontFamily`
   "monospace", which go-glyph resolves itself, `fontSize`), the window's default colours
   (`defaultFG`, `defaultBG`: what a cell's `Default` means), the grid the window opens at and the
-  smallest it asks for, `closeTimeout` (5 s), the canvas's ID `gridID`.
+  smallest it asks for, `closeTimeout` (5 s), `gridID` (the ID of the container that holds the focus) and `canvasID`
+  (the canvas's in it).
 - `app.go` — `Main(args, stdout, stderr) int` (flags `--version`, `--help`; exit code 2 with "no
   display" when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set, before any window is made) and
   `app`, the window with its session behind the `session` interface (`Send`, `Frame`, `Painted`,
-  `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
+  `Notify`, `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
   `backend.Run` on the main goroutine, catches SIGTERM, SIGHUP and SIGINT, recovers a panic of the
   loop (the stack only for a `runtime.Error`) and reports through `report`, once: exit code 1 for a
   session that did not open or close cleanly, 2 for a failure of the window. `init` is `OnInit`:
@@ -1503,11 +1504,21 @@ all of the above ("Commands").
   layout of a few Nerd Font symbols: each must have a glyph), sends the size, the background and
   true colour, and starts the goroutine that waits for `Done`. `closeSession` is the only caller of
   `Session.Close`. `wake` / `waker` pass the session's `Wake` on; `closeRequest` is the close
-  button; `view` is the one canvas; `resize` measures the cell and sends `tea.WindowSizeMsg` only
-  when the count of columns or rows changes; `version` is the canvas's `VersionFn`; `onDraw` draws,
-  says once when a frame is not drawn whole (`Grid.Skipped`, `Truncated`) and queues
-  `Session.Painted`; `onKeyDown` / `onEvent` forward keys through `send`, which says a refusal
-  other than `ErrSessionEnded` once. `exit`, `closeWait` and `loopWait` are fields for the tests.
+  button; `view` is the grid: a container (`gridID`; focusable, `AcceptsTextInput`, which is what
+  starts the input method and which a canvas does not have) around the one canvas (`canvasID`);
+  `placeIME` puts the input method's rectangle on the first cell of the last row; `resize`
+  measures the cell and sends `tea.WindowSizeMsg` only when the count of columns or rows changes;
+  `version` is the canvas's `VersionFn`; `onDraw` draws, says once when a frame is not drawn whole
+  (`Grid.Skipped`, `Truncated`) and queues `Session.Painted`. Input: `onKeyDown` and
+  `onMouseDown` are the container's (go-gui would move the focus for an unconsumed Tab, and marks
+  a press handled as it focuses the grid), `onEvent` (the window's `OnEvent`) takes what no shape
+  handles: characters, key ups, releases, moves, scrolls, `EventUnfocused` / `EventFocused`
+  (`away`). `key` runs `keyboard.keyDown` and sends or pastes (`paste`: `Window.GetClipboard` as
+  one `tea.PasteMsg`; more than `pasteMax`, 256 KiB, is refused whole with a notice through
+  `Session.Notify`, never cut), `mouse` runs `pointer.event` and sends at once, `copy` is the session's
+  `Clipboard` (queued to the window's thread, `Window.SetClipboard`). Everything goes through
+  `send`, which says a refusal other than `ErrSessionEnded` once. `exit`, `closeWait`, `loopWait`
+  and `now` are fields for the tests.
 - `metrics.go` — `metrics`: the cell (the advance of "M" by the line height) in whole device pixels
   for one scale, the font's own advance and ascent, the stroke thickness and where an underline and
   a strikethrough go. `newMetrics(tm, scale)` measures, or guesses with no text measurer;
@@ -1526,8 +1537,35 @@ all of the above ("Commands").
 - `palette.go` — `indexed(n)` (0 to 15 a fixed palette, 16 to 255 xterm's cube and greys),
   `resolve(style)`: the colours drawn, through `cellgrid.Style.Resolve` for Reverse, Faint as a
   blend.
-- `keys.go` — `keyMsg`: the placeholder translation of this step (named keys without modifiers,
-  plain characters), to be replaced whole by the full one.
+- `keys.go` — the keyboard (the header comment has what go-gui sends for a press and the rules):
+  `keyboard.keyDown(e)` and `keyboard.char(e)` are the whole translation, pure but for the key
+  down that waits for its character (`typing`, `key`, `mods`; `reset` on key up and focus loss).
+  A key down is the message for a named key (`namedKeys`) and for a chord (Ctrl, Alt or Super
+  held: `commandMods`), with `chordCode` of go-gui's `KeyCode`, which on a Hebrew or Russian
+  layout is already the Latin letter; with AltGr, or for a key with no code, of `TypedKey` and
+  `TypedModifiers`. Any other key down sends nothing: its character event is the message, with
+  `Text` (the keypad's keys keep their code, `keypadKeys`; a letter outside ASCII gets
+  `BaseCode`), and a character event with Ctrl, Alt or Super is dropped, so a chord never types
+  whatever the backend sends after it. The text of a character event is a key press for each
+  grapheme cluster (`typedKey`, cut by `ansi.FirstGraphemeCluster` as `cellgrid` cuts a frame;
+  `tea.KeyExtended` for a cluster of several characters), which is how a terminal sends what an
+  input method commits; never one key press with the whole text, which Twin would read as the key
+  of that name (`Key.String` is the text: a commit of "delete" would be Delete), and never a paste.
+  `BaseCode` and the keypad's code on a key press that has text are for fidelity with a Kitty
+  terminal: nothing of Twin's reads them yet. `pasteKey` is Ctrl+Shift+V and Shift+Insert
+  (`keyPaste`); `notKeys` are the modifier and lock keys; `teaMods` leaves AltGr out; `typedText`
+  drops control characters.
+- `mouse.go` — the mouse (the header comment has the rules): `metrics.cellAt` is the cell under a
+  point in logical pixels, kept within the grid (`edgeSlack` for X11's divided pixels);
+  `pointer.event` turns a press, release, move or scroll into `tea.MouseClickMsg`,
+  `MouseReleaseMsg`, `MouseMotionMsg` (only with a button down and only on a new cell) and
+  `MouseWheelMsg` (one for every `wheelLines` lines, added up per axis in `wheelY` / `wheelX`,
+  dropped after `wheelPause`, a turn or a leave, at most `wheelBurst` an event), with Shift, Alt and
+  Ctrl; `blur` releases the buttons down when the keyboard is lost or the grid has no cell left,
+  and a move whose `Modifiers` no longer name a button that is down releases it (on Wayland no
+  release comes once the compositor took the pointer). `pointer.press` (cell, place, time, `down`)
+  is the last press, for the step that drags files out: `down` is true only while the button is. No double click is made
+  up: Twin tells one from two clicks.
 - `version.go` — `versionLine`: the linker's `version`
   (`-X github.com/meirka8/twin/gui/internal/host.version=...`), else the commit from the build info,
   which names the gui module.
@@ -1562,14 +1600,54 @@ Rules a change must keep:
   cache misses (`TestRedrawOnlyOnChange`), and the renderer allocates nothing per frame
   (`TestDrawAllocatesNothing`). A pass with nothing new still costs go-gui's own work, about 5 ms
   at 200×60 (see `version`).
-- **Build with `-tags prod`**; a test of what the tag changes goes in a `//go:build prod` file.
+- **Build with `-tags prod`**; a test of what the tag changes goes in a `//go:build prod` file
+  (`keys_dev_test.go` is its counterpart: `inspectorTakesF12`).
+- **One message a press, and a chord never types.** Text comes only from character events, a
+  named key or a chord only from the key down, and which of the two a press is is decided from
+  each event's own modifiers, never from what a backend leaves out (both send a character after
+  Alt+C). `TestKeyTranslation` presses every key of `twin.BoundKeys()` on the US keyboard of the
+  test's model (`keyboard_test.go`; its names are a table of its own) and wants Twin to read
+  exactly that key: a newly bound key the model cannot press fails it. The model's German,
+  Polish, Hebrew and Russian keyboards are pressed by `TestTypedText` and `TestChordsTypeNothing`.
+- **Text is typed a grapheme cluster at a time**, never as one key press with several
+  characters: Twin matches a key press by `String()`, which is its text (`TestIMECommit` commits
+  "delete" on a file and "enter" in a prompt).
+- **A click is sent as its event is handled**, on the window's thread, never through a queue of
+  the host's: the session stamps it then, so it goes before the `Painted` still queued for a frame
+  drawn meanwhile (`TestClickBeforePainted`). That is strict on Wayland, where the loop reads the
+  socket itself. On X11 a goroutine of go-gui's reads the connection, and go-gui runs a pass inside
+  a resize event, so a click can follow a `Painted` it came before by a moment; the session's
+  half second (`dragRowGuard`) is what makes that safe, and a `Painted` that is late only makes a
+  frame younger. Do not add a wait or a queue that could make the moment longer.
+- **The grid keeps the keyboard**: every key down on it is consumed, a click of any button leaves
+  the focus there, and `view` gives it back if go-gui dropped it (`TestGridKeepsTheKeyboard`).
+  When the window loses the keyboard the buttons down are released for Twin and nothing of the
+  keyboard or the wheel is kept (`TestFocusLossReleases`).
 
-Not there yet: the full key translation (modifiers, keypad, layouts, IME, paste) and the mouse;
-configuration (font, size, colours, the desktop's light or dark setting, a font fallback list:
-Hebrew falls back to whatever face go-glyph finds first); pictures (Kitty placeholders are left
-blank, `Kitty` is false); dragging files out (the session's `DragPaths` is ready, the window does
-not ask yet); programs that need a terminal (a session refuses them); packaging and the release
-build.
+The tests of what Twin does with the input run a real session in a test window (`live_test.go`:
+`runLive` with `step`s that wait for a screen and then send a backend's events), in the folders
+`isolate` makes: one at a time, as a process has one session.
+
+Left to the desktop, and not worked around: the keys a compositor takes before any window sees
+them (commonly Alt+F1 and Alt+F2, which are Twin's drive pickers, Alt+F4, Alt+Tab, Alt+Space, the
+Alt+F5 to Alt+F10 window keys of GNOME and Xfce, Ctrl+F1 to Ctrl+F4 on KDE, every Super chord,
+Ctrl+Alt+F-keys, Print Screen, the input method's own switch keys) and F12 in a build without
+`-tags prod`. Taken by the window itself, before the translation: Ctrl+Shift+V and Shift+Insert,
+which paste, so a `[keys]` binding of the user's on either never runs, and nothing says so (the
+docs must). go-gui gives a key on a layout without
+Latin letters a Latin identity for letters and digits only, so there a chord on punctuation (Alt+/,
+Alt+.) is the key that types that character, not the US position as in a terminal; and a chord on
+a symbol the layout has under Shift reads with Shift (Alt+Shift+7 on a German keyboard, as in a
+terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Greek text.
+
+Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
+rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
+selection; configuration (font, size, colours, the desktop's light or dark setting, a font
+fallback list: Hebrew falls back to whatever face go-glyph finds first); pictures (Kitty
+placeholders are left blank, `Kitty` is false); dragging files out (the session's `DragPaths` is
+ready and the last press is kept in `pointer.press`, the window does not ask yet); programs that
+need a terminal (a session refuses them); packaging and the release build. Every pointer
+move still costs a pass of go-gui's (a window with an `OnEvent` has no idle moves).
 
 ## Releasing
 

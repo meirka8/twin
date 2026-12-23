@@ -221,101 +221,90 @@ func TestRedrawOnlyOnChange(t *testing.T) {
 	}
 }
 
-// The keys this step forwards reach Twin as Bubble Tea spells them, the others do not,
-// and the canvas keeps the keyboard: Tab is a key for Twin, with or without Shift, never
-// a move of the focus.
-func TestKeysAndFocus(t *testing.T) {
+// The grid keeps the keyboard: it has the focus from the first frame, every key press is
+// its own and go-gui does nothing more with one (Tab, with or without modifiers, is a
+// key for Twin and never a move of the focus), a click of any button leaves the focus
+// where it is, and a key pressed while nothing has the focus still reaches Twin, after
+// which the grid has it again.
+func TestGridKeepsTheKeyboard(t *testing.T) {
 	s := newFakeSession(twin.Frame{})
 	a := fakeApp(t, s, 800, 600)
 	a.win.TestRender(nil)
 	if got := a.win.FocusID(); got != gridID {
 		t.Fatalf("the focus is on %q, want the grid", got)
 	}
-	press := func(key gui.KeyCode, mods gui.Modifier) {
-		a.win.EventFn(&gui.Event{Type: gui.EventKeyDown, KeyCode: key, Modifiers: mods})
-		a.win.EventFn(&gui.Event{Type: gui.EventKeyUp, KeyCode: key, Modifiers: mods})
-		a.win.FrameFn()
-	}
-	typed := func(r rune, mods gui.Modifier) {
-		a.win.EventFn(&gui.Event{Type: gui.EventChar, CharCode: uint32(r), Modifiers: mods})
-		a.win.FrameFn()
-	}
-	for _, k := range []gui.KeyCode{
-		gui.KeyEnter, gui.KeyEscape, gui.KeyTab, gui.KeyBackspace, gui.KeyUp, gui.KeyDown, gui.KeyLeft, gui.KeyRight,
-		gui.KeyPageUp, gui.KeyPageDown, gui.KeyHome, gui.KeyEnd, gui.KeyF1, gui.KeyF5, gui.KeyF10, gui.KeyF11,
+	var want []string
+	for _, tab := range []struct {
+		mods gui.Modifier
+		key  string
+	}{
+		{gui.ModNone, "tab"}, {gui.ModShift, "shift+tab"}, {gui.ModCtrl, "ctrl+tab"}, {gui.ModAlt, "alt+tab"},
+		{gui.ModCtrl | gui.ModShift, "ctrl+shift+tab"},
 	} {
-		press(k, gui.ModNone)
+		// The focus staying is not the proof, with one shape to hold it: go-gui moves the
+		// focus for a Tab no handler consumed, so the proof is that the grid consumes it.
+		e := &gui.Event{Type: gui.EventKeyDown, KeyCode: gui.KeyTab, Modifiers: tab.mods}
+		a.win.EventFn(e)
+		if !e.IsHandled {
+			t.Errorf("%s is not consumed: go-gui would move the focus", tab.key)
+		}
+		want = append(want, tab.key)
 	}
-	// A letter key is forwarded as the character it types, not as the key.
-	press(gui.KeyA, gui.ModNone)
-	typed('a', gui.ModNone)
-	typed('Q', gui.ModShift)
-	typed(' ', gui.ModNone)
-	typed('ש', gui.ModNone)
-	typed('\r', gui.ModNone) // What Enter may also type: only the key counts
-	// Not in this step: anything with a modifier, and keys with no name here.
-	press(gui.KeyTab, gui.ModShift)
-	press(gui.KeyF5, gui.ModShift)
-	press(gui.KeyC, gui.ModCtrl)
-	press(gui.KeyDelete, gui.ModNone)
-	typed('c', gui.ModCtrl)
-	typed('x', gui.ModAlt)
-	want := []string{
-		"enter", "esc", "tab", "backspace", "up", "down", "left", "right",
-		"pgup", "pgdown", "home", "end", "f1", "f5", "f10", "f11",
-		"a", "Q", "space", "ש",
+	// Every other key down is consumed too, sent or not; a character that is sent is,
+	// and one that is not (a chord's, a control character) is left alone.
+	for _, e := range []*gui.Event{
+		{Type: gui.EventKeyDown, KeyCode: gui.KeyEnter},
+		{Type: gui.EventKeyDown, KeyCode: gui.KeyEscape},
+		{Type: gui.EventKeyDown, KeyCode: gui.KeySpace, Modifiers: gui.ModCtrl},
+		{Type: gui.EventKeyDown, KeyCode: gui.KeyDelete},
+		{Type: gui.EventKeyDown, KeyCode: gui.KeyF5, Modifiers: gui.ModShift},
+		{Type: gui.EventKeyDown, KeyCode: gui.KeyLeftShift, Modifiers: gui.ModShift},
+		{Type: gui.EventKeyDown, KeyCode: gui.KeyZ},
+		{Type: gui.EventChar, CharCode: 'z'},
+	} {
+		if a.win.EventFn(e); !e.IsHandled {
+			t.Errorf("event %+v is not consumed", e)
+		}
+	}
+	want = append(want, "enter", "esc", "ctrl+space", "delete", "shift+f5", "z")
+	for _, e := range []*gui.Event{
+		{Type: gui.EventChar, CharCode: 'c', Modifiers: gui.ModAlt},
+		{Type: gui.EventChar, CharCode: '\r'},
+	} {
+		if a.win.EventFn(e); e.IsHandled {
+			t.Errorf("event %+v, which sends Twin nothing, is consumed", e)
+		}
+	}
+	a.win.FrameFn()
+	if got := a.win.FocusID(); got != gridID {
+		t.Errorf("after the keys the focus is on %q", got)
+	}
+	// A click anywhere, with any button, leaves the keyboard with the grid.
+	for _, b := range []gui.MouseButton{gui.MouseLeft, gui.MouseRight, gui.MouseMiddle} {
+		for _, at := range [][2]float32{{5, 5}, {400, 300}, {799, 599}} {
+			a.win.EventFn(&gui.Event{Type: gui.EventMouseDown, MouseX: at[0], MouseY: at[1], MouseButton: b})
+			a.win.EventFn(&gui.Event{Type: gui.EventMouseUp, MouseX: at[0], MouseY: at[1], MouseButton: b})
+			if got := a.win.FocusID(); got != gridID {
+				t.Errorf("after a click of button %d at %v the focus is on %q", b, at, got)
+			}
+		}
+	}
+	a.win.TestRender(nil)
+	// Nothing has the focus (go-gui drops it for a press that no shape takes): a key
+	// still reaches Twin, and the next frame gives the grid the keyboard back.
+	a.win.ClearFocus()
+	a.win.EventFn(&gui.Event{Type: gui.EventKeyDown, KeyCode: gui.KeyDown})
+	a.win.EventFn(&gui.Event{Type: gui.EventChar, CharCode: 'q'})
+	want = append(want, "down", "q")
+	a.win.TestRender(nil)
+	if got := a.win.FocusID(); got != gridID {
+		t.Errorf("a frame after the focus was dropped it is on %q", got)
 	}
 	if got := s.keys(); !slices.Equal(got, want) {
 		t.Errorf("keys sent\n%q, want\n%q", got, want)
 	}
-	// Every name sent is one Twin knows or a character.
-	names := twin.KeyNames()
-	for _, k := range want {
-		if len([]rune(k)) > 1 && !slices.Contains(names, k) {
-			t.Errorf("%q is not a key name of Twin's", k)
-		}
-	}
 	if !slices.Contains(twin.BoundKeys(), "f10") {
 		t.Error("f10 is not bound in Twin: the lifecycle test quits with it")
-	}
-	if got := a.win.FocusID(); got != gridID {
-		t.Errorf("after Tab and Shift+Tab the focus is on %q", got)
-	}
-	// The focus staying is not the proof, with one shape to hold it: go-gui moves the
-	// focus for a Tab no handler consumed, so the proof is that the canvas consumes it,
-	// whatever is held with it. A key that is not forwarded is left to go-gui.
-	for _, mods := range []gui.Modifier{gui.ModNone, gui.ModShift, gui.ModCtrl, gui.ModAlt, gui.ModCtrl | gui.ModShift} {
-		e := &gui.Event{Type: gui.EventKeyDown, KeyCode: gui.KeyTab, Modifiers: mods}
-		a.win.EventFn(e)
-		if !e.IsHandled {
-			t.Errorf("Tab with modifiers %v is not consumed: go-gui would move the focus", mods)
-		}
-	}
-	for _, e := range []*gui.Event{
-		{Type: gui.EventKeyDown, KeyCode: gui.KeyDelete},
-		{Type: gui.EventKeyDown, KeyCode: gui.KeyF5, Modifiers: gui.ModShift},
-		{Type: gui.EventChar, CharCode: 'c', Modifiers: gui.ModCtrl},
-	} {
-		if a.win.EventFn(e); e.IsHandled {
-			t.Errorf("event %+v, which is not forwarded, is consumed", e)
-		}
-	}
-	for _, e := range []*gui.Event{
-		{Type: gui.EventKeyDown, KeyCode: gui.KeyEnter},
-		{Type: gui.EventChar, CharCode: 'z'},
-	} {
-		if a.win.EventFn(e); !e.IsHandled {
-			t.Errorf("event %+v, which is forwarded, is not consumed", e)
-		}
-	}
-	a.win.FrameFn()
-	// A click anywhere leaves the keyboard with the grid.
-	a.win.EventFn(&gui.Event{Type: gui.EventMouseDown, MouseX: 5, MouseY: 5})
-	a.win.EventFn(&gui.Event{Type: gui.EventMouseUp, MouseX: 5, MouseY: 5})
-	a.win.FrameFn()
-	a.win.TestRender(nil)
-	if got := a.win.FocusID(); got != gridID {
-		t.Errorf("after a click the focus is on %q", got)
 	}
 	if found := a.win.TestFindings(gui.DebugAll); len(found) > 0 {
 		t.Errorf("go-gui's checks of the window: %v", found)

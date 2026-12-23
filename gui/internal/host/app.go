@@ -42,6 +42,7 @@ type session interface {
 	Send(tea.Msg) error
 	Frame() twin.Frame
 	Painted(seq uint64)
+	Notify(text string)
 	RequestQuit()
 	Done() <-chan struct{}
 	Close(timeout time.Duration) error
@@ -106,6 +107,12 @@ type app struct {
 	gen        uint64     // Grows when the metrics change, so that the canvas is drawn again
 	sendFailed bool       // A Send that failed has been reported
 	cutSaid    bool       // A frame not drawn whole has been reported
+	keys       keyboard   // The key down waiting for its character (keys.go)
+	ptr        pointer    // The buttons down, the last press and the scroll left (mouse.go)
+	msgs       []tea.Msg  // What a character or pointer event sends, kept for the next
+	away       bool       // Another window has the keyboard
+	// now is the time of a press and of a scroll (time.Now): a field for the tests.
+	now func() time.Time
 
 	mu        sync.Mutex
 	sess      session // nil until OnInit opened it, and for good when it could not
@@ -133,6 +140,7 @@ func newApp(stderr io.Writer) *app {
 			return s, nil
 		},
 		exit:      os.Exit,
+		now:       time.Now,
 		closeWait: closeTimeout,
 		loopWait:  loopEndWait,
 		wakes:     make(chan struct{}, 1),
@@ -250,9 +258,10 @@ func (a *app) init(w *gui.Window) {
 	a.inited = true
 	w.SetView(a.view)
 	opts := twin.SessionOptions{
-		Wake:     a.wake,
-		CellSize: a.cellSize,
-		NerdFont: drawsNerdFont(w.TextMeasurer()),
+		Clipboard: a.copy,
+		Wake:      a.wake,
+		CellSize:  a.cellSize,
+		NerdFont:  drawsNerdFont(w.TextMeasurer()),
 	}
 	a.mu.Lock()
 	if a.ending { // A signal came first
@@ -356,23 +365,48 @@ func (a *app) closeRequest(w *gui.Window) {
 	w.Close()
 }
 
-// view is the window's view: one canvas, the whole window, which holds the keyboard.
+// view is the window's view: the grid, the whole window, which holds the keyboard. It is a
+// container around the canvas because only a container can be what go-gui starts the
+// input method for (AcceptsTextInput; a canvas has no such switch): while it has the
+// keyboard, which is always, an input method composes, and what it commits arrives as
+// characters (onEvent). The container takes the key presses and the mouse presses, which
+// go-gui would otherwise use itself (Tab moves the focus) or mark as handled as it gives
+// the grid the focus; everything else comes through onEvent.
 func (a *app) view(w *gui.Window) gui.View {
 	a.resize(w)
 	if !w.IsFocus(gridID) {
 		w.SetFocus(gridID) // Nothing else can take it, but a click outside every shape drops it
 	}
-	return gui.DrawCanvas(gui.DrawCanvasCfg{
-		ID:        gridID,
-		A11YCfg:   gui.A11YCfg{A11YLabel: windowTitle},
-		Sizing:    gui.FillFill,
-		Color:     guiColor(defaultBG),
-		Clip:      true,
-		Focusable: true,
-		VersionFn: a.version,
-		OnDraw:    func(dc *gui.DrawContext) { a.onDraw(w, dc) },
-		OnKeyDown: a.onKeyDown,
+	a.placeIME(w)
+	return gui.Column(gui.ContainerCfg{
+		ID:               gridID,
+		A11YCfg:          gui.A11YCfg{A11YLabel: windowTitle},
+		Sizing:           gui.FillFill,
+		Padding:          gui.NoPadding,
+		Spacing:          gui.NoSpacing,
+		SizeBorder:       gui.NoBorder,
+		Radius:           gui.NoRadius,
+		Focusable:        true,
+		AcceptsTextInput: true,
+		OnKeyDown:        a.onKeyDown,
+		OnMouseDown:      a.onMouseDown,
+		Content: []gui.View{gui.DrawCanvas(gui.DrawCanvasCfg{
+			ID:        canvasID,
+			Sizing:    gui.FillFill,
+			Color:     guiColor(defaultBG),
+			Clip:      true,
+			VersionFn: a.version,
+			OnDraw:    func(dc *gui.DrawContext) { a.onDraw(w, dc) },
+		})},
 	})
+}
+
+// placeIME tells the input method where the text goes, so that its window of candidates
+// opens beside it: the first cell of the last row, where Twin's status line and its
+// prompts are. (Twin does not say where its cursor is.)
+func (a *app) placeIME(w *gui.Window) {
+	m := a.r.m
+	w.IMESetRect(0, m.px(max(a.rows-1, 0)*m.cellH), m.px(m.cellW), m.px(m.cellH))
 }
 
 // resize measures the cell when the scale or the text measurer changed, and tells Twin
@@ -422,9 +456,18 @@ func (a *app) version() uint64 {
 // which the backend draws and presents after the pass; what is queued here runs at the
 // start of the loop's next pass over this window (on Wayland, after the compositor's
 // frame callback). Events the loop took meanwhile are dispatched before that pass, on
-// this thread, and each is sent to Twin as it is dispatched, so every click that was
-// waiting is sent before the Painted that follows it, as a session asks. A pass that
-// draws what go-gui kept does not come here, and tells Twin nothing.
+// this thread, and each is sent to Twin as it is dispatched (mouse), so a click the loop
+// has is sent before the Painted that follows it, as a session asks. A pass that draws
+// what go-gui kept does not come here, and tells Twin nothing.
+//
+// On Wayland that is every click made by then: the loop reads the socket itself. On X11
+// it is not quite: a goroutine of go-gui's reads the connection and hands the events over,
+// so a click may still be on its way when a pass runs, and go-gui runs a pass of its own
+// inside a resize event (ConfigureNotify), ahead of what is queued behind it. Such a click
+// is sent a moment after a Painted it came before. That is safe: the frame then counts as
+// on the screen for that moment at the click's stamp, and a drag needs one that had been
+// there for half a second (twin's dragRowGuard), so the click is never taken for one made
+// on a frame the user had not seen. A Painted that comes late only makes a frame younger.
 func (a *app) onDraw(w *gui.Window, dc *gui.DrawContext) {
 	a.r.setFrame(a.seen)
 	a.r.draw(dc)
@@ -445,31 +488,121 @@ func (a *app) onDraw(w *gui.Window, dc *gui.DrawContext) {
 	})
 }
 
-// onKeyDown is a key press while the canvas has the keyboard, which is always.
+// onKeyDown is a key press while the grid has the keyboard, which is always. Every key is
+// the grid's: go-gui does nothing more with it (it would move the focus for Tab).
 func (a *app) onKeyDown(ctx gui.EventCtx) {
-	e := ctx.Event
-	if e == nil {
+	if ctx.Event == nil {
 		return
 	}
-	if msg, ok := keyMsg(e); ok {
+	a.key(ctx.Window, ctx.Event)
+	ctx.Consume()
+}
+
+// key sends Twin what a key down is (keys.go), or pastes the clipboard.
+func (a *app) key(w *gui.Window, e *gui.Event) {
+	switch msg, act := a.keys.keyDown(e); act {
+	case keySend:
 		a.send(msg)
-		ctx.Consume()
-		return
-	}
-	if e.KeyCode == gui.KeyTab {
-		ctx.Consume() // With anything held too: go-gui would move the focus
+	case keyPaste:
+		a.paste(w)
 	}
 }
 
-// onEvent sees what no shape handled: the characters typed, which a canvas has no hook
-// for.
-func (a *app) onEvent(e *gui.Event, _ *gui.Window) {
-	if e.Type != gui.EventChar {
+// pasteMax is the most text a paste hands Twin, in bytes: go-gui reads up to 16 MiB of
+// the clipboard, and a megabyte in a prompt already takes Twin seconds to draw, at every
+// key after it. A variable for the tests.
+var pasteMax = 256 << 10
+
+// paste sends Twin the clipboard's text as a paste, if it has any. Twin's dialogs decide
+// what a paste of several lines or with control characters is to them. More than pasteMax
+// is not pasted, and never cut: Twin says so in its status bar. The clipboard is read on
+// the window's thread, where go-gui reads it; another program that is slow to give it
+// holds the window for as long as go-gui waits for it (a second).
+func (a *app) paste(w *gui.Window) {
+	switch text := w.GetClipboard(); {
+	case text == "":
+	case len(text) > pasteMax:
+		if s := a.session(); s != nil {
+			s.Notify(fmt.Sprintf("Paste: the clipboard holds more than %d KiB", pasteMax>>10))
+		}
+	default:
+		a.send(tea.PasteMsg{Content: text})
+	}
+}
+
+// copy is the session's Clipboard, for Twin's Copy Path: on a command's goroutine. The
+// clipboard is the window's, so the text is handed to its thread, and nothing is known
+// here of what becomes of it; once the window's loop has ended there is none to hand it to.
+func (a *app) copy(text string) error {
+	select {
+	case <-a.ended:
+		return errors.New("the window is closed")
+	default:
+	}
+	a.win.QueueCommand(func(w *gui.Window) { w.SetClipboard(text) })
+	return nil
+}
+
+// onMouseDown is a press of a mouse button on the grid, which is the whole window. It is
+// sent to Twin here, as the event is handled: see mouse.go and onDraw.
+func (a *app) onMouseDown(ctx gui.EventCtx) {
+	if ctx.Event == nil {
 		return
 	}
-	if msg, ok := keyMsg(e); ok {
+	a.mouse(ctx.Event)
+	ctx.Consume()
+}
+
+// mouse sends Twin what a pointer event is (mouse.go).
+func (a *app) mouse(e *gui.Event) {
+	cols, rows := 0, 0
+	if a.sized {
+		cols, rows = a.cols, a.rows
+	}
+	a.msgs = a.ptr.event(a.msgs[:0], e, a.r.m, cols, rows, a.now())
+	if a.away && e.Type == gui.EventMouseDown {
+		// go-gui hands a window without the keyboard its right presses, and not their
+		// releases: the button is released for Twin at once.
+		a.msgs = a.ptr.blur(a.msgs)
+	}
+	a.sendAll()
+}
+
+// sendAll sends what is in msgs.
+func (a *app) sendAll() {
+	for i, msg := range a.msgs {
 		a.send(msg)
+		a.msgs[i] = nil
+	}
+	a.msgs = a.msgs[:0]
+}
+
+// onEvent sees what no shape handled: the characters typed, the releases, moves and
+// scrolls of the mouse, and the window losing the keyboard; and a key or a mouse press
+// that reached no shape (a key while the grid did not have the focus, which view gives
+// back to it).
+func (a *app) onEvent(e *gui.Event, w *gui.Window) {
+	switch e.Type {
+	case gui.EventKeyDown:
+		a.key(w, e)
 		e.IsHandled = true
+	case gui.EventKeyUp:
+		a.keys.reset() // A key that typed nothing (a dead key) waits for no character any more
+	case gui.EventChar:
+		if a.msgs = a.keys.char(a.msgs[:0], e); len(a.msgs) > 0 {
+			a.sendAll()
+			e.IsHandled = true
+		}
+	case gui.EventMouseDown, gui.EventMouseUp, gui.EventMouseMove, gui.EventMouseScroll, gui.EventMouseLeave:
+		a.mouse(e)
+	case gui.EventUnfocused:
+		// Another window has the keyboard: the key up and the button releases go there.
+		a.away = true
+		a.keys.reset()
+		a.msgs = a.ptr.blur(a.msgs[:0])
+		a.sendAll()
+	case gui.EventFocused:
+		a.away = false
 	}
 }
 

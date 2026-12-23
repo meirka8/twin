@@ -1,9 +1,11 @@
 package host
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,6 +148,8 @@ type fakeSession struct {
 	sent     []tea.Msg
 	refuse   error    // What Send returns, when set
 	painted  []uint64 // The frames Painted was called with
+	notices  []string // What Notify was called with
+	order    []string // What was sent ("sent tea.MouseClickMsg") and painted ("painted 2"), in the order of the calls
 	quits    int
 	closes   int
 	closeErr error
@@ -168,6 +172,7 @@ func (s *fakeSession) Send(msg tea.Msg) error {
 		return s.refuse
 	}
 	s.sent = append(s.sent, msg)
+	s.order = append(s.order, fmt.Sprintf("sent %T", msg))
 	return nil
 }
 
@@ -175,6 +180,47 @@ func (s *fakeSession) Painted(seq uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.painted = append(s.painted, seq)
+	s.order = append(s.order, fmt.Sprintf("painted %d", seq))
+}
+
+// calls are what was sent and painted so far, in the order of the calls, without the
+// sizes, colours and keys.
+func (s *fakeSession) calls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, c := range s.order {
+		if strings.HasPrefix(c, "painted ") || strings.HasPrefix(c, "sent tea.Mouse") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// mouse are the mouse messages sent so far.
+func (s *fakeSession) mouse() []tea.Msg {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []tea.Msg
+	for _, msg := range s.sent {
+		if _, ok := msg.(tea.MouseMsg); ok {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
+func (s *fakeSession) Notify(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notices = append(s.notices, text)
+}
+
+// noticed are the texts Notify was called with so far.
+func (s *fakeSession) noticed() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.notices...)
 }
 
 // paints are the frames Painted was called with so far.

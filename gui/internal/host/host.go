@@ -4,8 +4,9 @@
 //
 // Rules:
 //
-//   - Twin is the only logic. The window sends it the size in cells and the keys, and
-//     draws what it renders; nothing here knows what a pane or a dialog is.
+//   - Twin is the only logic. The window sends it the size in cells, the keys, the text
+//     typed and pasted and the mouse as a terminal would (keys.go, mouse.go), and draws
+//     what it renders; nothing here knows what a pane or a dialog is.
 //   - The session is opened in the window's OnInit, when the backend exists and its fonts
 //     can be asked about, so a window that could not be made has opened no session and
 //     there is none to close. Only one such failure leaves the process by itself: with no
@@ -59,8 +60,11 @@ const (
 	// closeTimeout is what Session.Close gets to cancel the jobs and end.
 	closeTimeout = 5 * time.Second
 
-	// gridID is the canvas's ID: focus needs one.
-	gridID = "grid"
+	// gridID is the ID of the grid, the container that holds the keyboard (focus needs
+	// one), and canvasID the ID of the canvas in it (go-gui keeps what a canvas with an ID
+	// drew).
+	gridID   = "grid"
+	canvasID = "cells"
 
 	windowTitle = "Twin"
 )

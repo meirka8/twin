@@ -11,6 +11,9 @@ import (
 	"github.com/meirka8/twin/internal/twin"
 )
 
+// inspectorTakesF12: not in this build.
+const inspectorTakesF12 = false
+
 // In the build twin-gui ships as (-tags prod), go-gui has no inspector, and F12 is a key
 // like F1 to F11: forwarded to Twin and consumed. Without the tag go-gui takes it first
 // (Window.inspectorKeyHook) and opens its inspector over the grid, so this test is of the
