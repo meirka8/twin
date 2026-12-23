@@ -248,24 +248,29 @@ func jobListed(t *testing.T, m model, id int) jobInfo {
 }
 
 // stoppedCopy starts a copy of a file of a few chunks from src to dst in m's job manager
-// that stops after its first chunk until release is closed, and returns once it has
-// stopped there. waiting gets the bytes done each time the job waits while paused.
+// that stops after its first chunk and again after its second, each time until release
+// gets a value or is closed, and returns once it has stopped at the first. So a test can
+// look at the job between two chunks, where it cannot end by itself. waiting gets the
+// bytes done each time the job waits while paused.
 func stoppedCopy(t *testing.T, r *jobRunner, src, dst string) (id int, release chan struct{}, waiting chan int64, data string) {
 	t.Helper()
 	data = strings.Repeat("x", 3*copyChunk+5)
 	writeFiles(t, src, data, "big")
 	release, waiting = make(chan struct{}), make(chan int64, 16)
 	reached := make(chan struct{})
-	var once sync.Once
+	var chunks atomic.Int32
 	var jobID atomic.Int64
 	jm := r.m.jobs
 	spec := hook(transferJobTo(localFS{}, cleanBatch(fileNamed(t, src, "big")), localFS{}, dst, fileID{}, "", false, copyOptions{}), func(p progress) progress {
 		return &hooked{progress: p,
 			onBytes: func(int64) {
-				once.Do(func() {
+				switch chunks.Add(1) {
+				case 1:
 					close(reached)
 					<-release
-				})
+				case 2:
+					<-release
+				}
 			},
 			onWait: func(total int64) {
 				for _, in := range jm.list() {
@@ -299,7 +304,7 @@ func TestJobsPanelPausesAndResumes(t *testing.T) {
 	if in := jobListed(t, r.m, id); in.state != jobPaused || in.held {
 		t.Fatalf("after p: %+v", in)
 	}
-	close(release)
+	release <- struct{}{} // On from the first chunk, into the pause
 	if got := <-waiting; got != copyChunk {
 		t.Fatalf("paused after %d bytes, want %d", got, copyChunk)
 	}
@@ -312,10 +317,13 @@ func TestJobsPanelPausesAndResumes(t *testing.T) {
 		t.Fatalf("strip %q", strip)
 	}
 
+	// The job goes on, and stops after its second chunk until release is closed: without
+	// that it could end before Update takes the snapshot looked at here.
 	r.send(key('p'))
 	if s := jobListed(t, r.m, id).state; s != jobRunning {
 		t.Fatalf("after p again: %v", s)
 	}
+	close(release)
 	m := r.finish()
 	if readFile(t, filepath.Join(dst, "big")) != data {
 		t.Fatal("not copied")
