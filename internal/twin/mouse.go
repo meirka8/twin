@@ -234,7 +234,10 @@ func (m *model) headerHit(s, x int) hit {
 // clickMemo is the last click, to tell a double click: the second click must come soon, on
 // the same cell, with the same button, with the same dialogs open, and find there what the
 // first one did (target), so that a list that moved or a pane read again in between never
-// turns it into Enter on another entry. A key press forgets it.
+// turns it into Enter on another entry. A key press forgets it. A press that the window's
+// host says became a drag attempt (tried; Session.DragTried, drag.go) is no first click of a
+// double click that acts: the click after it is a click of its own, the first of the next
+// double click. Where a second click is ignored, it is ignored after such a press too.
 type clickMemo struct {
 	at     time.Time
 	x, y   int
@@ -243,6 +246,7 @@ type clickMemo struct {
 	modals int        // How many dialogs were open
 	target string     // What was under the pointer; see clickTarget
 	press  pressMemo  // The entry pressed, for a drag from it (drag.go)
+	tried  bool       // A drag was tried from this press: a click after it is not its double click
 }
 
 // clickTarget names what a click at ev would act on, for clickMemo: the entry of the
@@ -278,15 +282,16 @@ func (m model) updateMouse(msg tea.MouseMsg) (model, tea.Cmd) {
 		memo := clickMemo{at: now, x: ev.X, y: ev.Y, button: ev.Button, mod: ev.Mod, modals: len(m.modals), target: m.clickTarget(ev), press: m.pressAt(ev.X, ev.Y)}
 		double := !last.at.IsZero() && ev.Button == last.button && ev.Mod == last.mod && ev.X == last.x && ev.Y == last.y &&
 			memo.modals == last.modals && memo.target == last.target && now.Sub(last.at) <= doubleClick
+		tried := double && last.tried // The second click on a press that was dragged from
 		m.lastClick = memo
-		if double {
+		if double && !tried {
 			m.lastClick = clickMemo{} // A third click starts again
 		}
 		if len(m.modals) > 0 {
-			cmd := m.modalClick(ev, double)
+			cmd := m.modalClick(ev, double && !tried)
 			return m, cmd
 		}
-		return m.click(ev, double)
+		return m.click(ev, double, tried)
 	case tea.MouseWheelMsg:
 		step := 0
 		switch ev.Button {
@@ -371,12 +376,16 @@ func (m *model) activate(s int) {
 
 // click handles a click with no dialog open. A double click is Enter on an entry; on
 // anything else, it is ignored rather than taken for a second click, so a key of the key
-// bar clicked twice in a row does not run twice.
-func (m model) click(ev tea.Mouse, double bool) (model, tea.Cmd) {
+// bar clicked twice in a row does not run twice. tried is a double click whose first press
+// was a drag attempt (clickMemo): ignored like any other off an entry, and on an entry a
+// click of its own, never Enter.
+func (m model) click(ev tea.Mouse, double, tried bool) (model, tea.Cmd) {
 	h := m.hitTest(ev.X, ev.Y)
 	if double && h.kind != hitRow {
+		m.lastClick = clickMemo{} // After a drag attempt too: a third click starts again
 		return m, nil
 	}
+	double = double && !tried
 	left, right := ev.Button == tea.MouseLeft, ev.Button == tea.MouseRight
 	if !left && (!right || h.kind != hitRow) { // The right button only selects
 		return m, nil

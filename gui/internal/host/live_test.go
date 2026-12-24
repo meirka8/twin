@@ -19,9 +19,10 @@ import (
 // live is Twin itself in a test window: a real session (in the folders isolate made) and
 // the events a backend would send, for the tests of what Twin does with the input.
 type live struct {
-	t  *testing.T
-	a  *app
-	cs *countingSession
+	t      *testing.T
+	a      *app
+	cs     *countingSession
+	events int // How many events send has sent
 }
 
 // A step of a live test: once the screen drawn shows what when asks for, do runs, on the
@@ -214,7 +215,10 @@ func (l *live) at(col, row int) (x, y float32) {
 }
 
 // send is a backend's event.
-func (l *live) send(e gui.Event) { l.a.win.EventFn(&e) }
+func (l *live) send(e gui.Event) {
+	l.events++
+	l.a.win.EventFn(&e)
+}
 
 // press is a key of a US keyboard pressed and released, with the characters the
 // backends send for it.

@@ -1086,6 +1086,109 @@ func TestSessionDragOnScreen(t *testing.T) {
 	})
 }
 
+// Once the host says a press became a drag attempt, the click after it is a first click,
+// whatever became of the drag, where it would have been the second of a double click and
+// entered the folder; and the press is still the one a drag is taken from.
+func TestSessionDragTried(t *testing.T) {
+	for _, tried := range []bool{true, false} {
+		t.Run(fmt.Sprintf("tried %v", tried), func(t *testing.T) { // A session each: one a process
+			s, clock, dir, x, y := dragSession(t, SessionOptions{}, "a")
+			if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			reloadLeft(t, s)
+			paint(s)
+			clock.add(time.Minute)
+			folder := filepath.Join(dir, "d")
+			at := func() (path string) {
+				waitIdle(t, s)
+				inspect(t, s, func(m *model) { path = m.leftPane.path })
+				return path
+			}
+			sendOK(t, s, clickAt(x, y, 0))
+			if tried {
+				s.DragTried()
+			}
+			wantDrag(t, asked(s, x, y), folder) // Asked after it, and answered for the press
+			waitIdle(t, s)
+			inspect(t, s, func(m *model) {
+				if len(m.leftPane.selected) != 0 || m.notice != "" || len(m.errLog) != 0 || !m.lastClick.press.on {
+					t.Errorf("selected %v, notice %q, log %v, the press kept %v", m.leftPane.selected, m.notice, m.errLog, m.lastClick.press.on)
+				}
+			})
+			sendOK(t, s, clickAt(x, y, 0)) // At once: within a double click of the press
+			if got, want := at(), map[bool]string{true: dir, false: folder}[tried]; got != want {
+				t.Fatalf("after the next click the pane is in %q, want %q", got, want)
+			}
+			if !tried {
+				return
+			}
+			wantDrag(t, asked(s, x, y), folder) // A press like any other
+			sendOK(t, s, clickAt(x, y, 0))      // And the first of a double click
+			if got := at(); got != folder {
+				t.Errorf("after a double click the pane is in %q", got)
+			}
+			s.DragTried() // With no click to mark: nothing
+			waitIdle(t, s)
+		})
+	}
+}
+
+// Once the host says its drag has started, the press is used up: nothing is dragged from it
+// again, and the click that follows is a first click, where it would have been the second of
+// a double click and entered the folder. Nothing else changes.
+func TestSessionDragStarted(t *testing.T) {
+	for _, started := range []bool{true, false} {
+		t.Run(fmt.Sprintf("started %v", started), func(t *testing.T) { // A session each: one a process
+			s, clock, dir, x, y := dragSession(t, SessionOptions{}, "a")
+			if err := os.Mkdir(filepath.Join(dir, "d"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			reloadLeft(t, s)
+			paint(s)
+			clock.add(time.Minute)
+			folder := filepath.Join(dir, "d")
+			at := func() (path string) {
+				waitIdle(t, s)
+				inspect(t, s, func(m *model) { path = m.leftPane.path })
+				return path
+			}
+			sendOK(t, s, clickAt(x, y, 0))
+			wantDrag(t, asked(s, x, y), folder)
+			waitIdle(t, s)
+			seq := s.Frame().Seq
+			if started {
+				s.DragStarted()
+				wantRefused(t, asked(s, x, y), "press on the entry again")
+				waitIdle(t, s)
+			}
+			var cursor string
+			inspect(t, s, func(m *model) {
+				f, _ := m.leftPane.cursorFile()
+				cursor = f.Path
+				if len(m.leftPane.selected) != 0 || m.notice != "" || len(m.errLog) != 0 {
+					t.Errorf("selected %v, notice %q, log %v", m.leftPane.selected, m.notice, m.errLog)
+				}
+			})
+			if cursor != folder || s.Frame().Seq != seq {
+				t.Errorf("the cursor is on %q, frame %d after %d", cursor, s.Frame().Seq, seq)
+			}
+			sendOK(t, s, clickAt(x, y, 0)) // At once: within a double click of the press
+			if got, want := at(), map[bool]string{true: dir, false: folder}[started]; got != want {
+				t.Fatalf("after the next click the pane is in %q, want %q", got, want)
+			}
+			if !started {
+				return
+			}
+			wantDrag(t, asked(s, x, y), folder) // A press like any other
+			sendOK(t, s, clickAt(x, y, 0))      // And the first of a double click
+			if got := at(); got != folder {
+				t.Errorf("after a double click the pane is in %q", got)
+			}
+		})
+	}
+}
+
 // Input sent from other goroutines meanwhile: every answer is the file pressed or a refusal.
 func TestSessionDragConcurrent(t *testing.T) {
 	s, clock, dir, x, y := dragSession(t, SessionOptions{Wake: func() {}}, "a", "b", "c")

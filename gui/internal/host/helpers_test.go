@@ -164,13 +164,19 @@ func drawFrame(m metrics, tm gui.TextMeasurer, f twin.Frame) (*recorder, *render
 // fakeSession is a session a test controls: it keeps what it is sent and shows the frame
 // it is given.
 type fakeSession struct {
-	mu       sync.Mutex
-	frame    twin.Frame
-	after    *twin.Frame // When set, the frame from the next call of Frame on: Twin rendering while the window draws
-	sent     []tea.Msg
-	refuse   error               // What Send returns, when set
-	painted  []uint64            // The frames Painted was called with
-	notices  []string            // What Notify was called with
+	mu      sync.Mutex
+	frame   twin.Frame
+	after   *twin.Frame // When set, the frame from the next call of Frame on: Twin rendering while the window draws
+	sent    []tea.Msg
+	refuse  error    // What Send returns, when set
+	painted []uint64 // The frames Painted was called with
+	notices []string // What Notify was called with
+	// drag is DragPaths, when set: twin.ErrNothingToDrag without. asks are the cells it was
+	// called with, started how often DragStarted was, tried how often DragTried.
+	drag     func(col, row int) ([]string, string, error)
+	asks     [][2]int
+	started  int
+	tried    int
 	lights   []bool              // What SetLight was called with
 	opts     twin.SessionOptions // What it was opened with (fakeApp)
 	order    []string            // What was sent ("sent tea.MouseClickMsg") and painted ("painted 2"), in the order of the calls
@@ -238,6 +244,42 @@ func (s *fakeSession) Notify(text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.notices = append(s.notices, text)
+}
+
+func (s *fakeSession) DragPaths(col, row int) ([]string, string, error) {
+	s.mu.Lock()
+	s.asks = append(s.asks, [2]int{col, row})
+	s.order = append(s.order, fmt.Sprintf("asked %d %d", col, row))
+	drag, ended := s.drag, s.ended
+	s.mu.Unlock()
+	switch {
+	case ended:
+		return nil, "", twin.ErrSessionEnded
+	case drag == nil:
+		return nil, "", twin.ErrNothingToDrag
+	}
+	return drag(col, row)
+}
+
+func (s *fakeSession) DragTried() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tried++
+	s.order = append(s.order, "drag tried")
+}
+
+func (s *fakeSession) DragStarted() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.started++
+	s.order = append(s.order, "drag started")
+}
+
+// dragAsks are the cells DragPaths was called with so far, and how often DragStarted was.
+func (s *fakeSession) dragAsks() (asks [][2]int, started int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][2]int(nil), s.asks...), s.started
 }
 
 func (s *fakeSession) SetLight(light bool) {

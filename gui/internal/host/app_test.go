@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -544,17 +545,74 @@ func isolate(t *testing.T) (stateDir string) {
 	return filepath.Join(home, "state", "twin")
 }
 
-// countingSession counts the calls of a real session's Close and keeps the frames it is
-// told are on the screen.
+// countingSession counts the calls of a real session's Close, keeps the frames it is told
+// are on the screen, and what it is asked and told of drags (drag_test.go).
 type countingSession struct {
 	*twin.Session
 	closes  int      // Read after run returned
 	painted []uint64 // Written on the window's thread, which is the test's
+
+	mu      sync.Mutex
+	answers []dragAnswer // DragPaths' answers
+	notices []string     // What Notify was called with
+	started int          // How often DragStarted was called
+	tried   int          // How often DragTried was called
+}
+
+// dragAnswer is an answer of DragPaths.
+type dragAnswer struct {
+	col, row int
+	paths    []string
+	note     string
+	err      error
 }
 
 func (s *countingSession) Painted(seq uint64) {
 	s.painted = append(s.painted, seq)
 	s.Session.Painted(seq)
+}
+
+func (s *countingSession) DragPaths(col, row int) ([]string, string, error) {
+	paths, note, err := s.Session.DragPaths(col, row)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answers = append(s.answers, dragAnswer{col, row, paths, note, err})
+	return paths, note, err
+}
+
+func (s *countingSession) Notify(text string) {
+	s.mu.Lock()
+	s.notices = append(s.notices, text)
+	s.mu.Unlock()
+	s.Session.Notify(text)
+}
+
+func (s *countingSession) DragTried() {
+	s.mu.Lock()
+	s.tried++
+	s.mu.Unlock()
+	s.Session.DragTried()
+}
+
+func (s *countingSession) DragStarted() {
+	s.mu.Lock()
+	s.started++
+	s.mu.Unlock()
+	s.Session.DragStarted()
+}
+
+// triedCount is how often DragTried was called so far.
+func (s *countingSession) triedCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tried
+}
+
+// drags is what the session was asked and told of drags so far.
+func (s *countingSession) drags() (answers []dragAnswer, notices []string, started int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.answers), slices.Clone(s.notices), s.started
 }
 
 func (s *countingSession) Close(timeout time.Duration) error {

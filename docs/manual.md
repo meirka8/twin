@@ -2439,6 +2439,65 @@ The [Mouse](#mouse) section applies. Differences:
 - The window has no text selection of its own. `[view] mouse = false` makes Twin ignore the
   mouse, and nothing else uses it then.
 - A middle click does not paste.
+- Files can be dragged out of the window: see the next section.
+
+### Dragging files out of the window
+
+On Wayland, files can be dragged from a pane onto another application: a video onto a player, a
+file onto a browser's attach field, files into another file manager.
+
+Press the left button on an entry and move the pointer 8 pixels or more with the button held.
+The press is a click like any other first, so the cursor goes to the entry.
+
+- **What is dragged.** An entry that is not selected is dragged alone. A selected entry drags the
+  whole selection, of the entries the pane shows; the status bar then says how many go, how many
+  of them are out of view and how many are left out. One drag takes at most 1000 entries, and
+  fewer when their paths are long or not in Latin letters (the list handed over is at most
+  64 KiB): drag their folder instead.
+- **Folders.** A folder is dragged as a folder, handed over as it is: the other application
+  walks it, and follows the links inside it if it likes, wherever they lead. Twin checks the
+  folder itself and does not look inside.
+- **Only a plain press.** Shift+click, Ctrl+click and the right button select, as they did, and
+  start no drag. A press on anything that is not an entry, or while a dialog is open, drags
+  nothing and says nothing.
+- **A copy only.** The other application is offered the files to copy, never to move. Twin does
+  not move, remove or change a file for a drag, whatever is done with it where it is dropped, and
+  it does nothing when a drag ends. A drag given up (Esc, or a drop where nothing takes it) does
+  nothing, and a drop says nothing in Twin.
+- **What the other application gets.** The list of the files' addresses (`file://`, the type
+  `text/uri-list`) and nothing else. It opens the files itself, when it likes, and gets what is
+  there then. While the drag is under way, each application the pointer passes over can read the
+  list.
+  - The list is not offered as plain text as well. A program that takes dropped files gets them:
+    a file manager, a player, a browser's attach field, a terminal that types the paths of
+    dropped files. One that takes only dropped text, such as a text field of a web page or a
+    terminal that pastes what is dropped, gets nothing, so no path is typed into it and no line
+    is run.
+  - The list is handed over a file at a time. An application that stops reading it gets fewer
+    files than were dragged, never a wrong one.
+- **Tried again.** A press that became a drag is not the first click of a double click: when a
+  drag does not start (refused, let go at once) and you press the entry again right away, that
+  press is a click, and the entry is not opened. The other side of it: if the pointer moves the
+  drag distance during the first press of a double click, that double click does not open the
+  entry. Click it twice again. On X11, where nothing can be dragged, the same holds.
+- **What is refused**, with the reason in the status bar, and then nothing is dragged, not even
+  the other entries of a selection:
+  - `..`, a broken link, and what is neither a file nor a folder (a device, a FIFO, a socket);
+  - a link that is absolute or leads out of the folder shown. A link that stays inside it is
+    dragged, and the status bar says where it leads: the other application reads that file;
+  - entries of the trash, of an archive or of an SFTP pane. Search results can be dragged;
+  - files of the kernel and devices (`/proc`, `/sys`, `/dev`);
+  - an entry that changed on disk since the pane listed it;
+  - an entry whose path is too long. Each file's address must fit in 4,096 bytes, and a byte
+    that is not a plain ASCII letter, digit or one of `-._~/` takes three there. So a path of
+    more than about 1,360 bytes of non-ASCII text cannot be dragged (some 450 CJK characters,
+    or 680 Hebrew or Cyrillic letters), though the file system allows 4,096 bytes. Nothing is
+    dragged then and nothing is cut short; the status bar says that a path is too long;
+  - an entry, or a selection, that had been on the screen for less than half a second when the
+    button went down, so that a list that moved under the pointer never has the wrong file
+    dragged. Press again.
+- **X11.** The window cannot start a drag there. The first try says so in the status bar, once.
+- **Dropping onto the window** does nothing.
 
 ### Programs in your terminal emulator
 
@@ -2570,7 +2629,9 @@ is saved, within 5 seconds.
 
 - No right-to-left layout. A name in Hebrew or Arabic is drawn one letter a cell in the order it
   is stored, from left to right, so it reads backwards, and Arabic letters are not joined.
-- Files cannot be dragged out of the window to other applications, or dropped onto it.
+- Files are dragged out of the window on Wayland only: on X11 the window cannot start a drag.
+  Nothing can be dropped onto the window, on either. A drag offers a copy, never a move, and
+  shows no picture of the files under the pointer.
 - The preedit text of an input method is not drawn, and its window opens at the bottom left, not
   at the cursor.
 - No middle-click paste of the primary selection.
@@ -2592,6 +2653,9 @@ is saved, within 5 seconds.
 | `no terminal emulator was found to run it in; ...` | Set `[gui] terminal`, as `"kitty --"` or `"alacritty -e"` |
 | `[gui]: the font "NAME" is not installed` | Install it, or write the family as `fc-list : family` lists it |
 | `A picture is not drawn: ...` | Set `[preview] images = "halfblocks"` |
+| `Drag: this window system cannot drag files out of the window (it works on Wayland)` | The window runs on X11; start it in a Wayland session |
+| `Drag: the last drag has not ended yet ...` | The application the last drag was dropped on has not finished with it; try again, and restart `twin-gui` if it stays |
+| `Drag: the list or the selection just changed; press again` | The entry had been on the screen for less than half a second; press and drag again |
 
 ## Configuration
 

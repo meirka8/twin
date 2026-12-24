@@ -46,6 +46,9 @@ type session interface {
 	Frame() twin.Frame
 	Painted(seq uint64)
 	Notify(text string)
+	DragTried()
+	DragPaths(col, row int) (paths []string, note string, err error)
+	DragStarted()
 	SetLight(light bool)
 	RequestQuit()
 	Done() <-chan struct{}
@@ -103,6 +106,10 @@ type app struct {
 	exit      func(code int)
 	closeWait time.Duration
 	loopWait  time.Duration
+	// startDrag hands files to the window system to be dragged out of the window
+	// (Window.StartFileDrag), on the window's thread: a field for the tests, which never
+	// start a drag.
+	startDrag func(w *gui.Window, cfg gui.FileDragCfg) error
 
 	// pics are the pictures Twin sent (pictures.go): the session gives them, the renderer
 	// draws them.
@@ -133,6 +140,7 @@ type app struct {
 	cutSaid    bool       // A frame not drawn whole has been reported
 	keys       keyboard   // The key down waiting for its character (keys.go)
 	ptr        pointer    // The buttons down, the last press and the scroll left (mouse.go)
+	drag       dragging   // The drags of files out of the window (drag.go)
 	msgs       []tea.Msg  // What a character or pointer event sends, kept for the next
 	away       bool       // Another window has the keyboard
 	// now is the time of a press and of a scroll (time.Now): a field for the tests.
@@ -165,6 +173,7 @@ func newApp(stderr io.Writer) *app {
 			return s, nil
 		},
 		exit:       os.Exit,
+		startDrag:  (*gui.Window).StartFileDrag,
 		now:        time.Now,
 		closeWait:  closeTimeout,
 		loopWait:   loopEndWait,
@@ -742,7 +751,9 @@ func (a *app) onMouseDown(ctx gui.EventCtx) {
 	ctx.Consume()
 }
 
-// mouse sends Twin what a pointer event is (mouse.go).
+// mouse sends Twin what a pointer event is (mouse.go), and then asks it what to drag when
+// the event makes the last press a drag (drag.go): after the event's own messages, so that
+// what Twin is sent, and when, is what it was without drags.
 func (a *app) mouse(e *gui.Event) {
 	cols, rows := 0, 0
 	if a.sized {
@@ -755,6 +766,9 @@ func (a *app) mouse(e *gui.Event) {
 		a.msgs = a.ptr.blur(a.msgs)
 	}
 	a.sendAll()
+	if a.ptr.dragDue(e) {
+		a.dragOut()
+	}
 }
 
 // sendAll sends what is in msgs.
@@ -767,7 +781,8 @@ func (a *app) sendAll() {
 }
 
 // onEvent sees what no shape handled: the characters typed, the releases, moves and
-// scrolls of the mouse, and the window losing the keyboard; and a key or a mouse press
+// scrolls of the mouse, the window losing the keyboard, and files dropped on it, which are
+// ignored; and a key or a mouse press
 // that reached no shape (a key while the grid did not have the focus, which view gives
 // back to it).
 func (a *app) onEvent(e *gui.Event, w *gui.Window) {
@@ -792,6 +807,9 @@ func (a *app) onEvent(e *gui.Event, w *gui.Window) {
 		a.sendAll()
 	case gui.EventFocused:
 		a.away = false
+	case gui.EventFileDropped:
+		// Files dropped on the window: nothing. go-gui sends this on macOS only, and
+		// accepts no drop on Linux (drag.go); should it ever, Twin is still told nothing.
 	}
 }
 

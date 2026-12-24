@@ -64,8 +64,11 @@ import (
 // kept elsewhere cannot be told from any other file, and is dragged. A folder dragged is walked by the receiver, which
 // may follow the links inside it, wherever they lead; Twin does not look inside. And the
 // host has its part: offer the copy action only, percent-encode the raw bytes of a path,
-// check that the button is still down when the answer comes (it can take a second), and
-// never use an old answer again.
+// check that the button is still down when the answer comes (it can take a second), never
+// use an old answer again, say that the press became a drag attempt before asking
+// (Session.DragTried: a click after it is then no double click of it, whether or not the
+// drag starts), and say when the drag has started (Session.DragStarted), which forgets the
+// press: the window sees no release of it.
 
 // dragAction names the action in messages.
 const dragAction = "Drag"
@@ -480,6 +483,33 @@ func (msg dragAskMsg) apply(m *model) tea.Cmd {
 		msg.answer(paths, safeText(note), nil)
 		return nil
 	}
+}
+
+// dragTriedMsg is Session.DragTried on the loop's goroutine: the press Twin handled last
+// became a drag attempt in the host's window.
+type dragTriedMsg struct{}
+
+// apply marks the click as one a drag was tried from, whatever becomes of the drag: the
+// click that follows is never the second of a double click on it, so a drag that did not
+// start (refused, let go, the window system busy) and is tried again at once opens nothing
+// and runs nothing. The press stays one to drag from: the ask comes after this.
+func (dragTriedMsg) apply(m *model) tea.Cmd {
+	if !m.lastClick.at.IsZero() {
+		m.lastClick.tried = true
+	}
+	return nil
+}
+
+// dragStartedMsg is Session.DragStarted on the loop's goroutine: the host's drag of the last
+// answer has begun.
+type dragStartedMsg struct{}
+
+// apply forgets the click the drag came from, as a key press does (update.go): the window
+// system took the pointer with the button down, so that click is over, a click that follows
+// is no double click of it, and no drag is taken from it again.
+func (dragStartedMsg) apply(m *model) tea.Cmd {
+	m.lastClick = clickMemo{}
+	return nil
 }
 
 // sessionNoticeMsg is Session.Notify on the loop's goroutine.

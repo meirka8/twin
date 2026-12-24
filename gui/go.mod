@@ -62,3 +62,5 @@ require (
 )
 
 replace github.com/meirka8/twin => ../
+
+replace github.com/go-gui-org/go-gui => github.com/meirka8/go-gui v0.102.1-0.20261224200553-3fed121a950c

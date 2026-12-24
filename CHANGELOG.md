@@ -22,6 +22,10 @@ The versions before 1.0 are one per phase of the roadmap, so each entry is a sum
 - Picture previews in `twin-gui` are drawn at the window's own resolution.
 - With `[theme] mode = "auto"`, `twin-gui` follows the desktop's light or dark setting. `[gui]
   font`, `font_size` and `fallback_fonts` set its fonts.
+- Files can be dragged out of `twin-gui` onto other applications, on Wayland: press an entry and
+  move the pointer. A selected entry drags the selection. The files are offered as a copy only,
+  as a list of file addresses and not as text, and Twin changes nothing for a drag. See "Dragging files out of the window" in
+  DOCUMENTATION.md.
 - `twin-gui` packages of its own: release archives, `.deb`, `.rpm` and the Nix flake's `twin-gui`,
   with a desktop entry.
 

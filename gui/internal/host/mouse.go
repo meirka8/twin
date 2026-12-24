@@ -47,8 +47,9 @@ import (
 //     down are released for Twin (blur): their releases will never come, or would name no
 //     cell.
 //   - The last press stays in pointer.press (the cell, the place, the time, whether the
-//     button is still down), where the step that drags files out picks it up. down is true
-//     only while the button is: every rule above that releases a button clears it.
+//     button is still down, and its number: every press has its own), where the drag of
+//     files out of the window starts from (drag.go). down is true only while the button
+//     is: every rule above that releases a button clears it.
 //
 // Twin ignores all of it while [view] mouse is off; it is sent all the same.
 
@@ -81,7 +82,9 @@ var buttons = [...]struct {
 
 // press is a press of a mouse button: where and when.
 type press struct {
+	n        uint64          // Which press it is: they are numbered from 1
 	down     bool            // The button has not been released since
+	asked    bool            // Twin has been asked what a drag from it takes (drag.go): once a press
 	button   tea.MouseButton // tea.MouseNone before the first press
 	mod      tea.KeyMod
 	col, row int       // The cell
@@ -95,6 +98,7 @@ type pointer struct {
 	first    int                // The one of them pressed first, when any is down
 	col, row int                // The cell last sent
 	press    press              // The last press
+	presses  uint64             // How many there have been
 	// The scroll not yet sent, in lines: up and left are positive. wheelAt is when the
 	// last scroll came.
 	wheelY, wheelX float32
@@ -150,7 +154,8 @@ func (p *pointer) event(out []tea.Msg, e *gui.Event, m metrics, cols, rows int, 
 		p.held[i] = true
 		p.col, p.row = col, row
 		at.Button = buttons[i].tea
-		p.press = press{down: true, button: at.Button, mod: mod, col: col, row: row, x: e.MouseX, y: e.MouseY, at: now}
+		p.presses++
+		p.press = press{n: p.presses, down: true, button: at.Button, mod: mod, col: col, row: row, x: e.MouseX, y: e.MouseY, at: now}
 		return append(out, tea.MouseClickMsg(at))
 	case gui.EventMouseUp:
 		i, ok := buttonIndex(e.MouseButton)

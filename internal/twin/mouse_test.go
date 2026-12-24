@@ -266,6 +266,73 @@ func TestDoubleClickEnters(t *testing.T) {
 	}
 }
 
+// A press the window's host says became a drag attempt is no first click of a double click
+// that acts: on an entry the click after it is a click of its own, and the one after that
+// its double click; in a list the same; and off an entry the second click is still ignored,
+// so a key of the key bar never runs twice for it.
+func TestClickAfterADragAttempt(t *testing.T) {
+	tried := func(m model) model {
+		t.Helper()
+		if cmd := (dragTriedMsg{}).apply(&m); cmd != nil {
+			t.Fatal("marking the press ran a command")
+		}
+		return m
+	}
+	now := goldenNow()
+	m := fixedClock(fixtureModel(t), &now)
+	m = cursorTo(t, m, "docs")
+	x, y := rowCell(m, sideLeft, m.leftPane.cursor)
+	m = tried(send(t, m, clickAt(x, y, 0)))
+	m = send(t, m, clickAt(x, y, 0))
+	if m.leftPane.path != "/home/user/projects" {
+		t.Fatalf("a click after a drag attempt opened the folder: %s", m.leftPane.path)
+	}
+	if f, _ := m.leftPane.cursorFile(); f.Name != "docs" || !m.leftPane.active {
+		t.Errorf("that click left the cursor on %q", f.Name)
+	}
+	m = send(t, m, clickAt(x, y, 0))
+	if m.leftPane.path != "/home/user/projects/docs" {
+		t.Fatalf("the double click after it left the pane in %s", m.leftPane.path)
+	}
+
+	// The key bar: once, as for any two clicks, and a third click starts again.
+	m = fixedClock(fixtureModel(t), &now)
+	runs := 0
+	m.setActions(append(defaultActions(), action{name: "count", title: "Count", keys: []string{"f2"}, run: func(*model) tea.Cmd { runs++; return nil }}))
+	x, y = keyCell(t, m, "2")
+	m = tried(send(t, m, clickAt(x, y, 0)))
+	m = send(t, m, clickAt(x, y, 0))
+	if runs != 1 {
+		t.Errorf("a click on a key and one after a drag attempt from it ran it %d times", runs)
+	}
+	m = send(t, m, clickAt(x, y, 0))
+	if runs != 2 {
+		t.Errorf("a third click: %d runs", runs)
+	}
+	_ = m
+
+	// A list: the entry is not run by the click after the attempt, and is by the next.
+	mm, _, calls := menuModel(t, menuEntry{Title: "plain one", Command: "echo %f"})
+	mm = fixedClock(mm, &now)
+	mm = send(t, mm, menuKey)
+	x, y = lineWith(t, mm, "plain one")
+	mm = tried(send(t, mm, clickAt(x, y, 0)))
+	mm = send(t, mm, clickAt(x, y, 0))
+	if _, open := top(mm).(menuModal); !open || len(*calls) != 0 {
+		t.Fatalf("a click after a drag attempt in the menu: top %T, ran %v", top(mm), *calls)
+	}
+	mm = send(t, mm, clickAt(x, y, 0))
+	if top(mm) != nil || len(*calls) != 1 {
+		t.Errorf("the double click after it: top %T, ran %v", top(mm), *calls)
+	}
+
+	// Nothing to mark: no click, or one a key press forgot.
+	m = tried(fixedClock(fixtureModel(t), &now))
+	if m.lastClick.tried || !m.lastClick.at.IsZero() {
+		t.Errorf("with no click the memo is %+v", m.lastClick)
+	}
+}
+
 // A double click on a key of the key bar runs it once: the second click is ignored.
 func TestDoubleClickOnAKeyRunsItOnce(t *testing.T) {
 	now := goldenNow()

@@ -439,6 +439,8 @@ func (sessionQuitMsg) apply(m *model) tea.Cmd {
 // error, at once with ErrSessionEnded when the session ends. Safe from any goroutine, the
 // window's too, except in Wake and Graphics, which the answer would wait for. Use the
 // answer at once and once: check that the button is still down, and ask again for the next.
+// Say that the press became a drag attempt first (DragTried), and when the drag has started,
+// say so (DragStarted).
 func (s *Session) DragPaths(col, row int) (paths []string, note string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dragWait)
 	defer cancel()
@@ -499,6 +501,22 @@ func (s *Session) Painted(seq uint64) {
 // Notify shows text in Twin's status bar for a few seconds, as a notice that is not logged:
 // why a drag was refused, or its note. Safe from any goroutine.
 func (s *Session) Notify(text string) { s.enqueue(sessionNoticeMsg{text: text}) }
+
+// DragTried tells Twin that the press it was sent last has become a drag attempt: the pointer
+// moved far enough with the button down. Call it then, from the thread that sends the
+// clicks, before DragPaths is asked and before any later click is sent: whatever becomes of
+// the drag, the click after that press is a click of its own, never the second of a double
+// click on it. So a drag that Twin refuses, that the user lets go of, or that the window
+// system does not start, tried again at once, opens no entry and runs nothing. The press
+// stays the one DragPaths answers for, and nothing else changes. Safe from any goroutine.
+func (s *Session) DragTried() { s.enqueue(dragTriedMsg{}) }
+
+// DragStarted tells Twin that the window system has taken the files of DragPaths' last
+// answer: call it once the drag has started. The press they were dragged from is used up:
+// its release never reaches the window, so the next click is a click of its own, never the
+// second of a double click on that press, and DragPaths answers for no press before this
+// call. Nothing else changes, and nothing is ever done to the files. Safe from any goroutine.
+func (s *Session) DragStarted() { s.enqueue(dragStartedMsg{}) }
 
 // Done is closed once Twin has ended: it quit, Close was called or it failed (Close
 // returns why).

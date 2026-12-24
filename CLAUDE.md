@@ -634,7 +634,10 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `pane.entryAt` maps a cell to an entry (Brief mode through `briefCellWidth`). `clickMemo`
   (`m.lastClick`) tells a double click, timed by `m.keyClock`, and its `press` (a `pressMemo`) is
   what a drag starts from, kept in a `Session` only (`drag_screen.go`); a quick second click on anything
-  but an entry is ignored. A dialog opts in with the optional `clicker` (`click`) and `scroller`
+  but an entry is ignored. `clickMemo.tried` (set only by a session's `dragTriedMsg`) makes the
+  click after a press that became a drag attempt a click of its own on an entry or in a list, the
+  first of the next double click, and leaves it ignored where a second click is ignored (the key
+  bar: clearing the click's time instead would run a key twice). A dialog opts in with the optional `clicker` (`click`) and `scroller`
   (`scroll`) interfaces, and only the top one gets events, inside its box. Questions
   (`confirmModal`, `asyncConfirm`, `inputModal`, the conflict dialog) implement neither, so no
   click answers one. A path click does nothing on a `nestedSource` (trash, search results).
@@ -654,7 +657,9 @@ only `cmd/twin-fm/main.go` is elsewhere:
   the kind of file listed. Never decide it by comparing resolved paths: `/proc/self/cwd` leads
   elsewhere for the receiver. One refused entry refuses all. The note (`dragNote`, `linksNote`) gives
   the count, how many are out of view or left out, and the links with their targets. `dragAskMsg` is
-  the question on the loop; `dragNamed` marks an error whose text names the action already.
+  the question on the loop, `dragTriedMsg` the host's word that the press became a drag attempt
+  (it sets `m.lastClick.tried`), `dragStartedMsg` its word that the drag began (it forgets
+  `m.lastClick`); `dragNamed` marks an error whose text names the action already.
 - `drag_screen.go` — what the user saw as they pressed (the header comment has the rules). In a
   `Session` only (`onScreen.on`), `m.syncScreen` compares each row in view and each pane's selection
   (up to `dragMax`) with the last message's and gives what changed a `changeMark`: the time, and,
@@ -1439,7 +1444,14 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   a command, waited for at most `dragWait` (1 s) and given up at once when the session ends
   (`ErrSessionEnded`); never called from `Wake` or `Graphics`. `Painted(seq)` is how the host says a
   frame is on the screen, without which no drag is allowed (`drag_screen.go`). `Notify(text)` shows the host's text
-  (a refusal, a drag's note) through `m.notify`. `Close(timeout)` cancels the jobs first, waits for the loop
+  (a refusal, a drag's note) through `m.notify`. `DragTried()` is the host saying that the press
+  became a drag attempt (`dragTriedMsg`, sent before `DragPaths` is asked): it marks the click
+  (`clickMemo.tried`), so the click after it is never the second of a double click on it,
+  whatever becomes of the drag, and the press stays the one `DragPaths` answers for.
+  `DragStarted()` is the host saying its drag of the
+  last answer has begun (`dragStartedMsg`): the click is forgotten, as after a key press, so the
+  next click is no double click of the press dragged (whose release the window never sees) and
+  nothing is dragged from that press again; nothing else changes. `Close(timeout)` cancels the jobs first, waits for the loop
   (at least `minLoopWait`), then runs what `twin-fm` runs after its program: `endRun` (stop
   watching, `jobs.stop`, `sftp.closeAll`) and `afterRun` (graphics goodbye, `saveOnExit`), both in
   `main.go` and shared with `runTwin` / `Main`; it also stops finds and size counts. A loop that
@@ -1571,8 +1583,8 @@ Outside `internal/twin`:
 
 `twin-gui` is Twin in a window of its own: the same model and `Update`, run by a `Session`
 (`internal/twin/session.go`), its rendered frame drawn as a grid of cells (`internal/cellgrid`) by
-[go-gui](https://github.com/go-gui-org/go-gui) (immediate-mode, CGO-free, pinned exactly at
-v0.102.0, no fork). It lives in `gui/`, a nested module (`github.com/meirka8/twin/gui`) with its
+[go-gui](https://github.com/go-gui-org/go-gui) (immediate-mode, CGO-free, v0.102.0 with one patch,
+carried on a fork: see "The go-gui fork" below). It lives in `gui/`, a nested module (`github.com/meirka8/twin/gui`) with its
 own `go.mod` and `go.sum`, a `require github.com/meirka8/twin v0.0.0` and `replace
 github.com/meirka8/twin => ../`. Nested, so that go-gui and what it brings (go-glyph, purego, xgb,
 dbus, go-text, and newer versions of x/sys, x/text, x/image, x/sync, regexp2 and goldmark than the
@@ -1625,7 +1637,7 @@ all of the above ("Commands").
 - `app.go` — `Main(args, stdout, stderr) int` (flags `--version`, `--help`; exit code 2 with "no
   display" when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set, before any window is made) and
   `app`, the window with its session behind the `session` interface (`Send`, `Frame`, `Painted`,
-  `Notify`, `SetLight`, `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
+  `Notify`, `DragTried`, `DragPaths`, `DragStarted`, `SetLight`, `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
   `backend.Run` on the main goroutine, catches SIGTERM, SIGHUP and SIGINT, recovers a panic of the
   loop (the stack only for a `runtime.Error`) and reports through `report`, once: exit code 1 for a
   session that did not open or close cleanly, 2 for a failure of the window. `init` is `OnInit`:
@@ -1668,10 +1680,12 @@ all of the above ("Commands").
   handles: characters, key ups, releases, moves, scrolls, `EventUnfocused` / `EventFocused`
   (`away`). `key` runs `keyboard.keyDown` and sends or pastes (`paste`: `Window.GetClipboard` as
   one `tea.PasteMsg`; more than `pasteMax`, 256 KiB, is refused whole with a notice through
-  `Session.Notify`, never cut), `mouse` runs `pointer.event` and sends at once, `copy` is the session's
+  `Session.Notify`, never cut), `mouse` runs `pointer.event` and sends at once, and then asks what to
+  drag when the move makes the press a drag (`drag.go`); files dropped on the window
+  (`EventFileDropped`, which go-gui sends on macOS only) are ignored by name; `copy` is the session's
   `Clipboard` (queued to the window's thread, `Window.SetClipboard`). Everything goes through
-  `send`, which says a refusal other than `ErrSessionEnded` once. `exit`, `closeWait`, `loopWait`
-  and `now` are fields for the tests.
+  `send`, which says a refusal other than `ErrSessionEnded` once. `exit`, `closeWait`, `loopWait`,
+  `startDrag` (`Window.StartFileDrag`: no test starts a drag) and `now` are fields for the tests.
 - `metrics.go` — `metrics`: the `font` (family and size in logical pixels) and its cell (the
   advance of "M" by the line height) in whole device pixels
   for one scale, the font's own advance and ascent, the stroke thickness and where an underline and
@@ -1804,9 +1818,33 @@ all of the above ("Commands").
   dropped after `wheelPause`, a turn or a leave, at most `wheelBurst` an event), with Shift, Alt and
   Ctrl; `blur` releases the buttons down when the keyboard is lost or the grid has no cell left,
   and a move whose `Modifiers` no longer name a button that is down releases it (on Wayland no
-  release comes once the compositor took the pointer). `pointer.press` (cell, place, time, `down`)
-  is the last press, for the step that drags files out: `down` is true only while the button is. No double click is made
-  up: Twin tells one from two clicks.
+  release comes once the compositor took the pointer). `pointer.press` (its number `n`, cell,
+  place, time, `down`, `asked`) is the last press, which a drag starts from (`drag.go`): `down` is
+  true only while the button is. No double click is made up: Twin tells one from two clicks.
+- `drag.go` — dragging files out of the window (the header comment has the rules; Wayland only,
+  through the fork's `Window.StartFileDrag`). `pointer.dragDue(e)` is the gesture: a move
+  `dragThreshold` (8 logical pixels, GTK's) from the last press, which is the left button's,
+  made with no Shift, Ctrl or Alt, still down and the only button down; once a press
+  (`press.asked`). `app.dragOut` then tells Twin that the press became a drag attempt
+  (`Session.DragTried`, on the window's thread, so that it is ahead of any later click: the click
+  after such a press is never its double click, whether or not the drag starts; for every such
+  press, also once `dragging.unsupported` is set, when nothing more is asked) and asks
+  `Session.DragPaths` for the press's cell on a goroutine
+  of its own (it can take a second; `drag.asks` counts those on their way) and
+  `Window.QueueCommand` brings the answer to the window's thread, `app.dragAnswer`: dropped whole
+  when another press came since (`press.n`), silent for `twin.ErrNothingToDrag` and a session that
+  ended, any other refusal through `Session.Notify`, nothing handed over when the button is no
+  longer down; then `dragBound` (`dragPathsMax` 1000 paths; `dragLineMax`, 4096 bytes for a URI
+  and its CR LF, which is PIPE_BUF: the fixed fork writes the list a line a write, so a list its
+  reader does not get all of ends between two lines, never inside a path; `dragListMax`, 64 KiB
+  of URI list as `gui.FileURI` makes it, what a pipe usually takes at once; more is refused
+  whole) and `startDrag` with `gui.DragCopy` only and no `OnDone`. When it starts, the
+  button is released for Twin (`pointer.blur`), Twin is told (`Session.DragStarted`, which forgets
+  the click) and the note is shown. `gui.ErrFileDragNoPress` is silent,
+  `gui.ErrFileDragUnsupported` (X11) is said once a run and stops the asking
+  (`dragging.unsupported`), `gui.ErrFileDragBusy` is said (the fixed fork's Wayland backend never
+  answers it; the case stays as defence). Twin's rules of what may be dragged
+  are in `internal/twin/drag.go` and `drag_screen.go`, never here.
 - `version.go` — `versionLine`: the linker's `version`
   (`-X github.com/meirka8/twin/gui/internal/host.version=...`), else the commit from the build info,
   which names the gui module.
@@ -1894,6 +1932,18 @@ Rules a change must keep:
   a resize event, so a click can follow a `Painted` it came before by a moment; the session's
   half second (`dragRowGuard`) is what makes that safe, and a `Painted` that is late only makes a
   frame younger. Do not add a wait or a queue that could make the moment longer.
+- **A drag changes nothing of what Twin is sent**: the moves are only looked at, after their own
+  messages went out, so every existing mouse test holds as it is (`dragRig` in `drag_test.go`
+  gives every event to the pointer's translation alone too, and compares). Twin is told that a
+  press became a drag attempt before it is asked (`DragTried`, on the window's thread, never from
+  the goroutine that asks: a second click could overtake it, be a double click and run the
+  entry's `[[open]]` program; and for every attempt, on X11 too, where Twin is asked nothing;
+  `TestLiveDragTriedAgain`), and is asked once a
+  press, off the window's thread, for the press's cell; an answer is used only for the press it
+  was asked for, with its button still down, and never kept. Only `gui.DragCopy` is ever offered
+  and nothing is done when a drag ends: no `OnDone`. What Twin refuses is never decided again or
+  loosened in the host. No test starts a drag: `app.startDrag` is the test's, or go-gui's own on
+  a test window, which refuses for want of a window system.
 - **The grid keeps the keyboard**: every key down on it is consumed, a click of any button leaves
   the focus there, and `view` gives it back if go-gui dropped it (`TestGridKeepsTheKeyboard`).
   When the window loses the keyboard the buttons down are released for Twin and nothing of the
@@ -1927,9 +1977,95 @@ made), and the title bar's light or dark is the desktop's (go-gui's `TitlebarDar
 called); a family that has several widths resolves to whichever go-glyph met first (Noto Sans
 Hebrew to its Condensed face); pictures shown over more
 than 2^23 device pixels or 4096 across (a pane of a window larger than 4K: sent smaller, and
-enlarged by the window); dragging files out (the session's `DragPaths` is
-ready and the last press is kept in `pointer.press`, the window does not ask yet). Every pointer
+enlarged by the window); dragging files out on X11 (go-gui has no XDND source), a picture of
+the files under the pointer while they are dragged, and drops onto the window (go-gui accepts
+none on Linux). Every pointer
 move still costs a pass of go-gui's (a window with an `OnEvent` has no idle moves).
+
+### The go-gui fork
+
+go-gui v0.102.0 cannot drag files out of a window on Linux. A patch that adds it for Wayland is
+carried on a fork, two commits over the v0.102.0 tag, and `gui/go.mod` names the second:
+
+```
+require github.com/go-gui-org/go-gui v0.102.0
+replace github.com/go-gui-org/go-gui => github.com/meirka8/go-gui v0.102.1-0.20261224200553-3fed121a950c
+```
+
+The `require` stays at v0.102.0, so the import paths are go-gui's, `TestClipRoundingIsGoGUIs`
+(which reads the `require` line) still holds `clipOf` to that version's `gpu.ClipRect`, and the
+packages' dependencies in `.goreleaser.yaml` and the flake's libraries are still those of
+v0.102.0's `Dlopen` calls: the patch opens no library (it uses the data device the clipboard has
+bound already).
+
+What the fork adds: `gui/file_drag.go` (`Window.StartFileDrag(FileDragCfg{Paths, Actions, OnDone})`,
+`FileURI`, `URIList`, `DragCopy`/`DragMove`/`DragAsk`, `FileDragLineMax`, `ErrFileDragUnsupported`,
+`ErrFileDragNoPress`, `ErrFileDragBusy`, `ErrFileDragPathTooLong`,
+`FileDragDropped`/`FileDragCancelled`), `gui/backend/gl/wayland_drag_linux.go` (a
+`wl_data_source`, `wl_data_device.start_drag`; its header comment has the rules), fields of
+`wlSeat` in `wayland_input_linux.go`, and their tests, which need no compositor. X11 and every
+other backend answer `ErrFileDragUnsupported`. The first commit (8c1357c) is the drag as it was
+first written, the second what was wrong with it; never build a window on the first alone. What
+the second holds, each with a test in `wayland_drag_linux_test.go`:
+
+- **A list is never cut inside a path.** The list of URIs is written to the receiver's pipe a
+  line a write, and no line is longer than PIPE_BUF (`gui.FileDragLineMax`, 4096 with its CR LF;
+  `ErrFileDragPathTooLong`), which a pipe takes whole or not at all. So wherever the writing
+  stops it stops between two lines: fewer files, never half a path, which would be the path of
+  another file or of a folder above. That is a pipe's promise only: a descriptor that is not a
+  FIFO is refused (`wlDragPipe`). The first commit wrote the list whole, with a deadline of 5 s.
+- **A target cannot make a write wait.** Whether a write blocks is a flag of the open pipe, which
+  the target shares (it keeps a descriptor of the write end it handed over, and could clear the
+  flag: the loop's thread, or a `Close`, would then wait for it for ever). So `wlDragPipe` opens
+  the pipe again through `/proc/self/fd` and writes through that description, which is the
+  window's alone. Without `/proc`, or for a target that runs as another user (a pipe is its
+  maker's), nothing is served.
+- **A drop is not handed an empty list.** As a `send` is handled, as many whole lines as the pipe
+  takes are written at once, without blocking the loop; only the rest goes to a goroutine. A list
+  that fits the pipe is there before anything can close the pipe.
+- **After a drop the writes run on**, with no deadline, until the reader has read or closed its
+  end, whether the drag then ends as finished or as cancelled (a target that frees its offer
+  without `finish` reads as cancelled, and may read the list afterwards). A drag cancelled with
+  no drop has its pipes closed.
+- **The writes left open are the seat's, 64 at most** (`wlSeat.dragWrites`, `wlDragWritesMax`),
+  whichever drags they are of, so drags that are over leave no more than that behind. Past the
+  bound one is closed for the newest: first those asked for before their drag was dropped (a
+  look at the list as the pointer came over), the oldest first, and only then a target's read
+  made after its drop. All are closed when the seat goes.
+- **Only `text/uri-list` is offered.** The list as plain text would be typed by a terminal and
+  run a line at a time (`file:///x/a` is also a relative path), and given to a web page's text
+  field.
+- **A drag is never taken for running** once a button is down on the window again: the next
+  start supersedes it (kept while its target reads after a drop, ended as cancelled otherwise).
+  A `start_drag` that a compositor ignores (a stale serial: as their sources read, Mutter, KWin
+  and Smithay say nothing, and only wlroots cancels the source; not tried on each) would
+  otherwise leave every later drag answered `ErrFileDragBusy`, which the Wayland backend now
+  never answers.
+- **The serial is the press that holds the pointer** (`wlSeat.grabSerial`, `grabButtons`: the
+  first button down, counting those go-gui has no name for), and a drag starts with exactly one
+  button down.
+
+What the host relies on: `StartFileDrag` is called on the window's thread with a button down;
+`ErrFileDragNoPress` when none is; the URIs are made by `FileURI` (every byte but letters, digits
+and `-._~/` as `%XX`); the list is written as above. It relies on no end of a drag being reported
+(no `OnDone`), refuses a line over 4096 bytes itself (`dragLineMax`), and uses no symbol that the
+second commit added.
+
+Moving to a new go-gui version: rebase the fork's commits onto the new tag (or drop the fork if
+go-gui has taken an outbound drag upstream, and call its API from `app.startDrag`; then read
+how it writes the list, what it offers and when it takes a drag for over), push it, set
+the `require` to the new tag, then in `gui/` run `go mod edit
+-replace=github.com/go-gui-org/go-gui=github.com/meirka8/go-gui@COMMIT` and `go mod tidy`, which
+writes the commit as a pseudo-version. (The fork's `go.mod` keeps go-gui's module path, as a
+replacement must, so it cannot be required under its own.) Then do what a go-gui bump needs
+anyway: `TestClipRoundingIsGoGUIs` and `clipOf`, the `Dlopen` calls against the packages'
+dependencies, the flake's `vendorHash`. CI, goreleaser and Nix fetch the fork like any module, so
+it must stay public; `proxyVendor` in `flake.nix` downloads a replacement module like any other.
+To try the host against a fork that is not pushed, leave `gui/go.mod` alone: copy it and `go.sum`
+somewhere else, point the copy's two `replace` lines at absolute folders (the fork's checkout,
+and this repository's root), and run the commands in `gui/` with
+`GOFLAGS=-modfile=/that/copy/go.mod`; golangci-lint does not take that flag, and runs instead
+with `GOWORK` naming a `go.work` elsewhere that has `use /…/gui` and the fork's `replace`.
 
 ## Releasing
 
