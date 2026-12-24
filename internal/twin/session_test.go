@@ -58,6 +58,12 @@ func act(t *testing.T, s *Session, f func(m *model) tea.Cmd) {
 // waitIdle waits until s has no message queued or being handled and no command running.
 func waitIdle(t *testing.T, s *Session) {
 	t.Helper()
+	waitIdleFor(t, s, 10*time.Second)
+}
+
+// waitIdleFor is waitIdle with its own limit, for work that is slow under the race detector.
+func waitIdleFor(t *testing.T, s *Session, limit time.Duration) {
+	t.Helper()
 	idle := make(chan struct{})
 	go func() {
 		s.mu.Lock()
@@ -69,8 +75,8 @@ func waitIdle(t *testing.T, s *Session) {
 	}()
 	select {
 	case <-idle:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the session did not settle in 10 s")
+	case <-time.After(limit):
+		t.Fatalf("the session did not settle in %v", limit)
 	}
 }
 

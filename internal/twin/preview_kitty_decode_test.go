@@ -453,9 +453,12 @@ func TestSessionPictureOptions(t *testing.T) {
 	}
 	freeHost()
 
-	big := image.NewNRGBA(image.Rect(0, 0, 2400, 2400))
-	for y := range 2400 {
-		for x := range 2400 {
+	// The sizes are what is checked, not the time: under the race detector a picture this
+	// large takes longer to read, scale and write than the budget a user's has.
+	stubImage(t, &imageBudget, time.Minute)
+	big := image.NewNRGBA(image.Rect(0, 0, 1760, 1760))
+	for y := range 1760 {
+		for x := range 1760 {
 			big.SetNRGBA(x, y, color.NRGBA{uint8(x*7 + y), uint8(y*3 + x/5), uint8((x * y) >> 6), 255})
 		}
 	}
@@ -469,7 +472,7 @@ func TestSessionPictureOptions(t *testing.T) {
 	} {
 		log := &graphicsLog{t: t}
 		opts.Graphics = log.take
-		opts.CellSize = func() (int, int) { return 60, 120 } // The viewer's 34×17 cells are then 2040×2040 pixels
+		opts.CellSize = func() (int, int) { return 44, 88 } // The viewer's 34×17 cells are then 1496×1496 pixels, over 2^21
 		m := newModel("/home/user/pics", "/home/user/other")
 		m.now = goldenNow
 		src := newFixtureFS(map[string]string{"/home/user/pics/big.png": file.String(), "/home/user/other/x": ""})
@@ -482,7 +485,7 @@ func TestSessionPictureOptions(t *testing.T) {
 		waitIdle(t, s)
 		sendOK(t, s, press(tea.KeyDown))
 		sendOK(t, s, press(tea.KeyF3))
-		waitIdle(t, s)
+		waitIdleFor(t, s, time.Minute)
 		cmds := log.since(0)
 		if len(cmds) != 1 || cmds[0].Delete {
 			t.Fatalf("%d pixels asked: Graphics got %+v, want one picture", opts.PicturePixels, cmds)
@@ -497,7 +500,7 @@ func TestSessionPictureOptions(t *testing.T) {
 		}
 		pixels := cfg.Width * cfg.Height
 		// A square picture: its side is the pixels of the cells across, or of those down.
-		whole := cfg.Width == cfg.Height && (cfg.Width == pic.Cols*60 || cfg.Height == pic.Rows*120)
+		whole := cfg.Width == cfg.Height && (cfg.Width == pic.Cols*44 || cfg.Height == pic.Rows*88)
 		if opts.PicturePixels == 0 {
 			if pixels > kittyMaxPixels || pixels < kittyMaxPixels*9/10 || whole || len(pic.PNG) >= 3*pixels {
 				t.Errorf("as twin-fm: sent %d×%d in %d bytes for %d×%d cells: want 2^21 pixels at most, compressed", cfg.Width, cfg.Height, len(pic.PNG), pic.Cols, pic.Rows)
