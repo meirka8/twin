@@ -73,7 +73,7 @@ shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
 `go test ./internal/twin -run TestDocumentationShortcutTable -update` rewrites it. `docs_site_test.go` does the same for the documentation site, `docs/` (GitHub Pages, built by
 `.github/workflows/pages.yml` with `actions/jekyll-build-pages`, theme `jekyll-theme-minimal`): `index.md`
 (the README), `keys.md` (a table per help group, through `shortcutTable`), `configuration.md` and
-`plugins.md` (sections of DOCUMENTATION.md, other links retargeted at the manual) and `manual.md`
+`plugins.md` and `window.md` (sections of DOCUMENTATION.md, other links retargeted at the manual) and `manual.md`
 (DOCUMENTATION.md whole) are generated and never edited: `go test ./internal/twin -run TestDocsSite -update` rewrites
 them, and the test fails when they are stale. `man_test.go` generates the man page `twin-fm.1` the same way (`go test ./internal/twin -run TestManPage -update`), its flags checked
 against `newFlagSet` in `main.go`. Tests run in `internal/twin/`, so a file at the repo root (DOCUMENTATION.md, `docs/`, `twin-fm.1`, `docs/demo`) is reached through `atRoot(name)` of `repo_root_test.go` (`repoRoot` is `../..`), never by a bare relative path. `fuzz_test.go` holds the parsers' fuzz targets; a plain `go test` runs
@@ -1908,8 +1908,8 @@ them (commonly Alt+F1 and Alt+F2, which are Twin's drive pickers, Alt+F4, Alt+Ta
 Alt+F5 to Alt+F10 window keys of GNOME and Xfce, Ctrl+F1 to Ctrl+F4 on KDE, every Super chord,
 Ctrl+Alt+F-keys, Print Screen, the input method's own switch keys) and F12 in a build without
 `-tags prod`. Taken by the window itself, before the translation: Ctrl+Shift+V and Shift+Insert,
-which paste, so a `[keys]` binding of the user's on either never runs, and nothing says so (the
-docs must). go-gui gives a key on a layout without
+which paste, so a `[keys]` binding of the user's on either never runs, and nothing says so
+(DOCUMENTATION.md's "The window (twin-gui)" does). go-gui gives a key on a layout without
 Latin letters a Latin identity for letters and digits only, so there a chord on punctuation (Alt+/,
 Alt+.) is the key that types that character, not the US position as in a terminal; and a chord on
 a symbol the layout has under Shift reads with Shift (Alt+Shift+7 on a German keyboard, as in a

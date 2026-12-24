@@ -10,6 +10,21 @@ The versions before 1.0 are one per phase of the roadmap, so each entry is a sum
 
 ## Unreleased
 
+### Added
+
+- `twin-gui`: Twin in a window of its own (Wayland or X11). It runs the same code as `twin-fm`,
+  with the same keys, config file, state and plugins, and takes typed text in any layout, an
+  input method's text, paste (Ctrl+Shift+V, Shift+Insert) and the mouse. See "The window
+  (twin-gui)" in DOCUMENTATION.md.
+- Programs that need a terminal (the editor, the shell, the command line, the user menu, `ssh`
+  and `udisksctl` asking, terminal plugins) run from `twin-gui` in your terminal emulator:
+  `[gui] terminal`, else `$TERMINAL`, else the first one found.
+- Picture previews in `twin-gui` are drawn at the window's own resolution.
+- With `[theme] mode = "auto"`, `twin-gui` follows the desktop's light or dark setting. `[gui]
+  font`, `font_size` and `fallback_fonts` set its fonts.
+- `twin-gui` packages of its own: release archives, `.deb`, `.rpm` and the Nix flake's `twin-gui`,
+  with a desktop entry.
+
 ### Changed
 
 - The code moved to `internal/twin`, with the command in `cmd/twin-fm`: install with

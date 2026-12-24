@@ -85,6 +85,20 @@ func TestWindowAppID(t *testing.T) {
 	}
 }
 
+// The session is opened with the environment's LS_COLORS, as twin-fm reads it, so that
+// [theme] ls_colors does in the window what it does in a terminal.
+func TestSessionGetsLSColors(t *testing.T) {
+	t.Setenv("LS_COLORS", "di=01;34:*.go=32")
+	s := newFakeSession(twin.Frame{})
+	fakeApp(t, s, 800, 600)
+	s.mu.Lock()
+	got := s.opts.LSColors
+	s.mu.Unlock()
+	if got != "di=01;34:*.go=32" {
+		t.Errorf("the session was opened with LS_COLORS %q", got)
+	}
+}
+
 // The window tells Twin its size in cells once at the start, before anything else, and
 // then only when the count changes: not for a frame with the same size, not for a resize
 // within a cell, and again when the scale changes the cell.

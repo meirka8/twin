@@ -69,10 +69,13 @@ sudo dnf install ./twin-fm_VERSION_amd64.rpm      # Fedora
 The programs Twin can use (git, ssh, udisks2, 7-Zip, fd, ripgrep, poppler, FFmpeg, tmux, xdg-utils)
 are recommended, not required.
 
-`twin-gui` is the same file manager in a window of its own (Wayland or X11), released separately as
-`twin-gui` archives, `.deb` and `.rpm` packages; it does not need `twin-fm`. It needs glibc, and a
-monospace font such as DejaVu Sans Mono to draw its text. The archive's binary loads the system's
-Wayland, xkbcommon and EGL libraries when it starts; the packages depend on them.
+`twin-gui` is the same file manager in a window of its own (Wayland or X11): the same keys, config
+and plugins, with pictures at the window's resolution (see
+[The window](https://github.com/meirka8/twin/blob/main/DOCUMENTATION.md#the-window-twin-gui) in the
+manual). It is released separately as `twin-gui` archives, `.deb` and `.rpm` packages; it does not
+need `twin-fm`. It needs glibc, and a monospace font such as DejaVu Sans Mono to draw its text.
+The archive's binary loads the system's Wayland, xkbcommon and EGL libraries when it starts; the
+packages depend on them.
 
 With Nix (flakes enabled):
 

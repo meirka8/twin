@@ -42,6 +42,8 @@ The left pane, active, starts in the current directory. The right pane reopens i
 it was in when Twin last quit, or in the current directory if that one is gone (see
 [State](#state)).
 
+`twin-gui` is the same program in a window of its own: see [The window](#the-window-twin-gui).
+
 `twin-fm --help` lists the options; `twin-fm --version` prints the version. Any other argument is an
 error. The release archives, the packages and the Nix flake install a man page, `man twin-fm`, which
 lists the options, the actions with their keys and the environment variables.
@@ -2348,6 +2350,241 @@ Alt+I opens the active pane's directory in the other pane. Alt+O opens the direc
 cursor (including `..`) in the other pane; on a file it does nothing. The active pane stays
 active.
 
+## The window (twin-gui)
+
+`twin-gui` is Twin in a window of its own, on Wayland or X11. It is the same program as
+`twin-fm`: it runs the same code and draws Twin's screen as a grid of cells. So the panes, the
+dialogs, the actions and their keys, the [plugins](#plugins) and everything else in this manual
+apply to it. This chapter says what differs.
+
+Both programs read the same [config file](#configuration) and the same [state](#state), and the
+command line's history is one file for both. `twin-fm` checks the `[gui]` section and does
+nothing with it.
+
+### Starting the window
+
+```bash
+twin-gui
+```
+
+The release archives, the `.deb` and `.rpm` packages (named `twin-gui`, which does not need
+`twin-fm`) and the Nix flake (`github:meirka8/twin#twin-gui`) are separate from `twin-fm`'s.
+They install a desktop entry named Twin, `twin-gui.desktop`; the archive holds the file beside
+the program. From source, build it in the `gui` folder:
+
+```bash
+cd gui
+go build -tags prod ./cmd/twin-gui
+```
+
+Without `-tags prod`, F12 opens the inspector of the window toolkit, a developer's panel, and
+Twin never gets the key.
+
+- The options are `--version` and `--help`. There is no folder argument: any other argument is an
+  error. There is no `--cwd-file` and no `--shell-init`, so the
+  [`tw` function](#changing-the-shells-directory-on-exit) is for `twin-fm` only.
+- The left pane starts in the directory `twin-gui` was started from, which for a start from a
+  desktop entry is the launcher's choice. The right pane reopens where it was, as in `twin-fm`.
+- With neither `WAYLAND_DISPLAY` nor `DISPLAY` set, it prints
+  `twin-gui: no display: WAYLAND_DISPLAY and DISPLAY are not set` and exits with status 2.
+- The exit status is 0 after a normal end, 1 when Twin could not start or did not close cleanly,
+  and 2 for a wrong argument, no display or a failure of the window. The reason goes to standard
+  error.
+- It loads the system's Wayland, xkbcommon and EGL libraries when it starts, and needs glibc. The
+  packages depend on them. It also needs a monospace font, such as DejaVu Sans Mono.
+- The desktop knows the window as `twin-gui` (the app ID on Wayland, the window class on X11).
+
+### Keys in the window
+
+Keys are those of the [shortcut table](#shortcuts), with your preset and `[keys]`. The window
+reads them as a terminal with the Kitty keyboard protocol sends them, so a chord such as Ctrl+M
+(Multi-Rename) is not mistaken for another key.
+
+- **Paste.** Ctrl+Shift+V and Shift+Insert paste the clipboard. The window takes both before Twin
+  sees them: a `[keys]` binding on either never runs, and nothing says so. A clipboard of more
+  than 256 KiB is not pasted at all, and the status bar says
+  `Paste: the clipboard holds more than 256 KiB`. There is no middle-click paste.
+- **Clipboard.** Copy Path puts the path on the clipboard through the window and needs no
+  `wl-copy`, `xclip` or `xsel`.
+- **Keys of the desktop.** A desktop or compositor keeps some keys before any window sees them.
+  Commonly these are Alt+F1 and Alt+F2 (Twin's [drive pickers](#drive-picker)), Alt+F4, Alt+Tab,
+  Alt+Space, Alt+F5 to Alt+F10 on GNOME and Xfce, Ctrl+F1 to Ctrl+F4 on KDE, every Super chord,
+  Ctrl+Alt with a function key, Print Screen and the input method's switch keys. Free the key in
+  the desktop's settings, give the action another key in `[keys]`, or use the
+  [command palette](#command-palette).
+- **Layouts.** On a layout with no Latin letters (Hebrew, Russian), Ctrl and Alt chords with a
+  letter or a digit still work: the key counts as the letter or digit of your first Latin layout,
+  else of the US keyboard. A chord with punctuation (Alt+/, Alt+.) is the key that types that
+  character in the current layout, not the key at its US position. A symbol that the layout has
+  under Shift reads with Shift (Alt+Shift+7 on a German keyboard). AltGr types what the layout
+  says.
+- **Input methods.** Dead keys, Compose and an input method work. The text an input method
+  commits is typed, character by character. What you are still composing (the preedit) is not
+  drawn in Twin's screen: the input method shows it in its own window, placed at the bottom left of
+  Twin's window.
+
+### The mouse in the window
+
+The [Mouse](#mouse) section applies. Differences:
+
+- No terminal is in between, so none takes Shift+click for its own selection.
+- The window has no text selection of its own. `[view] mouse = false` makes Twin ignore the
+  mouse, and nothing else uses it then.
+- A middle click does not paste.
+
+### Programs in your terminal emulator
+
+The window has no terminal, so a program that needs one runs in your terminal emulator, in a
+window of its own:
+
+- the editor (F4, Alt+E, Shift+F4) and `[[open]]` rules with `terminal = true`;
+- the [shell](#shell) (Ctrl+O), the [command line](#command-line) and the
+  [user menu](#user-menu)'s entries;
+- `ssh` asking for a password or a host key ([SFTP](#sftp)), and `udisksctl` asking for
+  authorisation;
+- [terminal plugins](#terminal-plugins).
+
+Twin starts the first of these that there is:
+
+1. `[gui] terminal` of the config. It is taken at your word: if it is not installed, that is an
+   error and Twin looks no further.
+2. `$TERMINAL`. One that cannot be used is passed over.
+3. `xdg-terminal-exec`, then `x-terminal-emulator`.
+4. `ghostty`, `kitty`, `wezterm`, `alacritty`, `foot`, `konsole`, `gnome-terminal`, `ptyxis`,
+   `kgx`, `xfce4-terminal`, `xterm`, `cosmic-term`, in that order.
+
+See [`[gui] terminal`](#configuration) for how to write it and which arguments Twin adds. The
+command is never run by a shell of Twin's.
+
+What happens then:
+
+- A terminal window opens and the program runs in it, in the folder it would run in under
+  `twin-fm`. Once it is open, Twin looks again at the files the program is given; if one changed
+  meanwhile, nothing is run.
+- The program gets the environment of `twin-gui`, with the terminal's own `TERM` and the like. So
+  `$EDITOR`, `$VISUAL` and `$SHELL` are the ones `twin-gui` was started with, which from a desktop
+  entry may not be those of your shell's startup file.
+- Twin stays usable meanwhile. When the program ends, the terminal window closes, Twin reads both
+  panes again and the cursor stays where you have it. With `[shell] pause` on (the default) a
+  command of the command line waits for Enter first, and so does a user menu entry unless it has
+  `pause = false`.
+- Closing the terminal window sends the program SIGHUP. Unless it then exits with status 0, how it
+  ended is reported with `(its terminal was closed)`.
+- If you close Twin's window first, the program runs on in its terminal: an editor or a shell is
+  not ended. A terminal plugin is the exception: it gets SIGHUP, is killed after 2 seconds, and
+  its reply is not applied. A terminal plugin's `focus`, `select` and `goto` also follow the rule
+  in [the reply](#the-reply): they are dropped if you did anything in Twin meanwhile.
+- A login with `ssh` connects the pane when it is done. If the pane has moved elsewhere in the
+  meantime, it stays there and the status bar says `Logged in to HOST; connect again`.
+- At most 16 programs run in terminals at a time.
+
+**Shell Split** and **Edit Split** cannot run in the window, and the palette says why:
+`a terminal multiplexer (tmux or zellij) around Twin, which a window has not`.
+`[shell] split = "auto"` has no effect there, also when `twin-gui` was started from tmux or
+zellij.
+
+A program that could not be run is reported in the status bar and the error log, after the name
+of the action. The command line keeps the line, for the next time you open it.
+
+| Message | What it means |
+| --- | --- |
+| `no terminal emulator was found to run it in; name yours in the config, as [gui] terminal = "kitty --"` | Nothing in the list above is installed |
+| `[gui] terminal: ...` | The program of the setting is not found |
+| `starting the terminal: ...` | The emulator could not be started |
+| `the terminal PROGRAM did not open: ...` | The emulator ended with a failure without running anything |
+| `PROGRAM: the terminal did not open in time; if yours is not the one tried, name it in the config as [gui] terminal` | Nothing ran in the terminal within 15 seconds |
+| `the terminal emulator gave no terminal; check [gui] terminal` | What was started is not a terminal emulator |
+| `the terminal was closed before the program started` | The terminal window was closed too soon |
+| `the terminal was closed; how the program ended is not known` | The connection to the terminal was lost |
+| `16 programs run in terminals already; end one first` | The limit above |
+| `this Twin was replaced by another version since it started; close it and start it again` | `twin-gui` was upgraded while running |
+| `the program Twin runs from is gone (...); start Twin again` | The `twin-gui` program file was removed while running |
+
+### Pictures in the window
+
+Picture [previews](#previews) are drawn at the window's own resolution.
+
+- `[preview] images = "auto"` (the default) and `"kitty"` both draw them that way.
+  `"halfblocks"` draws them in half blocks and `"none"` shows only the line about the picture.
+- The limits of the [preview](#previews) apply: a file over 64 MiB, a picture over 40 million
+  pixels or one that would take more than 256 MiB to decode is not shown, and a line says so.
+- A picture is never enlarged by Twin, only by the window. One that would be shown over more than
+  2^23 pixels of the screen or over 4096 pixels wide or high (in a pane of a window larger than
+  4K) is sent smaller and enlarged.
+- If the window cannot draw a picture it was sent, its place stays blank, and the status bar says
+  `A picture is not drawn:` with the reason. Only the first such failure is said; it also goes to
+  standard error.
+
+### Appearance of the window
+
+**Light or dark.** With `[theme] mode = "auto"` (the default), the window follows the desktop's
+colour scheme, at start and when you change it. It asks the settings portal on the session's
+D-Bus (`org.freedesktop.portal.Settings`, `color-scheme`). With no portal, no answer or no
+preference, it is dark, and nothing says so. `mode = "dark"` and `"light"` decide whatever the
+desktop says. The title bar's own light or dark is the desktop's.
+
+**Colours.** The [`[theme]`](#theme) section works as in a terminal, and the window's background
+and plain text are the theme's. The window always has true colour, so the rules for terminals with
+fewer colours, and `NO_COLOR`, do not apply; `name = "mono"` still draws without colour. The 16
+colours of `name = "ansi"`, and of the numbers 0 to 15, are fixed ones. `ls_colors` reads the
+`LS_COLORS` that `twin-gui` was started with: a window started from a desktop entry usually has
+none, one started from a shell has the shell's. `eza` works.
+
+**Icons.** With `[view] icons = "auto"`, icons show when the installed fonts have the Nerd Font
+symbols.
+
+**Fonts.** The `[gui]` section sets them:
+
+| Setting | Default | Accepted |
+| --- | --- | --- |
+| `font` | `monospace` (DejaVu Sans Mono, Liberation Mono or Noto Sans Mono, the first installed) | A family name, up to 128 bytes |
+| `font_size` | 10.5 points | A number from 6 to 72 |
+| `fallback_fonts` | none before Twin's own list | Up to 16 family names |
+
+A change applies as soon as the file is saved. A value outside these is a mistake of the
+[config file](#configuration), which is then ignored whole. A family that is not installed is
+passed over, and the status bar says `[gui]: the font "NAME" is not installed` (or
+`[gui]: the fonts "A", "B" are not installed`), once; it also goes to standard error. See
+[Configuration](#configuration) for how a font is chosen for a character the main one lacks.
+The packages recommend the DejaVu fonts (the `.deb` accepts Liberation instead).
+
+### Closing the window
+
+The window's close button asks Twin to quit, as Quit does. While jobs run, Twin asks first, in
+the status bar; a `y` counts only after half a second with no key pressed. A program running in a
+terminal is not a job and raises no question. When Twin ends it saves what `twin-fm` saves (see
+[State](#state)).
+
+SIGTERM, SIGHUP and SIGINT close the window without asking: the jobs are cancelled and the state
+is saved, within 5 seconds.
+
+### Limits of the window
+
+- No right-to-left layout. A name in Hebrew or Arabic is drawn one letter a cell in the order it
+  is stored, from left to right, so it reads backwards, and Arabic letters are not joined.
+- Files cannot be dragged out of the window to other applications, or dropped onto it.
+- The preedit text of an input method is not drawn, and its window opens at the bottom left, not
+  at the cursor.
+- No middle-click paste of the primary selection.
+- No folder argument.
+- No key changes the font's size. Set `[gui] font_size`.
+- The window opens at the same size in pixels whatever font you set.
+- The 16 basic colours are not a setting.
+- A font family with several widths is drawn in whichever of them is found first (Noto Sans Hebrew
+  in its Condensed face).
+- On X11 without libxkbcommon, Hebrew, Cyrillic and Greek text cannot be typed.
+- No tmux or zellij splits.
+
+### If the window does not work
+
+| What you see | What to do |
+| --- | --- |
+| `twin-gui: no display: WAYLAND_DISPLAY and DISPLAY are not set` | Start it inside a graphical session; over a plain SSH login use `twin-fm` |
+| `twin-gui: the window failed: ...` | The window toolkit could not make the window; the rest of the line says why |
+| `no terminal emulator was found to run it in; ...` | Set `[gui] terminal`, as `"kitty --"` or `"alacritty -e"` |
+| `[gui]: the font "NAME" is not installed` | Install it, or write the family as `fc-list : family` lists it |
+| `A picture is not drawn: ...` | Set `[preview] images = "halfblocks"` |
+
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
@@ -2499,7 +2736,7 @@ verify = false                   # Read each copied file back and compare its sh
   up in `PATH`; the default is `ssh`. It is one program, without arguments: options go in
   `~/.ssh/config`. A blank value, a relative path or a name with blanks is an error.
 - `[gui]` is for Twin in a window of its own (`twin-gui`), which reads the same file. `twin-fm`
-  checks the section and does nothing with it.
+  checks the section and does nothing with it. See [The window](#the-window-twin-gui).
 - `[gui] terminal` is the terminal emulator where Twin's window runs what needs a terminal: the editor,
   the shell, the [command line](#command-line), `[[open]]` rules and `[[menu]]` entries that run in
   Twin's terminal, [terminal plugins](#terminal-plugins), `ssh` asking for a password and `udisksctl` asking for authorisation. It is the
@@ -2997,9 +3234,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
   temporary files.
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
-- Twin's window (`twin-gui`) has no right-to-left layout yet. A name in Hebrew or Arabic is drawn
-  one letter a cell in the order it is stored, from left to right, so it reads backwards, and
-  Arabic letters are not joined. In `twin-fm` that is up to the terminal.
+- Twin's window (`twin-gui`) has no right-to-left layout yet; see
+  [Limits of the window](#limits-of-the-window) for that and its other limits. In `twin-fm`
+  right-to-left text is up to the terminal.
 
 ## Under the hood
 

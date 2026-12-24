@@ -320,7 +320,10 @@ func (a *app) init(w *gui.Window) {
 		PictureSide:         pictureSideMax,
 		PictureUncompressed: true,
 		NerdFont:            drawsNerdFont(w.TextMeasurer()),
-		Terminal:            true, // main calls twin.ChildMain with twin.TerminalRole
+		// As twin-fm reads it: [theme] ls_colors colours the entries by it. A window started
+		// from a desktop entry usually has none, one started from a shell has the shell's.
+		LSColors: os.Getenv("LS_COLORS"),
+		Terminal: true, // main calls twin.ChildMain with twin.TerminalRole
 	}
 	a.mu.Lock()
 	if a.ending { // A signal came first
