@@ -451,11 +451,16 @@ func TestDriveNotAuthorized(t *testing.T) {
 	if !errors.Is(err, errDriveNotAuthorized) {
 		t.Fatalf("err %v, want errDriveNotAuthorized", err)
 	}
-	argv, ok := driveTerminalArgv(err)
+	auth := driveRefusal(err)
+	ok := auth != nil
+	var argv []string
+	if ok {
+		argv = auth.terminalArgv()
+	}
 	if !ok || !slices.Equal(argv, []string{"udisksctl", "mount", "--block-device=/dev/sdd1"}) {
 		t.Fatalf("terminal argv %q", argv)
 	}
-	if _, ok := driveTerminalArgv(errNoUdisksctl); ok {
+	if driveRefusal(errNoUdisksctl) != nil {
 		t.Fatal("another error gave an argv")
 	}
 
@@ -783,8 +788,8 @@ func TestUnmountDriveCmdAuthAndListErrors(t *testing.T) {
 	if !errors.Is(msg.err, errDriveNotAuthorized) || !strings.Contains(msg.err.Error(), "must be superuser") {
 		t.Fatalf("both refused: %v", msg.err)
 	}
-	if argv, ok := driveTerminalArgv(msg.err); !ok || !slices.Equal(argv, []string{"udisksctl", "unmount", "--block-device=/dev/sdd1"}) {
-		t.Fatalf("terminal argv %q", argv)
+	if auth := driveRefusal(msg.err); auth == nil || !slices.Equal(auth.terminalArgv(), []string{"udisksctl", "unmount", "--block-device=/dev/sdd1"}) {
+		t.Fatalf("terminal argv %q", msg.err)
 	}
 
 	// lsblk fails: umount runs, and the failure is reported, not dropped.

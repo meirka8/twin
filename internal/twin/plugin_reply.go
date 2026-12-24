@@ -88,13 +88,33 @@ func (m *model) shownPane(id int) *pane {
 
 // stillOn reports whether p still shows what t described.
 func (t pluginTarget) stillOn(p *pane) bool {
-	if p == nil || p.source != t.src || p.path != t.dir {
+	return paneSpot{src: t.src, dir: t.dir, dirID: t.dirID}.shownBy(p)
+}
+
+// paneSpot is the folder a pane shows.
+type paneSpot struct {
+	src   Source
+	dir   string
+	dirID fileID
+}
+
+// spotOf is the folder p shows, nil for no pane.
+func spotOf(p *pane) *paneSpot {
+	if p == nil {
+		return nil
+	}
+	return &paneSpot{src: p.source, dir: p.path, dirID: p.dirID}
+}
+
+// shownBy reports whether p shows the folder s: the same source, path and folder there.
+func (s paneSpot) shownBy(p *pane) bool {
+	if p == nil || p.source != s.src || p.path != s.dir {
 		return false
 	}
-	if t.dirID.known() != p.dirID.known() {
+	if s.dirID.known() != p.dirID.known() {
 		return false
 	}
-	return !t.dirID.known() || t.dirID.same(p.dirID)
+	return !s.dirID.known() || s.dirID.same(p.dirID)
 }
 
 // holdsFocus says why a focus or select of the pane p, on what t described, may not apply

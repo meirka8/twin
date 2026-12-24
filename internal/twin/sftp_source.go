@@ -435,6 +435,7 @@ type sftpConnectedMsg struct {
 	src    *sftpSource
 	dir    string
 	err    error
+	was    *paneSpot // See sshLoginMsg.was; nil moves the pane wherever it is
 }
 
 func (msg sftpConnectedMsg) apply(m *model) tea.Cmd {
@@ -446,11 +447,19 @@ func (msg sftpConnectedMsg) apply(m *model) tea.Cmd {
 		}
 		return tea.Batch(release, m.reportError(msg.err))
 	}
+	if msg.was != nil {
+		if p := m.paneOrTab(msg.paneID); p != nil && p.pending != 0 {
+			return m.whenListed(msg)
+		}
+	}
 	m.sftp.adopt(msg.src)
 	remember := m.rememberRemote(msg.src.conn.target, msg.src.home, msg.dir) // The Connect dialog's recent targets
 	p := m.paneOrTab(msg.paneID)
 	if p == nil {
 		return remember // The tab was closed: syncConns closes the connection
+	}
+	if msg.was != nil && !msg.was.shownBy(p) { // The same: the next connection finds ssh's control master
+		return tea.Batch(remember, m.loggedInElsewhere(msg.src.conn.target))
 	}
 	return tea.Batch(remember, p.loadDirectoryCmd(msg.src, msg.dir, ""))
 }

@@ -24,9 +24,16 @@ import (
 // filesystem of t.TempDir(), so that a test that trashes without homeTrash never reaches
 // the user's trash, nor makes a .Trash-$uid at the top of the temporary filesystem.
 func TestMain(m *testing.M) {
-	if os.Getenv(markdownChildEnv) == "1" { // Re-executed as the Markdown renderer
-		os.Exit(markdownChild(os.Stdin, os.Stdout))
+	if len(os.Args) > 1 { // Before the roles by environment, which these processes inherit too
+		switch os.Args[1] {
+		case fakeTerminalArg: // A terminal emulator (terminal_host_test.go)
+			os.Exit(fakeTerminal(os.Args[2:]))
+		case fakeHostedArg: // A program run in one
+			os.Exit(fakeHosted(os.Args[2:]))
+		}
 	}
+	ChildMain(TerminalRole)                          // The Markdown renderer, and the trampoline
+	terminalRole.Store(false)                        // The tests are neither twin-fm nor twin-gui: one says when it is
 	if path := os.Getenv(muxReportEnv); path != "" { // Re-executed in a tmux pane
 		os.Exit(reportMux(path))
 	}
@@ -39,6 +46,14 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(fakePluginEnv); mode != "" { // Re-executed as a plugin (plugin_test.go)
 		os.Exit(fakePlugin(mode))
 	}
+	// No test starts a real terminal emulator: only one named by an absolute path, the fake.
+	terminalLook = func(name string) (string, error) {
+		if !filepath.IsAbs(name) {
+			return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+		}
+		return exec.LookPath(name)
+	}
+	_ = os.Unsetenv("TERMINAL")
 	// Markdown renders in this process: the tests' frames never wait for a child. One test
 	// runs the real child (TestMarkdownChild).
 	renderMarkdownFunc = renderInProcess

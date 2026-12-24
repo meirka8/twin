@@ -17,6 +17,8 @@ import (
 )
 
 func main() {
-	twin.ChildMain() // The roles Twin re-executes itself in (the Markdown renderer) come first
+	// The roles Twin re-executes itself in (the Markdown renderer, the program a terminal
+	// emulator runs) come first.
+	twin.ChildMain(twin.TerminalRole)
 	os.Exit(host.Main(os.Args[1:], os.Stdout, os.Stderr))
 }

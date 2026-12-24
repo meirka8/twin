@@ -30,10 +30,16 @@ import (
 //     emoji, CJK and Nerd Font faces are not needed.
 //   - The test binary is a program built on internal/twin, so TestMain calls
 //     twin.ChildMain first, as main does: a session that previews Markdown re-executes
-//     the binary as the renderer's child, which must not run the tests again.
+//     the binary as the renderer's child, which must not run the tests again. So does a
+//     program that needs a terminal, as the trampoline (twin.TerminalRole).
+//   - No terminal emulator is started: $TERMINAL is one that fails at once, before Twin looks
+//     for the machine's. A test that needs one names a fake in its config.
 func TestMain(m *testing.M) {
-	twin.ChildMain()
-	for _, name := range []string{"WAYLAND_DISPLAY", "DISPLAY", "GOGUI_WAYLAND"} {
+	twin.ChildMain(twin.TerminalRole)
+	if err := os.Setenv("TERMINAL", "/bin/false"); err != nil {
+		panic(err)
+	}
+	for _, name := range []string{"WAYLAND_DISPLAY", "DISPLAY", "GOGUI_WAYLAND", "DBUS_SESSION_BUS_ADDRESS"} {
 		if err := os.Unsetenv(name); err != nil {
 			panic(err)
 		}

@@ -404,6 +404,7 @@ func usesPlaceholder(parts []menuPart, letters string) bool {
 type menuContext struct {
 	dir, otherDir string
 	dirID         fileID // dir's identity when it was listed, if known
+	otherID       fileID // otherDir's
 	cursor        file   // The entry under the cursor, for %f and %F
 	hasCursor     bool   // It is an entry, not ".." or nothing
 	targets       []file // The selection, or the cursor entry, for %s and %S
@@ -614,7 +615,7 @@ func (m *model) runMenuEntry(e menuEntry) tea.Cmd {
 			return m.reportError(err)
 		}
 	}
-	ctx := menuContext{dir: p.path, dirID: p.dirID, otherDir: other.path}
+	ctx := menuContext{dir: p.path, dirID: p.dirID, otherDir: other.path, otherID: other.dirID}
 	if f, ok := p.cursorFile(); ok && !f.IsParent {
 		ctx.cursor, ctx.hasCursor = f, true
 	}
@@ -671,15 +672,13 @@ func menuArgv(command string, values []string, pause bool) []string {
 	return append([]string{"/bin/sh", "-c", command, "twin-menu"}, values...)
 }
 
-// menuRunCmd checks that the files the command is given are still the ones listed, expands
+// menuRunCmd checks that the folder, the other pane's if the command names it, and the files
+// it is given are still the ones listed, expands
 // it and runs it in Twin's terminal, in ctx.dir; both panes are read again after it.
 func menuRunCmd(what string, parts []menuPart, ctx menuContext, pause bool) tea.Cmd {
 	return func() tea.Msg {
 		if err := checkAbsolute(what, ctx.dir); err != nil {
 			return programExitedMsg{err: err}
-		}
-		if ctx.dirID.known() && !ctx.dirID.same(localID(ctx.dir, true)) {
-			return programExitedMsg{err: fmt.Errorf("%s: the folder %s changed since it was listed; reload it and try again", what, ctx.dir)}
 		}
 		var check []file
 		if usesPlaceholder(parts, "fF") {
@@ -688,17 +687,30 @@ func menuRunCmd(what string, parts []menuPart, ctx menuContext, pause bool) tea.
 		if usesPlaceholder(parts, "sS") {
 			check = append(check, ctx.targets...)
 		}
-		for _, f := range check {
-			if err := unchanged(f); err != nil {
-				return programExitedMsg{err: fmt.Errorf("%s: %w", what, err)}
+		// The command gets the folders of %d and %D by their paths.
+		recheck := func() error {
+			if ctx.dirID.known() && !ctx.dirID.same(localID(ctx.dir, true)) {
+				return fmt.Errorf("the folder %s changed since it was listed; reload it and try again", ctx.dir)
 			}
+			if usesPlaceholder(parts, "D") && ctx.otherID.known() && !ctx.otherID.same(localID(ctx.otherDir, true)) {
+				return fmt.Errorf("the other pane's folder %s changed since it was listed; reload it and try again", ctx.otherDir)
+			}
+			for _, f := range check {
+				if err := unchanged(f); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := recheck(); err != nil {
+			return programExitedMsg{err: fmt.Errorf("%s: %w", what, err)}
 		}
 		command, values, err := expandMenuCommand(parts, ctx)
 		if err != nil {
 			return programExitedMsg{err: fmt.Errorf("%s: %w", what, err)}
 		}
 		return runWith(what, menuArgv(command, values, pause), ctx.dir, noPane, "", runOptions{
-			env: menuEnv(), shown: pause, tooBig: "too many or too long names for one command; select fewer",
+			env: menuEnv(), shown: pause, tooBig: "too many or too long names for one command; select fewer", recheck: recheck,
 		})
 	}
 }

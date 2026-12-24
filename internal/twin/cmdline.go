@@ -195,13 +195,18 @@ func (m *model) runCmdline(line string, target cmdTarget) (tea.Cmd, bool, error)
 		if err != nil {
 			return cmdRefusedMsg{line: line, err: err}
 		}
-		return runWith(cmdAction, argv, dir, noPane, "", runOptions{env: env, shown: pause, note: note, dirFile: f, passDir: true})
+		msg := runWith(cmdAction, argv, dir, noPane, "", runOptions{env: env, shown: pause, note: note, dirFile: f, passDir: true})
+		var refused *notStartedError
+		if exited, ok := msg.(programExitedMsg); ok && errors.As(exited.err, &refused) {
+			return cmdRefusedMsg{line: line, err: exited.err} // No terminal took it: the line is not lost
+		}
+		return msg
 	}
 	return tea.Batch(m.recordCmd(line), run), true, nil
 }
 
 // cmdRefusedMsg reports a line the command refused to run: the folder was not the one
-// listed any more. The line is the draft again, unless another one was typed meanwhile.
+// listed any more, or a session found no terminal for it. The line is the draft again, unless another one was typed meanwhile.
 type cmdRefusedMsg struct {
 	line string
 	err  error

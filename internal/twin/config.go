@@ -55,6 +55,9 @@ type config struct {
 	Archives archivesConfig `toml:"archives"`
 	// SSH is the [ssh] section: the ssh program of SFTP panes; see ssh_transport.go.
 	SSH sshConfig `toml:"ssh"`
+	// GUI is the [gui] section, for twin-gui; twin-fm checks it and leaves it be. See
+	// terminal_emulator.go.
+	GUI guiConfig `toml:"gui"`
 
 	// renamed are the notices for settings the file gives under an old name (renamedSettings).
 	renamed []string
@@ -360,7 +363,7 @@ func loadConfig(path string) (config, []action, error) {
 	}
 	c = c.withRenamedActions()
 	actions, keysErr := c.actions()
-	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), checkPlugins(c.Plugins), c.Preview.check(), c.Shell.check(), c.SSH.check()); err != nil {
+	if err := joinFlat(keysErr, c.Theme.check(), c.View.check(), c.Jobs.check(), c.Copy.check(), c.Panes.check(), checkOpenRules(c.Open), checkMenu(c.Menu), checkPlugins(c.Plugins), c.Preview.check(), c.Shell.check(), c.SSH.check(), c.GUI.check()); err != nil {
 		return config{}, nil, inFile(path, err)
 	}
 	c.Theme.eza = c.Theme.loadEza(os.Getenv) // Its mistakes are its own: see eza_theme.go

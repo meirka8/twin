@@ -10,6 +10,8 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -97,13 +99,34 @@ func afterRun(final tea.Model, goodbye func(string) error) (byeErr, saveErr erro
 	return byeErr, saveOnExit(final)
 }
 
+// ChildRole is a role a program built on this package lets itself be re-executed in,
+// beside the ones every such program has.
+type ChildRole int
+
+// TerminalRole is the role of a program that opens a Session with SessionOptions.Terminal:
+// run in a terminal emulator as "PROGRAM --in-terminal SOCKET TOKEN", it runs the program
+// Twin has for that terminal (terminal_child.go).
+const TerminalRole ChildRole = 1
+
+// terminalRole says ChildMain was called with TerminalRole: this program, run again by a
+// terminal emulator, does what a Session with Terminal expects.
+var terminalRole atomic.Bool
+
 // ChildMain runs the role a process of Twin's may be re-executed in (the Markdown
-// renderer) and exits with its code; in a process that has no such role it returns at
-// once. A program built on this package calls it first in main, before anything else
-// starts, as Main does.
-func ChildMain() {
+// renderer, and the ones in roles) and exits with its code; in a process that has no such
+// role it returns at once. A program built on this package calls it first in main, before
+// anything else starts, as Main does. twin-fm names no role: it has its terminal.
+func ChildMain(roles ...ChildRole) {
 	if os.Getenv(markdownChildEnv) == "1" { // A Markdown renderer, nothing else (preview_markdown.go)
 		os.Exit(markdownChild(os.Stdin, os.Stdout))
+	}
+	if slices.Contains(roles, TerminalRole) {
+		// Known by its arguments: a terminal emulator may hand the command to a server that
+		// runs it with an environment of its own.
+		if len(os.Args) > 1 && os.Args[1] == inTerminalFlag {
+			os.Exit(terminalChild(os.Args[2:]))
+		}
+		terminalRole.Store(true)
 	}
 }
 

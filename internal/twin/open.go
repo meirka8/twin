@@ -275,7 +275,13 @@ func openWithCmd(src Source, path string, rules []openRule) tea.Cmd {
 			argv = rule.argv(path)
 		}
 		if ok && rule.Terminal {
-			return runInTerminal("open "+name, argv, dir, noPane, "")
+			id := localID(path, true)
+			return runWith("open "+name, argv, dir, noPane, "", runOptions{recheck: func() error {
+				if id.known() && !id.same(localID(path, true)) {
+					return fmt.Errorf("%s was replaced while the terminal opened; open it again", name)
+				}
+				return nil
+			}})
 		}
 		if err := launch(dir, argv); err != nil {
 			return fileOpenedMsg{err: fmt.Errorf("open %s: %s: %w", name, argv[0], err)}

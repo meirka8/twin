@@ -51,6 +51,9 @@ enter = true                     # Enter on a zip or a tar browses it as a folde
 [ssh]
 program = "/usr/bin/ssh"         # The ssh client of SFTP panes
 
+[gui]
+terminal = "kitty --"            # Where Twin's window (twin-gui) runs programs that need a terminal
+
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
 
@@ -147,6 +150,25 @@ verify = false                   # Read each copied file back and compare its sh
 - `[ssh] program` is the ssh client of [SFTP](manual.html#sftp) panes: an absolute path, or a name looked
   up in `PATH`; the default is `ssh`. It is one program, without arguments: options go in
   `~/.ssh/config`. A blank value, a relative path or a name with blanks is an error.
+- `[gui]` is for Twin in a window of its own (`twin-gui`), which reads the same file. `twin-fm`
+  checks the section and does nothing with it.
+- `[gui] terminal` is the terminal emulator where Twin's window runs what needs a terminal: the editor,
+  the shell, the [command line](manual.html#command-line), `[[open]]` rules and `[[menu]]` entries that run in
+  Twin's terminal, `ssh` asking for a password and `udisksctl` asking for authorisation. It is the
+  program and its arguments, split into words as a shell splits them, but never run by a shell. Twin
+  adds the command to run after them, so end with the argument after which your terminal takes one:
+  `kitty --`, `alacritty -e`, `ghostty -e`, `wezterm start --`, `gnome-terminal --`, `konsole -e`,
+  `foot`, `xterm -e`. There is no placeholder. A blank value or a relative path is an error. It
+  applies to the next program run.
+  - Twin knows ghostty, kitty, wezterm, alacritty, foot, konsole, gnome-terminal, ptyxis, kgx,
+    xfce4-terminal, xterm and cosmic-term. For one of these it adds that last argument itself
+    unless yours end with `--`, `-e` or `-x`, so `"kitty"` and `"xterm -fa Mono"` are enough. Any
+    other program is run as you write it.
+  - Left out, Twin takes `$TERMINAL`, read the same way, except that an unknown terminal given as
+    one word gets `-e`. If yours takes the command otherwise (some take a single string after
+    `-e`), spell it out in `[gui] terminal`. A `$TERMINAL` that is not installed is passed over: then
+    come `xdg-terminal-exec`, `x-terminal-emulator` and the terminals above, in that order.
+  - A `[[plugin]]` with `terminal = true` does not run from the window for now: Twin refuses it and says so.
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.

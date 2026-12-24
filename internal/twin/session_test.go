@@ -496,7 +496,7 @@ func TestSessionTerminalRefused(t *testing.T) {
 			t.Errorf("the log has %v", m.errLog)
 			return
 		}
-		for i, prefix := range []string{"Edit a.txt: /bin/true: ", "Shell: /bin/sh: "} {
+		for i, prefix := range []string{"Edit a.txt: ", "Shell: "} {
 			if text := m.errLog[i].text; !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, errNeedsTerminal.Error()) {
 				t.Errorf("log line %d: %q", i, text)
 			}
@@ -872,6 +872,7 @@ func TestSessionSeamsAfterClose(t *testing.T) {
 	m := newModel(dir, dir)
 	m.env.kitty = true
 	s := mustStart(t, m, opts)
+	waitIdle(t, s) // The first listings are not the commands counted below
 	var clip, cell tea.Cmd
 	inspect(t, s, func(m *model) { clip, cell = copyToClipboardCmd("x"), m.cellSizeCmd() })
 	if err := s.Close(5 * time.Second); err != nil {
@@ -885,7 +886,7 @@ func TestSessionSeamsAfterClose(t *testing.T) {
 	}
 	var got error
 	called := false
-	_ = programInTerminal(exec.Command("/bin/true"), func(err error) tea.Msg { called, got = true, err; return nil })()
+	_ = programInTerminal(exec.Command("/bin/true"), hostedHooks{}, func(err error) tea.Msg { called, got = true, err; return nil })()
 	if !called || !errors.Is(got, ErrSessionEnded) {
 		t.Errorf("a program after Close: called %v, %v", called, got)
 	}

@@ -305,10 +305,21 @@ const sshSocketRoom = 1 + 40 + 17 + 1
 // sshPathMax is the longest control directory a socket fits under.
 const sshPathMax = 108 - sshSocketRoom
 
-// sshControlDir makes this process's control directory, below the first of the bases
-// that works: $XDG_RUNTIME_DIR (which must be the user's, 0700) as twin/ssh/PID, else the
-// temporary directory, then /tmp, as twin-UID/ssh/PID. See the top of the file.
+// sshControlDir makes this process's control directory (socketDir). See the top of the file.
 func sshControlDir(getenv func(string) string, pid int) (string, error) {
+	dir, err := socketDir(getenv, "ssh", strconv.Itoa(pid), sshPathMax)
+	if err != nil {
+		return "", fmt.Errorf("SFTP: no folder for ssh's control sockets: %w", err)
+	}
+	return dir, nil
+}
+
+// socketDir makes the folder name for sockets of a kind ("ssh", or "gui" of
+// terminal_host.go), at most pathMax bytes long, below the first of the bases that works:
+// $XDG_RUNTIME_DIR (which must be the user's, 0700) as twin/KIND/NAME, else the temporary
+// directory, then /tmp, as twin-UID/KIND/NAME. Every level is 0700, the user's and no
+// symlink (ownDir).
+func socketDir(getenv func(string) string, kind, name string, pathMax int) (string, error) {
 	uid := os.Getuid()
 	var errs []error
 	try := func(base string, parts ...string) (string, bool) {
@@ -322,30 +333,29 @@ func sshControlDir(getenv func(string) string, pid int) (string, error) {
 		}
 		return dir, true
 	}
-	pidPart := strconv.Itoa(pid)
-	// usable: base is a plain absolute path, short enough with rest for ssh's sockets.
+	// usable: base is a plain absolute path, short enough with rest for the sockets.
 	usable := func(base string, rest ...string) bool {
-		return filepath.IsAbs(base) && safeControlPath(base) && len(filepath.Join(append([]string{base}, rest...)...)) <= sshPathMax
+		return filepath.IsAbs(base) && safeControlPath(base) && len(filepath.Join(append([]string{base}, rest...)...)) <= pathMax
 	}
-	if rt := getenv("XDG_RUNTIME_DIR"); usable(rt, "twin", "ssh", pidPart) {
+	if rt := getenv("XDG_RUNTIME_DIR"); usable(rt, "twin", kind, name) {
 		if err := checkOwnDir(rt, uid); err != nil {
 			errs = append(errs, err)
-		} else if dir, ok := try(rt, "twin", "ssh", pidPart); ok {
+		} else if dir, ok := try(rt, "twin", kind, name); ok {
 			return dir, nil
 		}
 	}
 	for _, base := range []string{os.TempDir(), "/tmp"} {
-		if !usable(base, "twin-"+strconv.Itoa(uid), "ssh", pidPart) {
+		if !usable(base, "twin-"+strconv.Itoa(uid), kind, name) {
 			continue
 		}
-		if dir, ok := try(base, "twin-"+strconv.Itoa(uid), "ssh", pidPart); ok {
+		if dir, ok := try(base, "twin-"+strconv.Itoa(uid), kind, name); ok {
 			return dir, nil
 		}
 	}
 	if len(errs) == 0 {
 		errs = append(errs, errors.New("no runtime or temporary directory has a short, plain path"))
 	}
-	return "", fmt.Errorf("SFTP: no folder for ssh's control sockets: %w", errors.Join(errs...))
+	return "", errors.Join(errs...)
 }
 
 // safeControlPath says whether ssh reads dir, in ControlPath=DIR/%C, as it is: one word
@@ -1032,6 +1042,12 @@ func (m *model) connectInTerminal(paneID int, t sshTarget, dir string) tea.Cmd {
 		return m.reportError(err)
 	}
 	program, reg := m.cfg.SSH.program(), m.sftp
+	var was *paneSpot
+	if m.inWindow() { // Where Twin is in use while the user logs in
+		if was = spotOf(m.paneOrTab(paneID)); was == nil {
+			return nil // The tab was closed
+		}
+	}
 	return func() tea.Msg {
 		cdir, err := reg.controlDir()
 		if err != nil {
@@ -1045,11 +1061,13 @@ func (m *model) connectInTerminal(paneID int, t sshTarget, dir string) tea.Cmd {
 		if c.Err != nil {
 			return sshLoginMsg{paneID: paneID, target: t, dir: dir, err: fmt.Errorf("SFTP %s: %s: %w", t.label(), argv[0], c.Err)}
 		}
-		return programInTerminal(c, func(err error) tea.Msg {
+		return programInTerminal(c, hostedHooks{}, func(err error) tea.Msg {
+			var refused *notStartedError
+			ran := !errors.As(err, &refused)
 			if err != nil {
 				err = fmt.Errorf("SFTP %s: logging in with ssh: %w", t.label(), err)
 			}
-			return sshLoginMsg{paneID: paneID, target: t, dir: dir, err: err, ran: true}
+			return sshLoginMsg{paneID: paneID, target: t, dir: dir, err: err, ran: ran, was: was}
 		})()
 	}
 }
@@ -1062,6 +1080,9 @@ type sshLoginMsg struct {
 	dir    string
 	err    error
 	ran    bool // ssh ran in the terminal
+	// was, in a session's window, is what the pane showed when the login was asked for: a
+	// login may take minutes, and one the user has since taken elsewhere is not moved.
+	was *paneSpot
 }
 
 func (msg sshLoginMsg) apply(m *model) tea.Cmd {
@@ -1071,5 +1092,33 @@ func (msg sshLoginMsg) apply(m *model) tea.Cmd {
 	if msg.err != nil {
 		return m.reportError(msg.err)
 	}
-	return m.connectSFTP(msg.paneID, msg.target, msg.dir)
+	if msg.was != nil {
+		switch p := m.paneOrTab(msg.paneID); {
+		case p != nil && p.pending != 0: // It may be on its way elsewhere
+			return m.whenListed(msg)
+		case !msg.was.shownBy(p):
+			return m.loggedInElsewhere(msg.target)
+		}
+	}
+	cmd, connecting := m.startSFTP(msg.paneID, msg.target, msg.dir)
+	if !connecting || msg.was == nil {
+		return cmd
+	}
+	return func() tea.Msg {
+		res := cmd().(sftpConnectedMsg)
+		res.was = msg.was // Connecting takes a while too
+		return res
+	}
+}
+
+// loggedInElsewhere says that the login to t went through, for a pane that shows another
+// folder by then and stays there. ssh's control master is there for the next connection.
+func (m *model) loggedInElsewhere(t sshTarget) tea.Cmd {
+	return m.notify("Logged in to " + t.label() + "; connect again") // Drawn through safeText
+}
+
+// whenListed hands msg to Update again a moment later: a pane it is for has a listing on
+// its way.
+func (m *model) whenListed(msg result) tea.Cmd {
+	return m.watchTick(watchQuiet, func(time.Time) tea.Msg { return msg })
 }

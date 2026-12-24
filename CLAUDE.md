@@ -486,10 +486,48 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `searchSource.checkResult`).
   `runWith(..., runOptions{env, shown, tooBig, note, dirFile, passDir})` is `runInTerminal` with
   options for the user menu, Ctrl+O and the command line (an environment, nil being Twin's; the E2BIG
-  hint; `note`, shown by `programExitedMsg` when Twin returns; `dirFile`, the folder opened by
+  hint; `recheck`, the look at the files again that a session takes once its terminal is open
+  (`hostedHooks`; twin-fm never calls it); `note`, shown by `programExitedMsg` when Twin returns; `dirFile`, the folder opened by
   `openRunDir`, which the program starts in through `/proc/self/fd/N`; `passDir`, which also gives
   it as fd 3); `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
   status is only logged, with no toast. `execProcess` runs a `flushingExec` (`terminal_exec.go`).
+- `terminal_emulator.go` — the `[gui]` section (`guiConfig`, checked by both programs) and
+  `terminalCommand`, pure: the emulator and its arguments from `[gui] terminal`, `$TERMINAL`,
+  `systemTerminals`, `knownTerminals` (the table says which arguments were verified). Tests never find
+  a real one: `TestMain` replaces `terminalLook` and unsets `$TERMINAL`.
+- `terminal_host.go` — a session's side of a program in a terminal emulator (the header comment has
+  the rules and the protocol). `terminalHost.run(cmd, hostedHooks)` stands for `cmd.Run`: it opens
+  the folder, listens on a one-shot SOCK_SEQPACKET socket in a folder of the
+  session's own, `$XDG_RUNTIME_DIR/twin/gui/RANDOM/` (`lockedSocketDir`, on the `socketDir` it shares with ssh's
+  control directory; held by an `flock`, by which `sweepSockets` tells a killed Twin's from a live
+  one's, never by process id), starts `EMULATOR ... SELF --in-terminal SOCKET TOKEN`
+  (`startTerminal`), waits `terminalConnectWait` for the trampoline (`accept`, `greet`: SO_PEERCRED,
+  token, version), calls `hosted.recheck`, sends the request and the descriptors (SCM_RIGHTS), calls
+  `hosted.sent` and waits for how it ended (`readTerminalResult`: `*hostedExitError`, which
+  `isExitStatus` takes as an exit status, `*hostedStartError`, `errTerminalGone`). An emulator's exit
+  with success means nothing (hand-over to a server) and it is never killed. `halt` / `cleanUp` are
+  Close's: the programs run on. At most `terminalsMax` at a time. What keeps a program from being
+  handed over (`handOver`) is a `*notStartedError`: worded without the program's name, with no reread,
+  and a refused command line is the draft again. Residual risk: any process running as the user
+  can read the token from the command line, connect first and receive the request (argv,
+  environment, the folder's descriptor), and can report a status for a program that never ran; a
+  sandbox that shares the runtime folder and sees host PIDs can do the same and reach a folder
+  outside it through the descriptor. The barriers are the 0700 folders and the same-uid check on
+  both ends, that is, the user's own account. A replacement between the recheck and the exec is still
+  possible, as in twin-fm.
+  **Twin is in use while the terminal opens and while the program runs** (up to `terminalConnectWait`
+  and for hours), so a caller of `programInTerminal` repeats in `recheck` every check it made at the key
+  press, folders passed by path included, and its result never acts on the pane as it is by then:
+  `programExitedMsg` only rereads (after a listing on its way: `whenListed`, `paneRereadMsg`), and
+  `sshLoginMsg` / `sftpConnectedMsg` move the pane only if it still shows what it did (`paneSpot`).
+- `terminal_child.go` — the trampoline, `terminalChild`: this program run by the emulator (the
+  header comment has the rules). It marks every descriptor close-on-exec, asks the session what to
+  run, refuses without a terminal (`errNoTTY`) and runs it as the terminal's foreground group (`lendTerminal`, `waitExitStops`,
+  `setForeground`, shared with `plugin_terminal.go`), never killing it; `terminalEnviron` is the
+  caller's environment with the variables of `terminalVar` from the trampoline's own. Tests
+  (`terminal_host_test.go`, `terminal_session_test.go`): the test binary is the emulator
+  (`fakeTerminal`), the trampoline and the program (`fakeHosted`), told apart by their first
+  argument; `hostedLab` is where they report.
 - `terminal_exec.go` — `flushingExec`, the `tea.ExecCommand` of `execProcess`: after the program
   exits it discards the terminal's unread input (`flushInput`, TCFLSH), so keys typed while a program
   ran never reach Twin's panes.
@@ -607,7 +645,8 @@ only `cmd/twin-fm/main.go` is elsewhere:
   constant `menuPauseScript` when pausing. `menuName` always puts `./` before a name; `menuEnv`
   (also the shell's and plugins') keeps only PATH's absolute entries (`absoluteEnv`: `absolutePATH`, `defaultPATH` when PATH is unset; also what `runWith` with a nil env and open.go's `startDetached` give a program) and drops `CDPATH`. `menuApplies` is the `when` and placeholder check; `runMenuEntry` takes the
   values from the pane and, with `confirm`, asks through an armed `confirmModal` (`keyGuard`);
-  `menuRunCmd` checks `dirID` and `unchanged` right before running through `runWith`.
+  `menuRunCmd` checks `dirID`, the other pane's when the command has `%D` (`menuContext.otherID`), and
+  `unchanged` right before running through `runWith`, and again as its `recheck`.
 - `modal_menu.go` — `menuModal`, the F2 list of the entries that apply, a `paneView`.
 - `plugin.go` — plugins (the header comment has the rules): `pluginEntry` is a `[[plugin]]` entry
   (`name`, `title`, `help`, `program` argv, `when` as the menu's through `checkWhen`, `timeout`
@@ -1084,7 +1123,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   mounts (`driveBusy` from `jobManager.activePaths`, by name or device, asked through `jobsOf`
   right before each program runs). `udisksArgv` is `udisksctl VERB
   --block-device=DEV --no-user-interaction`; polkit's refusal is a `*driveAuthError`
-  (`errDriveNotAuthorized`, `driveTerminalArgv` for runInTerminal). A mount point is taken from
+  (`errDriveNotAuthorized`, `driveRefusal`; its `recheck` is `checkDrive` on a new listing, before a session's terminal runs it). A mount point is taken from
   a new listing (`mountPointOf`), an unmount confirmed by one; `powerOff` unmounts the deepest
   first and stops at the first failure. Results: `drivesListedMsg` (`m.driveList`, numbered by `m.driveSeq`),
   `driveMountedMsg`, `driveUnmountedMsg`, `drivePoweredOffMsg`, which reload the panes on the
@@ -1104,7 +1143,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   listing shown gives the refusals as the picker's `note`. `m.driveDoing` (device → "mounting…")
   is what the picker started, cleared by the results (`driveFinished`); `m.driveDone` /
   `m.driveErr` say a listing is under way or failed. `offerDriveTerminal` turns polkit's
-  refusal (`driveTerminalArgv`) into a question to run udisksctl through `runInTerminal`, over the
+  refusal (`driveRefusal`) into a question to run udisksctl through `runInTerminal`, over the
   picker when it is on top, else `openBelow`; it runs with `runOptions.relist`, and
   `programExitedMsg.relist` reads the drives again. Enter on a host calls `m.connectHost(paneID, host)`, which
   connects the pane through `m.dialSFTP` (`modal_connect.go`; target `hostTarget(h)`, the remote home). `driveGlyphs` has the Unicode and ASCII marks.
@@ -1211,7 +1250,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[[plugin]]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[[plugin]]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]`, `[ssh]` and `[gui]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`); the `Plugins` field holds the `[[plugin]]` entries, checked by `checkPlugins` (`plugin.go`), whose actions `pluginActions` appends to `defaultActions()` before the keys. `config.actions()` applies the
   `[keymap]` preset (keymaps.go) and then its `[keys]` to `defaultActions()`, both through
   `applyKeys` (`renamedActions`, a `renamedAction{to, why}` per old name, maps an old `[keys]` name to its new action through `withRenamedActions` with a notice, or explains one with no replacement, `delete`; `renamedSettings` / `readRenamed` do the same for config settings, read from the same bytes, so a v1.x rename keeps old configs working): a named action gets exactly the listed keys, and other actions
@@ -1355,13 +1394,17 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   The seams go through `activeHost`, one `sessionHost` a process (`ErrSessionOpen`); `twin-fm`
   never sets it, so each seam falls through to what it did: `copyToClipboardCmd`, `cellSize()`,
   `programInTerminal` (what `runWith` and the ssh login call in place of `execProcess`) and
-  `pluginInTerminal` (in place of `execPlugin`). A session has no terminal, so those two refuse
-  with `errNeedsTerminal` and still run the callback that releases what the command held; once a
-  session ran in the process (`sessionsRan`) a late one never reaches `tea.Exec`.
+  `pluginInTerminal` (in place of `execPlugin`). With `SessionOptions.Terminal` the first runs the
+  program in the user's terminal emulator (`terminal_host.go`; `NewSession` refuses the option in a
+  program that did not call `ChildMain(TerminalRole)`); without it, and always for a terminal plugin
+  (`errPluginTerminal`), the program is refused (`errNeedsTerminal`). The callback that releases what
+  the command held runs either way; once a session ran in the process (`sessionsRan`) a late one
+  never reaches `tea.Exec`. In a session `setActions` disables `shell_split` and `edit_split`
+  (`windowActions`, actions.go). `logNoticeMsg` puts a line of the host side's in the log.
   `TestTeaCallsAllowlisted` fails on a bubbletea function used outside its allowlist and on a
   direct `execProcess(` / `execPlugin(` call, so a new `tea.` helper cannot go dead in the GUI
-  unnoticed. `ChildMain` is the re-exec role a program's `main` calls first (the Markdown
-  child); `KeyNames` and `BoundKeys` are for the host's key translation test.
+  unnoticed. `ChildMain(roles...)` is the re-exec roles a program's `main` calls first: the Markdown
+  child always, the trampoline only with `TerminalRole`, which `twin-fm` does not name; `KeyNames` and `BoundKeys` are for the host's key translation test.
 
 Outside `internal/twin`:
 
@@ -1476,8 +1519,9 @@ go test github.com/meirka8/twin/internal/...            # Twin's own tests on th
 ```
 
 The tests never open a window: `TestMain` (`helpers_test.go`) unsets `WAYLAND_DISPLAY`, `DISPLAY`
-and `GOGUI_WAYLAND` (and calls `twin.ChildMain` first, the test binary being a program built on
-`internal/twin`), and everything is drawn on `gui.NewTestWindow` and go-gui's `soft` backend, into
+and `GOGUI_WAYLAND` (and calls `twin.ChildMain(twin.TerminalRole)` first, the test binary being a
+program built on `internal/twin`, and sets `$TERMINAL` to `/bin/false`, so that no terminal
+emulator of the machine starts either), and everything is drawn on `gui.NewTestWindow` and go-gui's `soft` backend, into
 memory. Run them with the display variables unset all the same. They need a monospace font where
 go-glyph looks (the system's and the user's font folders, no fontconfig): DejaVu Sans Mono is what
 CI installs, and the tests that draw with the machine's fonts fail with `needsFont` without one.
@@ -1485,7 +1529,7 @@ They assert positions, sizes and pixels of rectangles, never a width a font meas
 `TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` save its pictures there. CI's `gui` job runs
 all of the above ("Commands").
 
-`gui/cmd/twin-gui/main.go` calls `twin.ChildMain()` and then `host.Main`. Everything else is
+`gui/cmd/twin-gui/main.go` calls `twin.ChildMain(twin.TerminalRole)` and then `host.Main`. Everything else is
 `gui/internal/host`:
 
 - `host.go` — the package's rules (the comment at the top) and its constants: the font (`fontFamily`
@@ -1645,8 +1689,8 @@ rectangle is the status line's start, not Twin's cursor; middle-click paste of t
 selection; configuration (font, size, colours, the desktop's light or dark setting, a font
 fallback list: Hebrew falls back to whatever face go-glyph finds first); pictures (Kitty
 placeholders are left blank, `Kitty` is false); dragging files out (the session's `DragPaths` is
-ready and the last press is kept in `pointer.press`, the window does not ask yet); programs that
-need a terminal (a session refuses them); packaging and the release build. Every pointer
+ready and the last press is kept in `pointer.press`, the window does not ask yet); terminal
+plugins (`errPluginTerminal`; other programs run in the user's terminal emulator); packaging and the release build. Every pointer
 move still costs a pass of go-gui's (a window with an `OnEvent` has no idle moves).
 
 ## Releasing

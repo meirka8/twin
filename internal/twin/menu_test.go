@@ -404,6 +404,35 @@ func TestMenuRefusesOtherSources(t *testing.T) {
 	}
 }
 
+// The folder of %D is still the one the other pane lists when the command runs, or nothing
+// does: it goes by its path, and "rm %D/x" must not reach a folder put in its place.
+func TestMenuOtherFolderReplaced(t *testing.T) {
+	calls := stubExec(t, nil)
+	base := t.TempDir()
+	mkdirs(t, base, "here", "other")
+	other := filepath.Join(base, "other")
+	m := newTestModel(t, filepath.Join(base, "here"), other)
+	m.cfg.Menu = []menuEntry{{Title: "D", Key: "x", Command: "rm %D/x"}, {Title: "no D", Key: "y", Command: "ls"}}
+	m = send(t, send(t, m, menuKey), key('x'))
+	if len(*calls) != 1 || len(m.errLog) != 0 {
+		t.Fatalf("ran %d, log %v", len(*calls), m.errLog)
+	}
+	m.rightPane.dirID = localID(other, true) // Listed, then replaced
+	if err := os.Rename(other, other+".old"); err != nil {
+		t.Fatal(err)
+	}
+	mkdirs(t, base, "other")
+	stale := m
+	m = send(t, send(t, m, menuKey), key('x'))
+	if len(*calls) != 1 || !logHas(m, "the other pane's folder "+other+" changed since it was listed") {
+		t.Errorf("ran %d, log %v", len(*calls), m.errLog)
+	}
+	m = send(t, send(t, stale, menuKey), key('y')) // One that does not name it is not held up
+	if len(*calls) != 2 || logHas(m, "Menu no D") {
+		t.Errorf("without %%D: ran %d, log %v", len(*calls), m.errLog)
+	}
+}
+
 func TestMenuKeys(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, "x", "a", "b")

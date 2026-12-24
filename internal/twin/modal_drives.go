@@ -443,12 +443,19 @@ func (m *model) mountedGo(paneID int, at string) tea.Cmd {
 // from a result: over the picker when it is on top (armed, so keys typed on do not answer
 // it), else under the dialogs open (openBelow).
 func (m *model) offerDriveTerminal(err error) tea.Cmd {
-	argv, ok := driveTerminalArgv(err)
-	if !ok || len(argv) < 2 {
+	auth := driveRefusal(err)
+	if auth == nil {
+		return nil
+	}
+	argv := auth.terminalArgv()
+	if len(argv) < 2 {
 		return nil
 	}
 	c := newConfirmModal(fmt.Sprintf("udisksctl %s needs authorisation: run it in the terminal to authorise?", argv[1]), func(m *model) tea.Cmd {
-		return func() tea.Msg { return runWith("udisksctl", argv, "/", noPane, "", runOptions{relist: true}) }
+		recheck := func() error { return auth.recheck(jobsOf(m.jobs)) }
+		return func() tea.Msg {
+			return runWith("udisksctl", argv, "/", noPane, "", runOptions{relist: true, recheck: recheck})
+		}
 	})
 	if n := len(m.modals); n > 0 {
 		if _, ok := m.modals[n-1].(drivesModal); ok {

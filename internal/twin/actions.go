@@ -150,7 +150,11 @@ const needsTargets = "selected files, or a file or folder under the cursor"
 
 // setActions gives m its actions, and the keymap that maps each of their keys to the action
 // it runs. The two are only ever set together, so they always agree.
+// In a Session's window the splits of a terminal multiplexer never run (windowActions).
 func (m *model) setActions(actions []action) {
+	if m.inWindow() {
+		actions = windowActions(actions)
+	}
 	m.actions = actions
 	m.keymap = make(map[string]action)
 	for _, a := range actions {
@@ -158,6 +162,23 @@ func (m *model) setActions(actions []action) {
 			m.keymap[k] = a
 		}
 	}
+}
+
+// inWindow reports whether this is Twin in a Session's window, in use while the programs it
+// runs in terminals run, rather than twin-fm, which waits for them.
+func (m *model) inWindow() bool { return m.onScreen.on }
+
+// windowActions is actions for a Session's window, which is a pane of no terminal
+// multiplexer, wherever the program was started from: the splits are disabled.
+func windowActions(actions []action) []action {
+	actions = slices.Clone(actions)
+	for i, a := range actions {
+		if a.name == "shell_split" || a.name == "edit_split" {
+			actions[i].enabled = func(*model) bool { return false }
+			actions[i].needs = "a terminal multiplexer (tmux or zellij) around Twin, which a window has not"
+		}
+	}
+	return actions
 }
 
 // keyOf returns the main key (the first) of the action called name, or "" if it has no

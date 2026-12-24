@@ -2,6 +2,9 @@ package host
 
 import (
 	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -192,4 +195,42 @@ func (l *live) click(col, row int, button gui.MouseButton, mods gui.Modifier) {
 	x, y := l.at(col, row)
 	l.send(gui.Event{Type: gui.EventMouseDown, MouseX: x, MouseY: y, MouseButton: button, Modifiers: mods})
 	l.send(gui.Event{Type: gui.EventMouseUp, MouseX: x, MouseY: y, MouseButton: button, Modifiers: mods})
+}
+
+// F4 runs the editor in the terminal emulator the config names, through this very program
+// run again by it (twin.TerminalRole), while the window goes on; the panes then show what
+// the editor made. The emulator is a script with no window: script(1) gives the program a
+// pseudo-terminal.
+func TestLiveEditorInTerminal(t *testing.T) {
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("needs script(1), of util-linux, for a terminal with no window")
+	}
+	isolate(t)
+	bin, err := os.MkdirTemp("", "tw") // A short path: Twin's socket goes below one
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	t.Setenv("XDG_RUNTIME_DIR", bin)
+	write := func(path, text string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(bin, "terminal"), "#!/bin/sh\n[ \"$1\" = -x ] && shift\nSHELL=/bin/sh exec script -qec \"$*\" /dev/null\n", 0o700)
+	write(filepath.Join(bin, "editor"), "#!/bin/sh\ncp \"$1\" edited.txt\n", 0o700)
+	write(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "twin", "config.toml"), "[gui]\nterminal = \""+filepath.Join(bin, "terminal")+" -x\"\n", 0o600)
+	t.Setenv("VISUAL", filepath.Join(bin, "editor"))
+	write("hello.txt", "hi", 0o600)
+	runLive(t, 900, 600, []step{
+		{name: "listed", when: func(l *live) bool { return l.inBoth("hello.txt") }, do: func(l *live) {
+			l.a.win.EventFn(&gui.Event{Type: gui.EventKeyDown, KeyCode: gui.KeyEnd})
+			l.a.win.EventFn(&gui.Event{Type: gui.EventKeyDown, KeyCode: gui.KeyF4})
+		}},
+		{name: "edited", when: func(l *live) bool { return l.inBoth("edited.txt") }},
+	})
 }

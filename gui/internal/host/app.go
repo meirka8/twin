@@ -262,6 +262,7 @@ func (a *app) init(w *gui.Window) {
 		Wake:      a.wake,
 		CellSize:  a.cellSize,
 		NerdFont:  drawsNerdFont(w.TextMeasurer()),
+		Terminal:  true, // main calls twin.ChildMain with twin.TerminalRole
 	}
 	a.mu.Lock()
 	if a.ending { // A signal came first

@@ -154,6 +154,21 @@ var (
 type driveAuthError struct {
 	argv   []string // What was run
 	detail string   // udisksctl's message
+	// What it was run for, so that a session checks it again before it runs in a terminal.
+	op  driveOp
+	dev string
+	id  driveIdentity
+}
+
+// recheck is checkDrive on a new listing, right before what was refused runs in a
+// terminal: /dev/sdX may be another disk by then. busy is what the jobs touch then.
+func (e *driveAuthError) recheck(busy func() driveBusy) error {
+	now, err := listDrives(context.Background())
+	if err != nil {
+		return err
+	}
+	_, err = checkDrive(e.op, e.dev, e.id, now, busy())
+	return err
 }
 
 func (e *driveAuthError) Error() string {
@@ -169,13 +184,14 @@ func (e *driveAuthError) terminalArgv() []string {
 	return slices.DeleteFunc(slices.Clone(e.argv), func(a string) bool { return a == "--no-user-interaction" })
 }
 
-// driveTerminalArgv is the argv to run in the terminal when err is polkit's refusal.
-func driveTerminalArgv(err error) ([]string, bool) {
+// driveRefusal is polkit's refusal in err, whose terminalArgv is what to run in the
+// terminal; nil if err holds none.
+func driveRefusal(err error) *driveAuthError {
 	var auth *driveAuthError
 	if errors.As(err, &auth) {
-		return auth.terminalArgv(), true
+		return auth
 	}
-	return nil, false
+	return nil
 }
 
 // driveIdentity is what tells a device from another one later given the same /dev path.
@@ -702,9 +718,10 @@ func udisksArgv(verb, dev string) []string {
 	return []string{"udisksctl", verb, "--block-device=" + dev, "--no-user-interaction"}
 }
 
-// runUdisks runs udisksctl verb on dev and returns its standard output. polkit's refusal is
+// runUdisks runs udisksctl for op on dev, checked to be id, and returns its standard output. polkit's refusal is
 // a *driveAuthError; udisksctl not installed is errNoUdisksctl.
-func runUdisks(ctx context.Context, verb, dev string) ([]byte, error) {
+func runUdisks(ctx context.Context, op driveOp, dev string, id driveIdentity) ([]byte, error) {
+	verb := [...]string{"mount", "unmount", "power-off"}[op]
 	ctx, cancel := context.WithTimeout(ctx, driveTimeout)
 	defer cancel()
 	argv := udisksArgv(verb, dev)
@@ -717,7 +734,7 @@ func runUdisks(ctx context.Context, verb, dev string) ([]byte, error) {
 	case ctx.Err() != nil:
 		return nil, fmt.Errorf("%s %s: udisksctl gave no answer in %v", verb, dev, driveTimeout)
 	case notAuthorized(stderr):
-		return nil, &driveAuthError{argv: argv, detail: udisksMessage(stderr)}
+		return nil, &driveAuthError{argv: argv, detail: udisksMessage(stderr), op: op, dev: dev, id: id}
 	case udisksMessage(stderr) != "":
 		if msg := udisksMessage(stderr); strings.Contains(msg, dev) {
 			return nil, errors.New(msg) // "Error unmounting /dev/sdb1: target is busy" says it all
@@ -849,7 +866,7 @@ func mountDrive(ctx context.Context, v driveInfo) (string, error) {
 	if t.volume.mounted() {
 		return t.volume.mounts[0], nil
 	}
-	out, err := runUdisks(ctx, "mount", v.path)
+	out, err := runUdisks(ctx, driveMountOp, v.path, v.id)
 	if err != nil {
 		return "", err
 	}
@@ -914,7 +931,7 @@ func unmountListed(ctx context.Context, now driveListing, dev string, id driveId
 	if err != nil {
 		return nil, err
 	}
-	if _, err := runUdisks(ctx, "unmount", dev); err != nil {
+	if _, err := runUdisks(ctx, driveUnmountOp, dev, id); err != nil {
 		return nil, err
 	}
 	return t.volume.mounts, confirmUnmounted(ctx, dev)
@@ -936,7 +953,7 @@ func confirmUnmounted(ctx context.Context, dev string) error {
 // when lsblk lists a filesystem there (no root needed); else, without udisksctl, or when
 // polkit refuses (a mount fstab lets users unmount), with umount as before. Either way not
 // while a job works on it. When umount fails after polkit refused, the error holds both,
-// so driveTerminalArgv still finds udisksctl's argv.
+// so driveRefusal still finds udisksctl's argv.
 func unmountDriveCmd(dir string, jm *jobManager) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
@@ -1061,7 +1078,7 @@ func powerOff(ctx context.Context, dev string, id driveIdentity, busy func() dri
 	if p, ok := busy().on(was, now.mountDev); ok {
 		return unmounted, fmt.Errorf("power off %s: a job is working on %s; wait for it or cancel it", dev, p)
 	}
-	if _, err := runUdisks(ctx, "power-off", dev); err != nil {
+	if _, err := runUdisks(ctx, drivePowerOffOp, dev, id); err != nil {
 		return unmounted, err
 	}
 	return unmounted, nil

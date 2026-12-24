@@ -34,8 +34,11 @@ import (
 //   - What twin-fm gets from the terminal goes through a sessionHost, taken by the command
 //     when Update builds it where it can be (copyToClipboardCmd, cellSizeCmd), else when it
 //     runs (programInTerminal, pluginInTerminal, which run inside commands). A session
-//     always refuses programs that need a terminal (errNeedsTerminal), and so never reaches
-//     tea.Exec or flushInput's /dev/tty; terminal is a seam for the tests only. Once Close
+//     runs a program that needs a terminal in a terminal emulator (terminal_host.go) when
+//     its host says it can (Terminal), and refuses it otherwise (errNeedsTerminal); it
+//     never reaches tea.Exec or flushInput's /dev/tty. terminal is a seam for the tests
+//     only. A program in a terminal emulator outlives the session: Close lets go of it and
+//     never ends it. Once Close
 //     starts, the host is closed: a command still running starts no call of its functions
 //     once Close has returned, but for one already past the check (closed is looked at,
 //     then the function called: no lock, which a blocking callback could hold Close on),
@@ -81,6 +84,11 @@ type SessionOptions struct {
 	NerdFont bool
 	LSColors string
 	Kitty    bool
+	// Terminal: programs that need a terminal (the editor, the shell, a command, ssh asking
+	// for a password) run in the user's terminal emulator, which is told to run this very
+	// program again. So its main must call ChildMain(TerminalRole) first, and NewSession
+	// refuses the option without. False refuses such programs.
+	Terminal bool
 }
 
 // Frame is a frame Twin rendered: Text is lines of ANSI-styled text (SGR sequences, and
@@ -112,6 +120,14 @@ var errLoopStuck = errors.New("the session's loop did not end in time (is Wake o
 // frameEvery bounds how long a stream of messages with no break goes without a frame.
 const frameEvery = 16 * time.Millisecond
 
+// errPluginTerminal is what a terminal plugin gets in a session that has a terminal for
+// other programs: its request and reply do not go through one yet.
+var errPluginTerminal = errors.New("a plugin that needs the terminal does not run from a window yet; run it from twin-fm")
+
+// errNoTerminalRole is NewSession's error for Terminal in a program that would not know
+// what to do when a terminal ran it.
+var errNoTerminalRole = errors.New("twin: SessionOptions.Terminal needs a main that calls ChildMain(TerminalRole) first")
+
 // sessionHost is the seams of a Session (see the rules): copyToClipboardCmd
 // (commands.go), cellSizeCmd (preview_kitty.go), programInTerminal (edit.go) and
 // pluginInTerminal (plugin_terminal.go) ask it.
@@ -119,8 +135,9 @@ type sessionHost struct {
 	clipboard func(string) error
 	cellSize  func() (int, int)
 	terminal  func(tea.ExecCommand) error
-	closed    atomic.Bool // Close has started: no function of the host is called any more
-	stuck     atomic.Bool // Close left something running: the host stays taken
+	emulator  *terminalHost // Runs programs in terminal emulators; nil without Terminal
+	closed    atomic.Bool   // Close has started: no function of the host is called any more
+	stuck     atomic.Bool   // Close left something running: the host stays taken
 }
 
 // activeHost is the open Session's host, nil without one (twin-fm, and most tests).
@@ -131,19 +148,27 @@ var (
 	sessionsRan atomic.Bool
 )
 
-// exec is tea.Exec for a session: the program is refused (the tests' terminal aside), and
-// fn reports it and releases what the program was given (the folder it was to start in, a
-// plugin's descriptors). h is nil for a command that runs after its session closed.
+// exec is tea.Exec for a session: the program runs in a terminal emulator and exec's
+// command waits for its end (terminal_host.go), or it is refused (without Terminal, and a
+// terminal plugin always; the tests' terminal aside). Either way fn reports it and releases
+// what the program was given (the folder it was to start in, a plugin's descriptors). h is
+// nil for a command that runs after its session closed.
 func (h *sessionHost) exec(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd {
 	return func() tea.Msg {
 		var err error
 		switch {
 		case h == nil || h.closed.Load():
-			err = ErrSessionEnded
+			err = &notStartedError{ErrSessionEnded}
 		case h.terminal != nil:
 			err = h.terminal(c)
+		case h.emulator != nil:
+			if x, ok := c.(*flushingExec); ok {
+				err = h.emulator.run(x.Cmd, x.hosted)
+			} else {
+				err = &notStartedError{errPluginTerminal}
+			}
 		default:
-			err = errNeedsTerminal
+			err = &notStartedError{errNeedsTerminal}
 		}
 		if fn == nil {
 			return nil
@@ -244,6 +269,9 @@ func NewSession(opts SessionOptions) (*Session, error) {
 	if err := hostFree(); err != nil { // Before the config and the state are read
 		return nil, err
 	}
+	if opts.Terminal && !terminalRole.Load() {
+		return nil, errNoTerminalRole
+	}
 	m, err := loadModel(terminalEnv{nerdFont: opts.NerdFont, lsColors: opts.LSColors, kitty: opts.Kitty})
 	if err != nil {
 		return nil, fmt.Errorf("twin: the working directory: %w", err)
@@ -272,6 +300,17 @@ func startSession(m model, opts SessionOptions) (*Session, error) {
 // (see the rules).
 func startSessionWith(m model, opts SessionOptions, terminal func(tea.ExecCommand) error) (*Session, error) {
 	h := &sessionHost{clipboard: opts.Clipboard, cellSize: opts.CellSize, terminal: terminal}
+	m.onScreen.on = true
+	m.setActions(m.actions) // Those of a window
+	s := &Session{now: time.Now, opts: opts, host: h, first: m, last: m, final: m, done: make(chan struct{}), over: make(chan struct{})}
+	s.cond = sync.NewCond(&s.mu)
+	s.frame.Store(&Frame{})
+	if opts.Terminal {
+		h.emulator = newTerminalHost(func(text string) { s.enqueue(logNoticeMsg{text: text}) })
+		h.emulator.setConfig(m.cfg.GUI)
+	}
+	s.queue = []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.TrueColor}}
+	// From here on any command may find h: it is whole.
 	if !activeHost.CompareAndSwap(nil, h) {
 		if err := hostFree(); err != nil {
 			return nil, err
@@ -279,11 +318,6 @@ func startSessionWith(m model, opts SessionOptions, terminal func(tea.ExecComman
 		return nil, ErrSessionOpen // Freed meanwhile by a Close: the other session was open
 	}
 	sessionsRan.Store(true)
-	m.onScreen.on = true
-	s := &Session{now: time.Now, opts: opts, host: h, first: m, last: m, final: m, done: make(chan struct{}), over: make(chan struct{})}
-	s.cond = sync.NewCond(&s.mu)
-	s.frame.Store(&Frame{})
-	s.queue = []tea.Msg{tea.ColorProfileMsg{Profile: colorprofile.TrueColor}}
 	s.start(m.initCmd(nil))
 	go s.loop(m)
 	return s, nil
@@ -453,6 +487,11 @@ func (s *Session) close(timeout time.Duration) error {
 	s.cond.Broadcast()
 	s.mu.Unlock()
 	jobsStopped := s.first.jobs.stop(0) // Cancels every job now; endRun waits for them below
+	if t := s.host.emulator; t != nil {
+		// The programs run on in their terminals; Twin's end of each is let go of.
+		t.halt()
+		defer t.cleanUp()
+	}
 	if !s.loopEnded(max(time.Until(deadline), minLoopWait)) {
 		s.host.stuck.Store(true) // wake and Graphics do nothing from now on
 		if s.first.sftp != nil {
@@ -666,6 +705,15 @@ func (msg unknownTeaMsg) apply(m *model) tea.Cmd {
 	return m.reportError(fmt.Errorf("twin: %s is a terminal's message, which this window does not handle", msg.name))
 }
 
+// logNoticeMsg puts a line in the error log with no toast: something the session's host
+// side noticed outside Update.
+type logNoticeMsg struct{ text string }
+
+func (msg logNoticeMsg) apply(m *model) tea.Cmd {
+	m.logNotice(msg.text)
+	return nil
+}
+
 // next waits for the next message, false once Close asks the loop to end.
 func (s *Session) next() (tea.Msg, bool) {
 	s.mu.Lock()
@@ -747,6 +795,9 @@ func (s *Session) step(m *model, rendered *time.Time) (more bool) {
 	*m = next.(model)
 	m.onScreen.stamp = clickStamp{}
 	s.last, s.final = *m, *m
+	if t := s.host.emulator; t != nil {
+		t.setConfig(m.cfg.GUI) // Before cmd, which may run a program
+	}
 	s.start(cmd)
 	if !s.queued() || time.Since(*rendered) >= frameEvery {
 		s.publish(*m)

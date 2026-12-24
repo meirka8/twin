@@ -17,6 +17,8 @@ import (
 type flushingExec struct {
 	*exec.Cmd
 	in io.Reader // Twin's terminal input, given by SetStdin
+	// hosted is programInTerminal's, for a session: Run uses none of it.
+	hosted hostedHooks
 }
 
 func (c *flushingExec) SetStdin(r io.Reader) {

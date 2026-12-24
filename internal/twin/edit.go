@@ -33,12 +33,24 @@ var execProcess = func(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
 }
 
 // programInTerminal is execProcess, except in a process where a Session (session.go) ran,
-// which refuses the program: every program Twin runs in its terminal goes through here.
-func programInTerminal(c *exec.Cmd, fn tea.ExecCallback) tea.Cmd {
+// which runs the program in a terminal emulator (terminal_host.go) or refuses it: every
+// program Twin runs in its terminal goes through here. hosted is for a session only.
+func programInTerminal(c *exec.Cmd, hosted hostedHooks, fn tea.ExecCallback) tea.Cmd {
 	if h, ok := inSession(); ok {
-		return h.exec(&flushingExec{Cmd: c}, fn)
+		return h.exec(&flushingExec{Cmd: c, hosted: hosted}, fn)
 	}
 	return execProcess(c, fn)
+}
+
+// hostedHooks are what a command does around a program that runs in a terminal emulator,
+// which takes a while to open and leaves Twin in use. In twin-fm the program starts at once
+// with Twin suspended, and neither is called. Each may be nil.
+type hostedHooks struct {
+	// recheck looks again at what the command checked, right before the program is handed
+	// over; its error refuses it.
+	recheck func() error
+	// sent lets go of what the program was given, once it has it.
+	sent func()
 }
 
 // noPane is the paneID of a program run for no pane in particular.
@@ -160,9 +172,8 @@ type programExitedMsg struct {
 
 func (msg programExitedMsg) apply(m *model) tea.Cmd {
 	m.resendImages() // The program may have cleared them
-	var exit *exec.ExitError
 	cmds := []tea.Cmd{}
-	if msg.shown && errors.As(msg.err, &exit) {
+	if msg.shown && isExitStatus(msg.err) {
 		m.logNotice(msg.err.Error())
 	} else {
 		cmds = append(cmds, m.reportError(msg.err))
@@ -179,10 +190,47 @@ func (msg programExitedMsg) apply(m *model) tea.Cmd {
 			if p.id == msg.paneID {
 				focus = msg.focus
 			}
+			if m.inWindow() && p.pending != 0 {
+				// The user is on the way to another folder, perhaps: a refresh would call
+				// the pane back.
+				cmds = append(cmds, m.whenListed(paneRereadMsg{paneID: p.id}))
+				continue
+			}
 			cmds = append(cmds, p.refreshCmd(focus))
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+// paneRereadMsg rereads the pane paneID, if it is shown, once no listing is on its way to
+// it: a program that ended while the user was moving it.
+type paneRereadMsg struct{ paneID int }
+
+func (msg paneRereadMsg) apply(m *model) tea.Cmd {
+	p := m.shownPane(msg.paneID)
+	switch {
+	case p == nil:
+		return nil // A hidden tab is read again when it is shown
+	case p.pending != 0:
+		return m.whenListed(msg)
+	}
+	return p.refreshCmd("")
+}
+
+// notStartedError is why a session did not hand a program over to a terminal at all: the
+// callers of programInTerminal then say it is not the program's failure, and read nothing
+// again.
+type notStartedError struct{ err error }
+
+func (e *notStartedError) Error() string { return e.err.Error() }
+func (e *notStartedError) Unwrap() error { return e.err }
+
+// isExitStatus reports whether err is how a program that ran ended: in Twin's terminal, or
+// in a terminal emulator (terminal_host.go).
+func isExitStatus(err error) bool {
+	var exit *exec.ExitError
+	var hosted *hostedExitError
+	return errors.As(err, &exit) || errors.As(err, &hosted)
 }
 
 // runInTerminal runs argv in directory dir in Twin's terminal, Twin suspended meanwhile,
@@ -211,6 +259,9 @@ type runOptions struct {
 	// relist reads the drives again when Twin is back: the program was udisksctl, run in
 	// the terminal for polkit to ask (offerDriveTerminal).
 	relist bool
+	// recheck looks again at the files the program is given, in a session only (see
+	// hostedHooks).
+	recheck func() error
 }
 
 // runWith is runInTerminal with opts.
@@ -235,15 +286,28 @@ func runWith(what string, argv []string, dir string, paneID int, focus string, o
 		closeDir(opts.dirFile)
 		return programExitedMsg{err: fmt.Errorf("%s: %w", what, c.Err), paneID: paneID, relist: opts.relist}
 	}
-	return programInTerminal(c, func(err error) tea.Msg {
+	if _, window := inSession(); window {
+		// Twin was in use while the program ran: the cursor stays where the user has it now.
+		focus = ""
+	}
+	// The folder held open all the while would keep its drive from being unmounted.
+	hosted := hostedHooks{recheck: opts.recheck, sent: func() { closeDir(opts.dirFile) }}
+	return programInTerminal(c, hosted, func(err error) tea.Msg {
 		closeDir(opts.dirFile) // The program has run: the folder is not needed any more
+		var refused *notStartedError
+		ran, note := true, opts.note
+		if errors.As(err, &refused) {
+			ran, note = false, ""
+		}
 		switch {
 		case errors.Is(err, syscall.E2BIG) && opts.tooBig != "":
 			err = fmt.Errorf("%s: %s (%w)", what, opts.tooBig, err)
+		case !ran:
+			err = fmt.Errorf("%s: %w", what, err)
 		case err != nil:
 			err = fmt.Errorf("%s: %s: %w", what, argv[0], err)
 		}
-		return programExitedMsg{err: err, ran: true, paneID: paneID, focus: focus, shown: opts.shown, note: opts.note, relist: opts.relist}
+		return programExitedMsg{err: err, ran: ran, paneID: paneID, focus: focus, shown: opts.shown, note: note, relist: opts.relist}
 	})()
 }
 
@@ -279,20 +343,26 @@ func editFileCmd(paneID int, src Source, f file, split splitPlan) tea.Cmd {
 		if s, ok := src.(*searchSource); ok {
 			check = s.checkResult
 		}
-		if err := check(f); err != nil {
-			return programExitedMsg{err: fmt.Errorf("%s: %w", editAction, err)}
-		}
 		if err := checkAbsolute(editAction, path); err != nil {
 			return programExitedMsg{err: err}
 		}
-		// Checked before Twin steps aside: an editor would hang on a FIFO, or read a device
-		// for ever.
-		info, err := os.Stat(path)
-		if err != nil {
-			return programExitedMsg{err: fmt.Errorf("%s: %w", editAction, err)}
+		recheck := func() error {
+			if err := check(f); err != nil {
+				return err
+			}
+			// Checked before Twin steps aside: an editor would hang on a FIFO, or read a device
+			// for ever.
+			info, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%s is not a regular file", filepath.Base(path))
+			}
+			return nil
 		}
-		if !info.Mode().IsRegular() {
-			return programExitedMsg{err: fmt.Errorf("%s: %s is not a regular file", editAction, filepath.Base(path))}
+		if err := recheck(); err != nil {
+			return programExitedMsg{err: fmt.Errorf("%s: %w", editAction, err)}
 		}
 		argv, err := editorCommand()
 		if err != nil {
@@ -303,7 +373,7 @@ func editFileCmd(paneID int, src Source, f file, split splitPlan) tea.Cmd {
 		if msg, ok := split.start(editAction, what, argv, filepath.Dir(path), ""); ok {
 			return msg
 		}
-		return runInTerminal(what, argv, filepath.Dir(path), paneID, path)
+		return runWith(what, argv, filepath.Dir(path), paneID, path, runOptions{recheck: recheck})
 	}
 }
 

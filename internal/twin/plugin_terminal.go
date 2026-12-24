@@ -130,23 +130,10 @@ func (x *pluginExec) runProgram() error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = x.in, x.out, x.err
 	cmd.WaitDelay = pluginWaitDelay
 	attr := &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	tty, foreground := foregroundTTY(x.in)
-	if foreground {
-		// The child makes its group the foreground before the descriptors are moved into
-		// place: Ctty is the terminal's descriptor as Twin has it, not the child's fd 0.
-		attr.Foreground, attr.Ctty = true, tty
-	}
 	cmd.SysProcAttr = attr
 	// Twin's group takes the terminal back however the run ends, a failed exec included:
 	// the child gave the terminal to its group before exec, which then failed.
-	back := false
-	giveBack := func() error {
-		if !foreground || back {
-			return nil
-		}
-		back = true
-		return takeTerminal(tty)
-	}
+	giveBack, _ := lendTerminal(attr, x.in)
 	defer func() { _ = giveBack() }()
 
 	// The group is killed by its id, the leader's pid: only while the leader is not reaped
@@ -246,7 +233,7 @@ func (x *pluginExec) done(err error) tea.Msg {
 // waitExitStopped waits for the process pid, a child, to exit, without reaping it, as
 // waitExit does; each time it stops it is continued, and past pluginStopsMax stops, or once
 // overflow is closed, kill is called. It returns how many times it stopped.
-func waitExitStopped(pid int, overflow chan struct{}, kill func()) (stops int) {
+func waitExitStopped(pid int, overflow chan struct{}, kill func()) int {
 	exited := make(chan struct{})
 	go func() { // Kills it when it writes too much: the wait below goes on to its exit
 		select {
@@ -256,6 +243,17 @@ func waitExitStopped(pid int, overflow chan struct{}, kill func()) (stops int) {
 		}
 	}()
 	defer close(exited)
+	return waitExitStops(pid, func(stops int) {
+		if stops > pluginStopsMax {
+			kill()
+		}
+	})
+}
+
+// waitExitStops waits for the process pid, a child that leads its process group, to exit,
+// without reaping it; each time it stops, stopped is told how many times it has, and its
+// group is continued, since nothing else would. It returns how many times it stopped.
+func waitExitStops(pid int, stopped func(stops int)) (stops int) {
 	for {
 		var info unix.Siginfo
 		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WSTOPPED|unix.WNOWAIT, nil)
@@ -268,11 +266,31 @@ func waitExitStopped(pid int, overflow chan struct{}, kill func()) (stops int) {
 		// Stopped: take the stop (a stop is not reaped), then continue it.
 		_ = ignoringEINTR(func() error { return unix.Waitid(unix.P_PID, pid, &info, unix.WSTOPPED|unix.WNOHANG, nil) })
 		stops++
-		if stops > pluginStopsMax {
-			kill()
-		}
+		stopped(stops)
 		_ = syscall.Kill(-pid, syscall.SIGCONT)
 	}
+}
+
+// lendTerminal makes attr start its child in a process group of its own that is the
+// foreground group of the terminal r, if r is Twin's terminal and Twin is in the
+// foreground (foregroundTTY; lent says so). giveBack makes Twin's group the foreground
+// again, once; it does nothing when the terminal was not lent.
+func lendTerminal(attr *syscall.SysProcAttr, r io.Reader) (giveBack func() error, lent bool) {
+	tty, foreground := foregroundTTY(r)
+	if !foreground {
+		return func() error { return nil }, false
+	}
+	// The child makes its group the foreground before the descriptors are moved into place:
+	// Ctty is the terminal's descriptor as Twin has it, not the child's fd 0.
+	attr.Setpgid, attr.Foreground, attr.Ctty = true, true, tty
+	back := false
+	return func() error {
+		if back {
+			return nil
+		}
+		back = true
+		return takeTerminal(tty)
+	}, true
 }
 
 // foregroundTTY is the terminal r is, when it is Twin's controlling terminal and Twin's
@@ -287,11 +305,14 @@ func foregroundTTY(r io.Reader) (fd int, ok bool) {
 	return fd, err == nil && pgrp == unix.Getpgrp()
 }
 
-// takeTerminal makes Twin's process group the foreground group of the terminal fd. Twin is
+// takeTerminal makes Twin's process group the foreground group of the terminal fd.
+func takeTerminal(fd int) error { return setForeground(fd, unix.Getpgrp()) }
+
+// setForeground makes pgrp the foreground group of the terminal fd. Twin is
 // in the background then, and tcsetpgrp from the background raises SIGTTOU, which would
 // stop Twin: it is blocked on this thread for the call (the kernel lets a caller that
 // blocks it through), never ignored process-wide.
-func takeTerminal(fd int) error {
+func setForeground(fd, pgrp int) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var set, old unix.Sigset_t
@@ -302,7 +323,7 @@ func takeTerminal(fd int) error {
 		return err
 	}
 	defer func() { _ = unix.PthreadSigmask(unix.SIG_SETMASK, &old, nil) }()
-	return ignoringEINTR(func() error { return unix.IoctlSetPointerInt(fd, unix.TIOCSPGRP, unix.Getpgrp()) })
+	return ignoringEINTR(func() error { return unix.IoctlSetPointerInt(fd, unix.TIOCSPGRP, pgrp) })
 }
 
 // requestFile is a file holding body, at its start, that the plugin can read but not
