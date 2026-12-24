@@ -22,6 +22,7 @@ twin-fm.1.gz
 
 # nix build output
 result
+result-gui
 
 # Test binary, built with `go test -c`
 *.test

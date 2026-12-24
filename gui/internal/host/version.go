@@ -4,7 +4,7 @@ import "runtime/debug"
 
 // version is the release's version, set by the linker
 // (-X github.com/meirka8/twin/gui/internal/host.version=v1.2.3); empty in any other build.
-// Packaging sets it in a later step.
+// .goreleaser.yaml and flake.nix set it.
 var version string
 
 // versionLine is what --version prints: "twin-gui" and the version set by the linker, else

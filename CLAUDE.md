@@ -1718,17 +1718,25 @@ between get patch tags. Only the user tags and pushes.
    publishes the GitHub release, with notes from the merged PRs. The same run builds the `twin-fm` deb and rpm packages (`nfpms`; programs Twin can use are
    recommends, never depends; `checksums.txt` covers them). Only the release job has
    `contents: write`.
-5. Check the release page (archives, `.deb`, `.rpm`, checksums), then download an archive and run `twin-fm --version`: it prints
-   `twin-fm vX.Y.Z`. A build without the linker flag (`go build ./cmd/twin-fm`) falls back to
+   It also ships `twin-gui` (built in `gui/` with `-tags prod`, version flag
+   `-X github.com/meirka8/twin/gui/internal/host.version=...`) for the same two architectures, in an
+   archive, deb and rpm of its own (`twin-gui`, with `packaging/twin-gui.desktop`), so twin-fm's
+   carry no window libraries. The binary is dynamic (glibc) though built without cgo, and opens its
+   libraries at run time: the packages' dependencies are written by hand in `.goreleaser.yaml`, so
+   read go-gui's `Dlopen` calls again when its version changes.
+5. Check the release page (archives, `.deb`, `.rpm`, checksums, of both programs), then download an archive and run `twin-fm --version`: it prints
+   `twin-fm vX.Y.Z` (`twin-gui --version`: `twin-gui vX.Y.Z`). A build without the linker flag (`go build ./cmd/twin-fm`) falls back to
    `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `internal/twin/main.go`). The flag is `-X github.com/meirka8/twin/internal/twin.version=...`, set in `.goreleaser.yaml`, which builds `./cmd/twin-fm`.
 
 To try the build without publishing: `goreleaser check` and `goreleaser release --snapshot
 --clean` (or `go run github.com/goreleaser/goreleaser/v2@v2.20.6 ...`), then delete `dist/`.
-The `packages` job of `ci.yml` builds the same snapshot on every push and lists the `.deb` and
-`.rpm` contents; by hand, `dpkg-deb -I/-c dist/*.deb` and `rpm -qlp dist/*.rpm`. The Nix flake
-(`flake.nix`, package `twin-fm`) is built by the `nix` job of `ci.yml`; when `go.mod` or `go.sum`
-changes, that job fails with the new `vendorHash` ("got: sha256-..."), which goes into `flake.nix`.
-Its version is the commit, not the tag.
+The `packages` job of `ci.yml` builds the same snapshot on every push, lists the archive, `.deb` and
+`.rpm` contents, and fails if twin-fm's hold `twin-gui` or twin-gui's lack the binary, desktop file or
+licence; by hand, `dpkg-deb -I/-c dist/*.deb` and `rpm -qlp dist/*.rpm`. The Nix flake
+(`flake.nix`, packages `twin-fm` and `twin-gui`) is built by the `nix` job of `ci.yml`; when `go.mod`
+or `go.sum` changes (for `twin-gui`, `gui/go.mod` or `gui/go.sum`), that job fails with the new
+`vendorHash` ("got: sha256-..."), which goes into `flake.nix`. `twin-gui`'s is still `lib.fakeHash`:
+the job fails until the first run's hash is pasted. Its version is the commit, not the tag.
 
 A tag that failed can be deleted (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`),
 the problem fixed on `main` and the tag made again; never move a tag that has a published

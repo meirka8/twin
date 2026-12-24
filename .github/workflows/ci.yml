@@ -146,8 +146,8 @@ jobs:
         run: go test -count=1 github.com/meirka8/twin/internal/...
 
   packages:
-    # The deb and rpm of .goreleaser.yaml: built as a snapshot, so a mistake in nfpms fails here
-    # and not on the tag. Nothing is published.
+    # The archives, deb and rpm of .goreleaser.yaml: built as a snapshot, so a mistake there fails
+    # here and not on the tag. Nothing is published.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
@@ -157,25 +157,70 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # goreleaser builds both modules
+          cache-dependency-path: |
+            go.sum
+            gui/go.sum
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
           version: v2.20.6
           args: release --snapshot --clean
-      - name: List the packages
+      - name: Check the twin-fm archives and packages
         run: |
-          for deb in dist/*_amd64.deb dist/*_arm64.deb; do
+          for tgz in dist/twin-fm_*_linux_amd64.tar.gz dist/twin-fm_*_linux_arm64.tar.gz; do
+            tar tzf "$tgz" | tee "$RUNNER_TEMP/list"
+            grep -qx twin-fm "$RUNNER_TEMP/list" || { echo "::error::$tgz lacks twin-fm"; exit 1; }
+            if grep -q twin-gui "$RUNNER_TEMP/list"; then echo "::error::$tgz contains twin-gui"; exit 1; fi
+          done
+          for deb in dist/twin-fm_*_amd64.deb dist/twin-fm_*_arm64.deb; do
             dpkg-deb -I "$deb"
-            dpkg-deb -c "$deb" | tee "$RUNNER_TEMP/deb.list"
+            dpkg-deb -c "$deb" | tee "$RUNNER_TEMP/list"
             for path in ./usr/bin/twin-fm ./usr/share/doc/twin-fm/copyright ./usr/share/doc/twin-fm/README.md ./usr/share/doc/twin-fm/DOCUMENTATION.md; do
-              grep -q " $path\$" "$RUNNER_TEMP/deb.list" || { echo "::error::$deb lacks $path"; exit 1; }
+              grep -q " $path\$" "$RUNNER_TEMP/list" || { echo "::error::$deb lacks $path"; exit 1; }
+            done
+            if grep -q twin-gui "$RUNNER_TEMP/list"; then echo "::error::$deb contains twin-gui"; exit 1; fi
+          done
+          for rpm in dist/twin-fm_*_amd64.rpm dist/twin-fm_*_arm64.rpm; do
+            rpm -qlp "$rpm" | tee "$RUNNER_TEMP/list"
+            for path in /usr/bin/twin-fm /usr/share/licenses/twin-fm/LICENSE; do
+              grep -qx "$path" "$RUNNER_TEMP/list" || { echo "::error::$rpm lacks $path"; exit 1; }
+            done
+            if grep -q twin-gui "$RUNNER_TEMP/list"; then echo "::error::$rpm contains twin-gui"; exit 1; fi
+          done
+      - name: Check the twin-gui archives and packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
+          desktop-file-validate packaging/twin-gui.desktop
+          for tgz in dist/twin-gui_*_linux_amd64.tar.gz dist/twin-gui_*_linux_arm64.tar.gz; do
+            tar tzf "$tgz" | tee "$RUNNER_TEMP/list"
+            for path in twin-gui twin-gui.desktop LICENSE; do
+              grep -qx "$path" "$RUNNER_TEMP/list" || { echo "::error::$tgz lacks $path"; exit 1; }
             done
           done
-          for rpm in dist/*.rpm; do
-            rpm -qlp "$rpm" | tee "$RUNNER_TEMP/rpm.list"
-            grep -qx /usr/share/licenses/twin-fm/LICENSE "$RUNNER_TEMP/rpm.list" || { echo "::error::$rpm lacks the license"; exit 1; }
+          for deb in dist/twin-gui_*_amd64.deb dist/twin-gui_*_arm64.deb; do
+            dpkg-deb -I "$deb"
+            dpkg-deb -c "$deb" | tee "$RUNNER_TEMP/list"
+            for path in ./usr/bin/twin-gui ./usr/share/applications/twin-gui.desktop ./usr/share/doc/twin-gui/copyright; do
+              grep -q " $path\$" "$RUNNER_TEMP/list" || { echo "::error::$deb lacks $path"; exit 1; }
+            done
+          done
+          for rpm in dist/twin-gui_*_amd64.rpm dist/twin-gui_*_arm64.rpm; do
+            rpm -qlp "$rpm" | tee "$RUNNER_TEMP/list"
+            for path in /usr/bin/twin-gui /usr/share/applications/twin-gui.desktop /usr/share/licenses/twin-gui/LICENSE; do
+              grep -qx "$path" "$RUNNER_TEMP/list" || { echo "::error::$rpm lacks $path"; exit 1; }
+            done
+            rpm -qp --requires --recommends "$rpm"
           done
           grep -c -E '\.(deb|rpm)$' dist/checksums.txt
+      - name: The amd64 twin-gui was built with the prod tag and knows its version
+        run: |
+          mkdir "$RUNNER_TEMP/gui"
+          tar xzf dist/twin-gui_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/gui" twin-gui
+          go version -m "$RUNNER_TEMP/gui/twin-gui" | grep -- '-tags=prod'
+          # --version exits before any window: the runner has no display
+          "$RUNNER_TEMP/gui/twin-gui" --version | grep '^twin-gui v'
 
   nix:
     # The flake builds in the Nix sandbox. If go.mod or go.sum changed, vendorHash in flake.nix is
@@ -185,7 +230,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
-      - name: nix build
+      - name: nix build twin-fm
         run: nix build --print-build-logs --no-update-lock-file
       - name: The command runs
         run: ./result/bin/twin-fm --version
+      - name: nix build twin-gui
+        run: nix build .#twin-gui --print-build-logs --no-update-lock-file --out-link result-gui
+      - name: twin-gui runs
+        run: ./result-gui/bin/twin-gui --version # Exits before any window

@@ -48,6 +48,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            gui/go.sum
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser

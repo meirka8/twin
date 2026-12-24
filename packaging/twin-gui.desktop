@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Twin
+GenericName=File Manager
+Comment=Two-pane file manager
+Exec=twin-gui
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=files;folders;manager;commander;
