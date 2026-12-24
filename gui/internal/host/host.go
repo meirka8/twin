@@ -30,6 +30,9 @@
 //   - A cell is a whole number of device pixels (metrics.go), and every rectangle and
 //     glyph is placed at column × cell width, row × cell height: the font's advances never
 //     lay anything out (render.go).
+//   - A picture is drawn at the window's own pixels over the cells that name it: Twin
+//     draws it as it does in kitty, as placeholder cells, and sends its pixels through the
+//     session's Graphics (pictures.go, render.go).
 //   - No window is opened in a test: tests use gui.NewTestWindow and the soft backend,
 //     and TestMain unsets the display variables.
 //   - The program is built with -tags prod (cmd/twin-gui): without the tag go-gui keeps
@@ -67,6 +70,12 @@ const (
 	canvasID = "cells"
 
 	windowTitle = "Twin"
+	// appID names the application to the desktop: the name of its desktop entry
+	// (twin-gui.desktop) without the suffix, so that a dock or a task bar shows the
+	// window under the entry's icon and name. go-gui's WindowCfg.WMClass is, on Wayland,
+	// xdg_toplevel's app_id (and libdecor's, where it draws the frame), and on X11
+	// WM_CLASS, instance and class alike.
+	appID = "twin-gui"
 )
 
 // defaultFG and defaultBG are the window's own colours, what a cell's Default means. Twin

@@ -130,6 +130,12 @@ type terminalEnv struct {
 	// kitty: the terminal draws pictures through the Kitty graphics protocol with Unicode
 	// placeholders (kitty, Ghostty); tmux: Twin runs inside tmux. See preview_kitty.go.
 	kitty, tmux bool
+	// picturePixels and pictureSide are the most pixels and the longest side a picture is
+	// sent with through the Kitty protocol, 0 for twin-fm's (kittyMaxPixels, any side),
+	// and pictureUncompressed sends its PNG not compressed: a Session's host's, never
+	// read from the environment. See preview_kitty.go.
+	picturePixels, pictureSide int
+	pictureUncompressed        bool
 }
 
 // readTerminalEnv reads the terminal's environment through getenv.

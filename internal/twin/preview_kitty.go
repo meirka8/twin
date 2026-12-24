@@ -52,7 +52,12 @@ import (
 //     the box it gets is smaller than the grid or the colours changed under it. The PNG is
 //     Twin's own encoding of the decoded picture, scaled to the pixels of its box (the cell
 //     size from TIOCGWINSZ, cellSizeMsg; else 10×20) but never enlarged and at most
-//     kittyMaxPixels, so the terminal never decodes the file's own bytes.
+//     kittyMaxPixels, so the terminal never decodes the file's own bytes. A Session's host
+//     may ask for more pixels, for a longest side and for a PNG that is not compressed
+//     (graphicsSpec.maxPixels, maxSide and uncompressed, from SessionOptions.PicturePixels,
+//     PictureSide and PictureUncompressed): a window that draws the picture at its own
+//     pixels, in this process, where compressing 8 megapixels costs half a second and the
+//     bytes cost nothing. twin-fm has none of them, and writes what it always wrote.
 //   - The view draws placeholders only where pictureLines placed a *kittyImage (the
 //     viewers' and quick view's placed field). Sending is state: syncImages, after every
 //     message, compares what is placed with m.kitty.sent and queues the deletion of what is
@@ -107,6 +112,11 @@ type graphicsSpec struct {
 	tmux    bool // Through tmux's passthrough
 	// The size of a cell in pixels, 0 when unknown
 	cellW, cellH int
+	// maxPixels is the most pixels a picture is sent with, 0 for kittyMaxPixels, and
+	// maxSide its longest side in pixels, 0 for any; uncompressed sends a PNG that is not
+	// compressed. A Session's host's: see the rules.
+	maxPixels, maxSide int
+	uncompressed       bool
 }
 
 // graphics is how pictures are sent to this terminal now; see the rules at the top.
@@ -123,7 +133,8 @@ func (m *model) graphics() graphicsSpec {
 	default:
 		return graphicsSpec{}
 	}
-	g := graphicsSpec{kitty: true, tmux: m.env.tmux, cellW: m.kitty.cellW, cellH: m.kitty.cellH}
+	g := graphicsSpec{kitty: true, tmux: m.env.tmux, cellW: m.kitty.cellW, cellH: m.kitty.cellH,
+		maxPixels: m.env.picturePixels, maxSide: m.env.pictureSide, uncompressed: m.env.pictureUncompressed}
 	switch m.profile {
 	case colorprofile.TrueColor, colorprofile.Unknown:
 	case colorprofile.ANSI256:
@@ -179,13 +190,17 @@ func newKittyImage(ctx context.Context, img image.Image, hb halfBlockImage, cols
 	}
 	k := &kittyImage{halfBlockImage: hb, cols: min((dw+cw-1)/cw, cols), rows: min((dh+ch-1)/ch, rows),
 		id: newKittyID(g.indexed), indexed: g.indexed}
-	tw, th := sendSize(sb.Dx(), sb.Dy(), dw, dh)
+	tw, th := sendSize(sb.Dx(), sb.Dy(), dw, dh, g.maxPixels, g.maxSide)
 	px := fitImage(img, tw, th, bg)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	level := png.BestSpeed
+	if g.uncompressed {
+		level = png.NoCompression
+	}
 	var buf bytes.Buffer
-	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, px); err != nil {
+	if err := (&png.Encoder{CompressionLevel: level}).Encode(&buf, px); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -196,14 +211,21 @@ func newKittyImage(ctx context.Context, img image.Image, hb halfBlockImage, cols
 }
 
 // sendSize is the size a w×h picture shown at dw×dh pixels is sent at: dw×dh, but not larger
-// than it is (the terminal enlarges it) nor than kittyMaxPixels.
-func sendSize(w, h, dw, dh int) (int, int) {
+// than it is (the terminal enlarges it), nor than maxPixels (kittyMaxPixels for 0), nor with
+// a side over maxSide (any side for 0).
+func sendSize(w, h, dw, dh, maxPixels, maxSide int) (int, int) {
 	if dw > w || dh > h {
 		dw, dh = w, h
 	}
-	if dw*dh > kittyMaxPixels {
-		s := math.Sqrt(float64(kittyMaxPixels) / float64(dw*dh))
+	if maxPixels <= 0 {
+		maxPixels = kittyMaxPixels
+	}
+	if dw*dh > maxPixels {
+		s := math.Sqrt(float64(maxPixels) / float64(dw*dh))
 		dw, dh = max(int(float64(dw)*s), 1), max(int(float64(dh)*s), 1)
+	}
+	if side := max(dw, dh); maxSide > 0 && side > maxSide {
+		dw, dh = max(dw*maxSide/side, 1), max(dh*maxSide/side, 1)
 	}
 	return dw, dh
 }
@@ -255,13 +277,17 @@ func (g graphicsSpec) placeable(k *kittyImage) bool {
 
 // kittyTransmit is the escape that sends png as image id and makes its virtual placement of
 // cols×rows cells: base64 in chunks of kitty.MaxChunkSize, no answer asked for; each chunk
-// wrapped for tmux when tmux.
+// wrapped for tmux when tmux. DecodeGraphics (preview_kitty_decode.go) reads it and
+// kittyDelete's back for a window, by writing them again: what either is given more of, it
+// must learn to read.
 func kittyTransmit(id uint32, cols, rows int, png []byte, tmux bool) []byte {
 	data := make([]byte, base64.StdEncoding.EncodedLen(len(png)))
 	base64.StdEncoding.Encode(data, png)
 	first := (&kitty.Options{Action: kitty.TransmitAndPut, Format: kitty.PNG, ID: int(id), Quiet: 2,
 		VirtualPlacement: true, Columns: cols, Rows: rows}).Options()
 	var b bytes.Buffer
+	// Room for all of it at once: the data, and each chunk's keys and ends (and tmux's).
+	b.Grow(len(data) + (len(data)/kitty.MaxChunkSize+1)*32 + 64)
 	for i := 0; i == 0 || i < len(data); i += kitty.MaxChunkSize {
 		chunk := data[i:min(i+kitty.MaxChunkSize, len(data))]
 		last := i+kitty.MaxChunkSize >= len(data)

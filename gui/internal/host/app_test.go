@@ -68,6 +68,23 @@ func TestGridSize(t *testing.T) {
 	}
 }
 
+// The window names its application to the desktop: the app id on Wayland and WM_CLASS on
+// X11 (go-gui's WMClass is both) are the name of the desktop entry, twin-gui.desktop,
+// without its suffix, so a dock or a task bar files the window under it.
+func TestWindowAppID(t *testing.T) {
+	cfg := newApp(os.Stderr).windowCfg()
+	if cfg.WMClass != "twin-gui" || appID != "twin-gui" {
+		t.Errorf("the window's app id is %q (appID %q), want twin-gui", cfg.WMClass, appID)
+	}
+	if cfg.Title != "Twin" {
+		t.Errorf("the window's title is %q", cfg.Title)
+	}
+	// As go-gui passes it on: unchanged, and not replaced by an AppInfo's.
+	if cfg.AppInfo.ID != "" {
+		t.Errorf("an AppInfo id %q beside the app id", cfg.AppInfo.ID)
+	}
+}
+
 // The window tells Twin its size in cells once at the start, before anything else, and
 // then only when the count changes: not for a frame with the same size, not for a resize
 // within a cell, and again when the scale changes the cell.

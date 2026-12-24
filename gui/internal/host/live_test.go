@@ -37,8 +37,15 @@ const stepWait = 20 * time.Second
 // runLive starts Twin in a window of w by h logical pixels at the working directory (see
 // isolate) and runs the steps in order; then it asks Twin to quit, and checks that the
 // window ended cleanly. A step whose screen never comes fails the test with the screen
-// there was.
-func runLive(t *testing.T, w, h int, steps []step) {
+// there was. It returns the window as it ended.
+func runLive(t *testing.T, w, h int, steps []step) *live {
+	t.Helper()
+	return runLiveSaying(t, w, h, steps, nil)
+}
+
+// runLiveSaying is runLive for a run that is to say something on stderr: said is given
+// what was said, where runLive wants nothing.
+func runLiveSaying(t *testing.T, w, h int, steps []step, said func(stderr string)) *live {
 	t.Helper()
 	var stderr bytes.Buffer
 	a := newApp(&stderr)
@@ -90,9 +97,16 @@ func runLive(t *testing.T, w, h int, steps []step) {
 			}
 		})
 	})
-	if code != 0 || stderr.Len() != 0 {
-		t.Errorf("exit code %d, stderr %q", code, stderr.String())
+	a.errMu.Lock() // A goroutine of the app's may still be saying something
+	out := stderr.String()
+	a.errMu.Unlock()
+	switch {
+	case code != 0 || said == nil && out != "":
+		t.Errorf("exit code %d, stderr %q", code, out)
+	case said != nil:
+		said(out)
 	}
+	return l
 }
 
 // screen is the frame drawn, as plain text.

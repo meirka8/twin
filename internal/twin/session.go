@@ -1,6 +1,7 @@
 package twin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -70,7 +71,8 @@ type SessionOptions struct {
 	// before the message that carried it is handled; on the session's goroutine, and the
 	// deletion of the pictures sent on the goroutine that calls Close. It must not block
 	// for long, and must never wait for the goroutine that calls Close or DragPaths, nor
-	// call either.
+	// call either. A host that draws the pictures itself reads each call's bytes with
+	// DecodeGraphics (whole commands, never one cut in two); the slice is its own to keep.
 	Graphics func([]byte)
 	// Wake is called whenever the frame may have changed (Seq grew, or the session ended),
 	// so the host redraws; on the session's goroutine, with no lock held. It may call Send
@@ -80,10 +82,21 @@ type SessionOptions struct {
 	// NerdFont: the window's font draws Nerd Font symbols, so [view] icons = "auto" shows
 	// icons. LSColors is what LS_COLORS would be ("" for none): the host decides, Twin
 	// reads no environment for it. Kitty: Graphics draws pictures through the Kitty
-	// protocol with Unicode placeholders, as kitty and Ghostty do.
+	// protocol with Unicode placeholders, as kitty and Ghostty do: what DecodeGraphics
+	// reads, over the cells cellgrid.Cell.Placement names, in pixels of CellSize. A change
+	// of that size is taken when the window's size is sent again, changed or not.
 	NerdFont bool
 	LSColors string
 	Kitty    bool
+	// PicturePixels is the most pixels a picture is sent with through Graphics, and
+	// PictureSide the longest side of one, in pixels: for a host that draws pictures at
+	// its window's own pixels, and cannot draw one over some size. 0 is twin-fm's: 2^21
+	// pixels, and any side. More than PicturePixelsMax counts as it. PictureUncompressed
+	// sends the PNG without compressing it, for a host that reads it in this process:
+	// about three bytes a pixel, and half a second less for 8 megapixels. The PNG is
+	// Twin's own encoding of the pixels it decoded either way.
+	PicturePixels, PictureSide int
+	PictureUncompressed        bool
 	// Terminal: programs that need a terminal (the editor, the shell, a command, ssh asking
 	// for a password) run in the user's terminal emulator, which is told to run this very
 	// program again. So its main must call ChildMain(TerminalRole) first, and NewSession
@@ -99,6 +112,9 @@ type Frame struct {
 	Text string
 	W, H int
 }
+
+// PicturePixelsMax is the most SessionOptions.PicturePixels asks for: 4096×4096.
+const PicturePixelsMax = 1 << 24
 
 // errNeedsTerminal is what a program Twin would run in its terminal gets in a session.
 var errNeedsTerminal = errors.New("needs a terminal, and this window has none to run it in")
@@ -272,12 +288,20 @@ func NewSession(opts SessionOptions) (*Session, error) {
 	if opts.Terminal && !terminalRole.Load() {
 		return nil, errNoTerminalRole
 	}
-	m, err := loadModel(terminalEnv{nerdFont: opts.NerdFont, lsColors: opts.LSColors, kitty: opts.Kitty})
+	m, err := loadModel(sessionEnv(opts))
 	if err != nil {
 		return nil, fmt.Errorf("twin: the working directory: %w", err)
 	}
 	m.mux = newMuxCache(windowMuxProbe())
 	return startSession(m, opts)
+}
+
+// sessionEnv is the terminal a session's model is told it has: what opts say of the
+// window, and nothing of the process's environment.
+func sessionEnv(opts SessionOptions) terminalEnv {
+	return terminalEnv{nerdFont: opts.NerdFont, lsColors: opts.LSColors, kitty: opts.Kitty,
+		picturePixels: min(max(opts.PicturePixels, 0), PicturePixelsMax), pictureSide: max(opts.PictureSide, 0),
+		pictureUncompressed: opts.PictureUncompressed}
 }
 
 // hostFree says why no session may start now, if one may not.
@@ -788,7 +812,11 @@ func (s *Session) step(m *model, rendered *time.Time) (more bool) {
 		msg = in.click
 	case tea.RawMsg:
 		if g := s.opts.Graphics; g != nil && !s.host.stuck.Load() {
-			g([]byte(fmt.Sprint(in.Msg)))
+			if w, ok := in.Msg.(kittyWrite); ok {
+				g(bytes.Join(w.chunks, nil)) // What its String is, copied once: a picture is megabytes
+			} else {
+				g([]byte(fmt.Sprint(in.Msg)))
+			}
 		}
 	}
 	next, cmd := m.Update(msg)

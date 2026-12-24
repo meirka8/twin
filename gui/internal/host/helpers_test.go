@@ -76,16 +76,31 @@ type (
 		text string
 		st   gui.TextStyle
 	}
+	recImage struct {
+		x, y, w, h                 float32 // Where the whole picture goes
+		src                        string
+		clipX, clipY, clipW, clipH float32 // The part of the canvas it is drawn in
+		filter                     gui.ImageFilter
+	}
 )
 
 // recorder is a canvas that keeps what is drawn on it. order has a letter per command:
-// r, a or t.
+// r, a, t or i.
 type recorder struct {
-	rects []recRect
-	arcs  []recArc
-	texts []recText
-	order []byte
-	tm    gui.TextMeasurer // Measures text, when set
+	rects  []recRect
+	arcs   []recArc
+	texts  []recText
+	images []recImage
+	filter gui.ImageFilter // What SetImageFilter last set
+	order  []byte
+	tm     gui.TextMeasurer // Measures text, when set
+}
+
+func (c *recorder) SetImageFilter(f gui.ImageFilter) { c.filter = f }
+
+func (c *recorder) ImageClipped(x, y, w, h float32, src string, _ gui.Opt[float32], _ gui.Color, clipX, clipY, clipW, clipH float32) {
+	c.images = append(c.images, recImage{x, y, w, h, src, clipX, clipY, clipW, clipH, c.filter})
+	c.order = append(c.order, 'i')
 }
 
 func (c *recorder) FilledRect(x, y, w, h float32, col gui.Color) {

@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -98,6 +99,10 @@ type app struct {
 	closeWait time.Duration
 	loopWait  time.Duration
 
+	// pics are the pictures Twin sent (pictures.go): the session gives them, the renderer
+	// draws them.
+	pics *pictures
+
 	// The window's thread only.
 	inited     bool // OnInit ran: the soft backend runs it itself for a window not drawn yet
 	r          renderer
@@ -130,7 +135,7 @@ type app struct {
 }
 
 func newApp(stderr io.Writer) *app {
-	return &app{
+	a := &app{
 		stderr: stderr,
 		open: func(o twin.SessionOptions) (session, error) {
 			s, err := twin.NewSession(o)
@@ -146,6 +151,10 @@ func newApp(stderr io.Writer) *app {
 		wakes:     make(chan struct{}, 1),
 		ended:     make(chan struct{}),
 	}
+	// A picture that came or went is a wake: the canvas's version has changed with it.
+	a.pics = newPictures(a.wake, a.pictureRefused)
+	a.r.pics = a.pics
+	return a
 }
 
 // windowCfg is the window: the size it opens at and the smallest it is asked to be, as
@@ -157,6 +166,7 @@ func (a *app) windowCfg() gui.WindowCfg {
 	minW, minH := guess.windowSize(minCols, minRows)
 	return gui.WindowCfg{
 		Title:          windowTitle,
+		WMClass:        appID,
 		Width:          w,
 		Height:         h,
 		MinWidth:       minW,
@@ -198,8 +208,26 @@ func (a *app) run(loop func(*gui.Window)) int {
 	return a.report(a.closeSession(), failure)
 }
 
-// loopEnded says the window's loop has ended: nothing wakes the window any more.
-func (a *app) loopEnded() { a.endOnce.Do(func() { close(a.ended) }) }
+// pictureRefused says why a picture is not drawn, on the goroutine that reads the pictures
+// (and so after the session closed, too: Notify takes that): on stderr in full, and in
+// Twin's status bar in a line, since a window started from a launcher has no stderr anyone
+// reads and would show an empty pane with no reason. Pictures say only their first refusal.
+func (a *app) pictureRefused(why error) {
+	a.complain("twin-gui: a picture is not drawn: %v; this is said once\n", why)
+	if s := a.session(); s != nil {
+		line, _, _ := strings.Cut(why.Error(), "\n")
+		s.Notify("A picture is not drawn: " + line)
+	}
+}
+
+// loopEnded says the window's loop has ended: nothing wakes the window any more, and
+// nothing draws, so the pictures are freed.
+func (a *app) loopEnded() {
+	a.endOnce.Do(func() {
+		close(a.ended)
+		a.pics.close()
+	})
+}
 
 // runLoop runs loop and returns what it panicked with, if it did: the session must be
 // closed whatever happens to the window. go-gui panics when it cannot make the window
@@ -261,8 +289,14 @@ func (a *app) init(w *gui.Window) {
 		Clipboard: a.copy,
 		Wake:      a.wake,
 		CellSize:  a.cellSize,
-		NerdFont:  drawsNerdFont(w.TextMeasurer()),
-		Terminal:  true, // main calls twin.ChildMain with twin.TerminalRole
+		Graphics:  a.pics.take,
+		Kitty:     true, // Pictures at the window's pixels (pictures.go), unless [preview] images says otherwise
+		// What a picture is sent as: see the rules of pictures.go.
+		PicturePixels:       picturePixels,
+		PictureSide:         pictureSideMax,
+		PictureUncompressed: true,
+		NerdFont:            drawsNerdFont(w.TextMeasurer()),
+		Terminal:            true, // main calls twin.ChildMain with twin.TerminalRole
 	}
 	a.mu.Lock()
 	if a.ending { // A signal came first
@@ -411,7 +445,9 @@ func (a *app) placeIME(w *gui.Window) {
 }
 
 // resize measures the cell when the scale or the text measurer changed, and tells Twin
-// the window's size in cells when it is not the one it was last told.
+// the window's size in cells when it is not the one it was last told, and again when the
+// cell changed: Twin asks for the cell's size (cellSize) only when it is told a size, and
+// a picture it sent is made for the pixels of the cells it knew.
 func (a *app) resize(w *gui.Window) {
 	tm := w.TextMeasurer()
 	scale := w.BackingScale
@@ -419,9 +455,12 @@ func (a *app) resize(w *gui.Window) {
 		scale = 1 // The backend says it with its first frame
 	}
 	if m := &a.r.m; m.cellW == 0 || m.scale != scale || m.measured != (tm != nil) {
-		if a.r.setMetrics(newMetrics(tm, scale)) {
+		if was := a.r.m; a.r.setMetrics(newMetrics(tm, scale)) {
 			a.gen++
 			a.cell.Store(uint64(a.r.m.cellW)<<32 | uint64(a.r.m.cellH))
+			if was.cellW != a.r.m.cellW || was.cellH != a.r.m.cellH {
+				a.sized = false
+			}
 		}
 	}
 	cols, rows := a.r.m.gridSize(w.WindowSize())
@@ -435,7 +474,9 @@ func (a *app) resize(w *gui.Window) {
 
 // version is the canvas's VersionFn, read by go-gui at every render pass: while it, the
 // canvas's size and the scale stay the same, go-gui draws the triangles and texts it
-// kept, and onDraw does not run.
+// kept, and onDraw does not run. A picture that came or went changes it too: the frame
+// is the same, but its placeholder cells draw something else; and so does an image
+// leaving go-gui's registry, which may be a picture it let go of (pictures.get).
 //
 // A pass with nothing new is still not free: go-gui measures every text it kept again
 // (its ascent and its width, two lookups in the layout cache) to make the frame's
@@ -446,7 +487,7 @@ func (a *app) version() uint64 {
 	if s := a.session(); s != nil {
 		a.seen = s.Frame()
 	}
-	return a.seen.Seq + a.gen<<40
+	return a.seen.Seq + (a.gen+a.pics.gen.Load()+gui.ImageRegistryGen())<<40
 }
 
 // onDraw draws the frame version saw, and has Twin told that it is on the screen

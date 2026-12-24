@@ -532,6 +532,24 @@ func (nullCanvas) FilledRect(float32, float32, float32, float32, gui.Color)     
 func (nullCanvas) Arc(float32, float32, float32, float32, float32, float32, gui.Color, float32) {}
 func (nullCanvas) Text(float32, float32, string, gui.TextStyle)                                 {}
 func (nullCanvas) TextWidth(string, gui.TextStyle) float32                                      { return 0 }
+func (nullCanvas) SetImageFilter(gui.ImageFilter)                                               {}
+func (nullCanvas) ImageClipped(float32, float32, float32, float32, string, gui.Opt[float32], gui.Color, float32, float32, float32, float32) {
+}
+
+// allocsPerRun is testing.AllocsPerRun of f, the least of a few tries. It counts the
+// allocations of the whole process, and a session that a test before closed may still have
+// a command running that ends by itself a second or two later (the poll of the config
+// file, a couple of hundred allocations): those are not f's. An allocation of f's own is
+// there in every try.
+func allocsPerRun(f func()) float64 {
+	least := math.Inf(1)
+	for range 5 {
+		if least = min(least, testing.AllocsPerRun(20, f)); least == 0 {
+			break
+		}
+	}
+	return least
+}
 
 // Drawing a frame again, and parsing one of the same size again, allocates nothing: no
 // list is made per frame, let alone per cell.
@@ -541,10 +559,10 @@ func TestDrawAllocatesNothing(t *testing.T) {
 	f := busyFrame(200, 60)
 	r.setFrame(f)
 	r.draw(nullCanvas{})
-	if n := testing.AllocsPerRun(20, func() { r.draw(nullCanvas{}) }); n != 0 {
+	if n := allocsPerRun(func() { r.draw(nullCanvas{}) }); n != 0 {
 		t.Errorf("drawing a 200×60 frame allocates %v times", n)
 	}
-	if n := testing.AllocsPerRun(20, func() {
+	if n := allocsPerRun(func() {
 		f.Seq++
 		r.setFrame(f)
 		r.draw(nullCanvas{})

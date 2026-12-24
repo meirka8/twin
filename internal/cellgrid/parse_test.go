@@ -44,6 +44,17 @@ func checkShape(tb testing.TB, g *Grid) {
 			case x+int(c.Width) > len(row):
 				tb.Fatalf("row %d column %d: width %d runs past the row", y, x, c.Width)
 			}
+			// A placement is read only from a placeholder written whole: the mark, then the
+			// two diacritics of the numbers it gives, under an RGB foreground that is its id.
+			if id, r, col, ok := c.Placement(); ok {
+				want := placeholder + string(kitty.Diacritic(r)) + string(kitty.Diacritic(col))
+				if !c.Placeholder || c.FG.Kind() != ColorRGB || id == 0 || id != uint32(c.FG)&0xffffff ||
+					r < 0 || r >= len(diacritics) || col < 0 || col >= len(diacritics) || c.Text != want {
+					tb.Fatalf("row %d column %d: %+v gives the placement %#x %d,%d", y, x, c, id, r, col)
+				}
+			} else if id != 0 || r != 0 || col != 0 {
+				tb.Fatalf("row %d column %d: no placement, yet %#x %d,%d", y, x, id, r, col)
+			}
 			for k := 1; k < int(c.Width); k++ {
 				if cont := row[x+k]; cont.Width != 0 || cont.Text != "" || cont.Style() != c.Style() || cont.Placeholder {
 					tb.Fatalf("row %d column %d: %+v is no continuation of %+v", y, x+k, cont, c)
@@ -645,6 +656,15 @@ func TestKittyPlaceholders(t *testing.T) {
 					if c.Text != want || c.FG != tt.fg || c.BG != Default || c.Attrs != 0 {
 						t.Errorf("row %d column %d: %+v, want the text %q and the colour %v", y, x, c, want, tt.fg)
 					}
+					// What the cell says: on true colour the id and its place in the image's
+					// grid; on 256 colours nothing a window reads.
+					id, r, col, ok := c.Placement()
+					if tt.third < 0 && (!ok || id != 0x123456 || r != y || col != x-pad) {
+						t.Errorf("row %d column %d: placement %#x %d,%d %v", y, x, id, r, col, ok)
+					}
+					if tt.third >= 0 && (ok || id != 0 || r != 0 || col != 0) {
+						t.Errorf("row %d column %d: a placement on 256 colours: %#x %d,%d %v", y, x, id, r, col, ok)
+					}
 				}
 				var runs []Run
 				for run := range g.Runs(y) {
@@ -663,6 +683,78 @@ func TestKittyPlaceholders(t *testing.T) {
 	g := Parse(string(kitty.Placeholder)+"x", 2, 1)
 	if !g.Row(0)[0].Placeholder || g.Row(0)[1].Placeholder {
 		t.Errorf("cells %+v", g.Row(0))
+	}
+}
+
+// Placement reads a placeholder only as Twin writes one on true colour: every row and
+// column the protocol has a diacritic for, and nothing from a cell that is anything else.
+func TestPlacement(t *testing.T) {
+	if len(diacritics) != 297 {
+		t.Fatalf("%d diacritics, want the protocol's 297", len(diacritics))
+	}
+	const sgr = "\x1b[38;2;1;2;3m"
+	cell := func(frame string) Cell {
+		t.Helper()
+		g := Parse(frame, 2, 1)
+		checkShape(t, g)
+		return g.Row(0)[0]
+	}
+	for i := range len(diacritics) {
+		j := len(diacritics) - 1 - i
+		c := cell(sgr + string(kitty.Placeholder) + string(kitty.Diacritic(i)) + string(kitty.Diacritic(j)))
+		if id, row, col, ok := c.Placement(); !ok || id != 0x010203 || row != i || col != j {
+			t.Fatalf("row %d column %d: placement %#x %d,%d %v", i, j, id, row, col, ok)
+		}
+	}
+	// The whole 24 bits are the id.
+	if id, _, _, ok := cell("\x1b[38;2;255;254;253m" + string(kitty.Placeholder) + "\u0305\u0305").Placement(); !ok || id != 0xfffefd {
+		t.Errorf("id %#x %v", id, ok)
+	}
+	ph := string(kitty.Placeholder)
+	for name, frame := range map[string]string{
+		"not a placeholder":            sgr + "x",
+		"a blank":                      sgr + " ",
+		"the default colour":           ph + "\u0305\u0305",
+		"an indexed colour":            "\x1b[38;5;200m" + ph + "\u0305\u0305",
+		"a short code":                 "\x1b[31m" + ph + "\u0305\u0305",
+		"black: id 0":                  "\x1b[38;2;0;0;0m" + ph + "\u0305\u0305",
+		"no diacritic":                 sgr + ph,
+		"one diacritic":                sgr + ph + "\u0305",
+		"three diacritics":             sgr + ph + "\u0305\u0305\u0305",
+		"a mark that is no diacritic":  sgr + ph + "\u0305\u0301",
+		"a mark before the diacritics": sgr + ph + "\u0301\u0305\u0305",
+		"a mark after the diacritics":  sgr + ph + "\u0305\u0305\u0301",
+		"a letter after":               sgr + ph + "\u0305\u0305\u200d",
+		"the colour as the background": "\x1b[48;2;1;2;3m" + ph + "\u0305\u0305",
+		"broken UTF-8 after":           sgr + ph + "\u0305\xcc",
+		"two placeholders in one cell": sgr + ph + "\u0305\u0305\u200d" + ph,
+	} {
+		c := cell(frame)
+		if id, row, col, ok := c.Placement(); ok || id != 0 || row != 0 || col != 0 {
+			t.Errorf("%s (%q): placement %#x %d,%d %v", name, c.Text, id, row, col, ok)
+		}
+	}
+	// Reversed, the foreground as written is still the id: the colours drawn are not asked.
+	if id, _, _, ok := cell("\x1b[7;38;2;1;2;3m" + ph + "\u0305\u0305").Placement(); !ok || id != 0x010203 {
+		t.Errorf("reversed: id %#x %v", id, ok)
+	}
+	// A continuation cell and the zero cell say nothing.
+	if _, _, _, ok := (Cell{}).Placement(); ok {
+		t.Error("the zero cell has a placement")
+	}
+	if _, _, _, ok := (Cell{Placeholder: true, FG: RGB(1, 2, 3), Text: ph}).Placement(); ok {
+		t.Error("a placeholder with no diacritics has a placement")
+	}
+	// A cell made by hand, marked a placeholder with a text that is none: no panic, no
+	// placement.
+	for _, text := range []string{"", "x", ph[:1], ph[:3], "\u0305\u0305", "x" + ph + "\u0305\u0305", "\u0305" + ph + "\u0305"} {
+		if id, row, col, ok := (Cell{Placeholder: true, FG: RGB(1, 2, 3), Text: text, Width: 1}).Placement(); ok || id != 0 || row != 0 || col != 0 {
+			t.Errorf("a cell marked a placeholder with the text %q: placement %#x %d,%d %v", text, id, row, col, ok)
+		}
+	}
+	// And one not marked, with a placeholder's text.
+	if _, _, _, ok := (Cell{FG: RGB(1, 2, 3), Text: ph + "\u0305\u0305", Width: 1}).Placement(); ok {
+		t.Error("a cell not marked a placeholder has a placement")
 	}
 }
 

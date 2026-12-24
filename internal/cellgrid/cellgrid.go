@@ -33,6 +33,9 @@
 //     (Style.Resolve does it once it does).
 //   - A Kitty graphics placeholder (U+10EEEE with its diacritics) is one cell of Width 1
 //     with Placeholder set: its text and foreground colour are data, not a glyph.
+//     Cell.Placement reads them, with the table the frame was written with
+//     (kitty.Diacritic), and only as Twin writes them on true colour: any other
+//     placeholder names no picture.
 //   - Parse never panics, whatever the frame and the size. The cells are at most MaxCells,
 //     the bytes read at most a multiple of them (Grid.Truncated says the rows needed
 //     more), and the work is linear in those bytes.
@@ -42,8 +45,10 @@ import (
 	"iter"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 )
 
 // Color is a colour as an SGR sequence names it: the terminal's default, one of the 256
@@ -211,6 +216,54 @@ func (c Cell) Style() Style { return Style{FG: c.FG, BG: c.BG, UL: c.UL, Attrs: 
 
 // Continuation reports whether c is a column a wide cluster to its left covers.
 func (c Cell) Continuation() bool { return c.Width == 0 }
+
+// Placement is what a Kitty placeholder cell says: the id of the image, which is the 24
+// bits of its RGB foreground and never 0, and the row and the column, from 0, of the
+// image's grid of cells that this cell shows. ok is false for a cell that is no
+// placeholder, and for one that is not as Twin writes it on true colour: a foreground that
+// is not RGB (on 256 colours the id's high byte is a third diacritic, and a window has
+// true colour), or anything but two of the protocol's diacritics after U+10EEEE. Such a
+// cell names no picture. A cell made by hand is read the same way: one marked Placeholder
+// whose Text does not start with U+10EEEE names none.
+func (c Cell) Placement() (id uint32, row, col int, ok bool) {
+	marks, marked := strings.CutPrefix(c.Text, placeholder)
+	if !c.Placeholder || !marked || c.FG.Kind() != ColorRGB {
+		return 0, 0, 0, false
+	}
+	row, rest, rowOK := diacritic(marks)
+	col, rest, colOK := diacritic(rest)
+	id = uint32(c.FG) & (1<<colorKindShift - 1)
+	if !rowOK || !colOK || rest != "" || id == 0 {
+		return 0, 0, 0, false
+	}
+	return id, row, col, true
+}
+
+// diacritic is the number the diacritic s starts with stands for, and the rest of s; false
+// when s does not start with one.
+func diacritic(s string) (n int, rest string, ok bool) {
+	r, size := utf8.DecodeRuneInString(s)
+	n, ok = diacritics[r]
+	return n, s[size:], ok
+}
+
+// diacritics is the number each of the protocol's row and column diacritics stands for:
+// kitty.Diacritic the other way round, so that what a frame was written with is what it is
+// read with.
+var diacritics = func() map[rune]int {
+	first := kitty.Diacritic(0)
+	table := map[rune]int{first: 0}
+	// Past the last one kitty.Diacritic gives the first again; the bound is for a table
+	// that would not.
+	for i := 1; i < 1<<12; i++ {
+		r := kitty.Diacritic(i)
+		if r == first {
+			break
+		}
+		table[r] = i
+	}
+	return table
+}()
 
 // blank is the cell of a column nothing was written to.
 var blank = Cell{Text: " ", Width: 1}

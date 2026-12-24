@@ -2455,7 +2455,9 @@ verify = false                   # Read each copied file back and compare its sh
   `"kitty"`, `"halfblocks"` or `"none"`: `auto` uses the Kitty graphics protocol on kitty and
   Ghostty with true colour or 256 colours, else half blocks; `kitty` uses the protocol on any
   terminal; `halfblocks` always draws half blocks; `none` shows the line about the picture and
-  nothing more. Any other value is an error.
+  nothing more. Any other value is an error. In Twin's window (`twin-gui`), `auto` and `kitty`
+  both draw the picture at the window's own resolution, pixel for pixel where the picture is
+  large enough; `halfblocks` and `none` are as in the terminal.
 - `[history] zoxide` is `false` (the default) or `true`. When true, Twin runs
   `zoxide query -ls` once per session (it gives up after 2 seconds) and ranks its existing
   directories into Recent along with Twin's own visits. They are never saved in `state.json`, and

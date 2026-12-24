@@ -12,7 +12,8 @@ import (
 // parser does not panic; FuzzParseSSHTarget and FuzzArchiveSplit also check what the parser
 // promises about its result (a target that checks, parts of a path with no ".." in them), and
 // FuzzShellWords that a word starts before the cursor. (FuzzEzaTheme is
-// in eza_theme_test.go and FuzzQuoteFor in shell_quote_test.go.)
+// in eza_theme_test.go, FuzzQuoteFor in shell_quote_test.go and FuzzDecodeGraphics in
+// preview_kitty_decode_test.go.)
 
 func FuzzParseLSColors(f *testing.F) {
 	for _, s := range []string{

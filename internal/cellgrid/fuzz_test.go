@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 )
 
 // whole reports whether every cell of g holds one cluster of its width, in UTF-8 and with
@@ -43,7 +44,7 @@ func FuzzParse(f *testing.F) {
 		"\x1b[38:2::1:2:3;4:3;58:5:9mcurly\x1b[m", "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x07", "a\x1b_Gi=1;AAAA\x1b\\b",
 		"\x1b[2J\x1b[H\x1b[?25l", "\x1bPq#0\x1b\\", "tab\there\r\n", "\xff\xc3\x1b[\xe6\x97", "e\x1b[31m\u0301", "\x9b31m\x9d0;t\x9c",
 		"0\xe2", "0\xd7", "\xe2\n", "\xf0\x1b[", "ab\xf0\x9f\n\n",
-		"\x1b[" + strings.Repeat("9", 400) + ";" + strings.Repeat("1;", 80) + "m", "\x1b[3\n1mx", "ab\x1b", "\U0010EEEE\u0305\u0305",
+		"\x1b[" + strings.Repeat("9", 400) + ";" + strings.Repeat("1;", 80) + "m", "\x1b[3\n1mx", "ab\x1b", "\U0010EEEE\u0305\u0305", "\x1b[38;2;1;2;3m\U0010EEEE\u0305\u030d\U0010EEEE\u0305\u030e\x1b[m", "\x1b[38;2;0;0;9m\U0010EEEE\u0305\u0305\u0301\U0010EEEE\u0305",
 		// What the fuzzing found to matter: UTF-8 cut short at the end, before a line feed
 		// or a control character; a cluster of no width that ends in a space; two
 		// characters an escape sequence keeps from being one cluster.
@@ -66,6 +67,18 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("a grid of %d×%d for %d×%d", g.Width(), g.Height(), w, h)
 		}
 		checkShape(t, g)
+		// A cell made by hand of what the frame holds, marked a placeholder whatever its
+		// text, cut short at either end: Placement never panics, and reads only a whole one.
+		for _, c := range g.cells {
+			for cut := range min(len(c.Text), 8) + 1 {
+				for _, text := range [2]string{c.Text[:cut], c.Text[cut:]} {
+					hand := Cell{Text: text, FG: RGB(1, 2, 3), Width: 1, Placeholder: true}
+					if _, row, col, ok := hand.Placement(); ok && text != placeholder+string(kitty.Diacritic(row))+string(kitty.Diacritic(col)) {
+						t.Fatalf("the hand-made cell %q gives the placement %d,%d", text, row, col)
+					}
+				}
+			}
+		}
 		plain := g.Plain()
 		if n := strings.Count(plain, "\n"); g.Height() > 0 && n != g.Height()-1 {
 			t.Fatalf("the text has %d lines, the grid %d rows", n+1, g.Height())

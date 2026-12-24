@@ -255,7 +255,20 @@ only `cmd/twin-fm/main.go` is elsewhere:
   (`programExitedMsg`); `refitPictures` asks again when the area or graphics change;
   `cellSizeCmd` reads the cell size (`cellSizeMsg`, TIOCGWINSZ). `graphicsGoodbye` in `Main`
   deletes what is sent when Twin ends. `terminalEnv.kitty` and `.tmux` (`model.go`) say what the
-  terminal is. An id already placed with another picture draws half blocks.
+  terminal is. An id already placed with another picture draws half blocks. A Session's host may
+  ask for other pictures than a terminal gets: `graphicsSpec.maxPixels` (0 is `kittyMaxPixels`,
+  2^21), `maxSide` (0 is any) and `uncompressed` (`png.NoCompression` in place of `BestSpeed`),
+  from `terminalEnv.picturePixels`, `pictureSide` and `pictureUncompressed`, which only
+  `sessionEnv` sets; `sendSize(w, h, dw, dh, maxPixels, maxSide)` applies the first two. They are
+  part of `graphicsSpec`, so of the preview cache's key; `twin-fm` has them zero, and
+  `TestKittyPictureLimits` holds its picture to the bytes it always wrote.
+- `preview_kitty_decode.go` — the protocol read back, for a host that draws the pictures itself
+  (the GUI's window; the header comment has the rules): `DecodeGraphics(b)` turns the bytes of
+  one call of `SessionOptions.Graphics` into `GraphicsCommand`s (`ID`, `Delete`, or `Cols`, `Rows`
+  and `PNG`), all of them or an error. It is no parser of the protocol: each command it finds is
+  written again by `kittyTransmit` or `kittyDelete` and refused unless that gives the very bytes
+  read, so it cannot drift from what Twin writes (`TestDecodeGraphics`, `FuzzDecodeGraphics`: what
+  it accepts is what Twin writes for it). `twin-fm` never calls it.
 - `preview_tools.go` — PDF (`pdfKind`, pdftotext and pdfinfo) and media (`mediaKind`, ffprobe),
   `localOnly`. `lookTool` finds the program; `req.open` gives `toolFile`, handed over as fd 3,
   never a path; `runPreviewTool` runs an argv with no shell, an empty environment, `toolLimits`
@@ -1370,9 +1383,14 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 - `session.go` — the model run without `tea.Program`, for a host that is not a terminal (the GUI;
   the comment at the top has the runtime's rules and the one on `Session` the host's contract).
   `NewSession(SessionOptions)` is `loadModel` plus `initCmd` with the host's seams: `Clipboard`,
-  `CellSize`, `Graphics` (what Twin sends as `tea.RawMsg`, and the goodbye), `Wake` (the frame may
-  have changed), and the terminal environment from the options (`NerdFont`, `LSColors`, `Kitty`),
-  never the process's. One loop goroutine runs `Update`; each command runs on its own; a batch
+  `CellSize`, `Graphics` (what Twin sends as `tea.RawMsg`, and the goodbye: whole commands, which
+  `DecodeGraphics` of `preview_kitty_decode.go` reads; the slice is the host's to keep), `Wake` (the
+  frame may have changed), and the terminal environment from the options (`NerdFont`, `LSColors`,
+  `Kitty`, and `PicturePixels`, `PictureSide` and `PictureUncompressed`: what a picture is sent
+  as, for a window that draws it at its own pixels; `sessionEnv(opts)` makes the `terminalEnv`,
+  with `PicturePixels` cut to `PicturePixelsMax`, 2^24), never the process's. `CellSize` is asked when a `tea.WindowSizeMsg` is handled
+  (`cellSizeCmd`), so a host whose cell changed sends the size again, changed or not, and the
+  pictures shown are made again (`TestSessionPictureReachesHost`). One loop goroutine runs `Update`; each command runs on its own; a batch
   and a sequence are run as Bubble Tea runs them and `tea.QuitMsg` ends the loop; any other
   message of the bubbletea package is reported in the error log, never dropped silently. `Send`
   takes only the host's input (key, paste, mouse, window size, background colour, colour
@@ -1416,7 +1434,11 @@ Outside `internal/twin`:
   else a frame holds is left out and counted in `Grid.Skipped` (0 for a frame that is all drawn);
   `Truncated` says the byte limit came before the last row. `Color` keeps Default, Indexed and
   RGB apart, Reverse stays an attribute (`Style.Resolve`), a Kitty placeholder is one cell with
-  `Placeholder` set. `Runs(y)` gives a row as runs of one style; `Plain()` and `ANSI()` serve the
+  `Placeholder` set, and `Cell.Placement()` reads it: the image's id (the 24 bits of an RGB
+  foreground, never 0) and the row and column of the image's grid, through `diacritics`, which is
+  `kitty.Diacritic` the other way round. It reads only what Twin writes on true colour (two
+  diacritics, an RGB foreground): any other placeholder names no picture, a cell made by hand
+  with `Placeholder` set and another text included. `Runs(y)` gives a row as runs of one style; `Plain()` and `ANSI()` serve the
   tests. It imports nothing of `internal/twin`. The `frame` helper of `golden_test.go` parses
   every frame it cuts and panics unless the grid reads as the golden text, leaves nothing out and
   gives each cluster its `ansi.StringWidth` columns: every golden test is a test of the grid too.
@@ -1526,7 +1548,8 @@ memory. Run them with the display variables unset all the same. They need a mono
 go-glyph looks (the system's and the user's font folders, no fontconfig): DejaVu Sans Mono is what
 CI installs, and the tests that draw with the machine's fonts fail with `needsFont` without one.
 They assert positions, sizes and pixels of rectangles, never a width a font measures.
-`TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` save its pictures there. CI's `gui` job runs
+`TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` and `TestPicturesOnTheScreen` save their
+pictures there. CI's `gui` job runs
 all of the above ("Commands").
 
 `gui/cmd/twin-gui/main.go` calls `twin.ChildMain(twin.TerminalRole)` and then `host.Main`. Everything else is
@@ -1536,7 +1559,9 @@ all of the above ("Commands").
   "monospace", which go-glyph resolves itself, `fontSize`), the window's default colours
   (`defaultFG`, `defaultBG`: what a cell's `Default` means), the grid the window opens at and the
   smallest it asks for, `closeTimeout` (5 s), `gridID` (the ID of the container that holds the focus) and `canvasID`
-  (the canvas's in it).
+  (the canvas's in it), and `appID` ("twin-gui": the desktop entry's name, given to go-gui as
+  `WindowCfg.WMClass`, which is xdg_toplevel's app_id on Wayland and WM_CLASS on X11;
+  `TestWindowAppID`).
 - `app.go` — `Main(args, stdout, stderr) int` (flags `--version`, `--help`; exit code 2 with "no
   display" when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set, before any window is made) and
   `app`, the window with its session behind the `session` interface (`Send`, `Frame`, `Painted`,
@@ -1552,8 +1577,16 @@ all of the above ("Commands").
   starts the input method and which a canvas does not have) around the one canvas (`canvasID`);
   `placeIME` puts the input method's rectangle on the first cell of the last row; `resize`
   measures the cell and sends `tea.WindowSizeMsg` only when the count of columns or rows changes;
-  `version` is the canvas's `VersionFn`; `onDraw` draws, says once when a frame is not drawn whole
-  (`Grid.Skipped`, `Truncated`) and queues `Session.Painted`. Input: `onKeyDown` and
+  `version` is the canvas's `VersionFn` (the frame's `Seq`, and `gen` plus the pictures' `gen` plus
+  `gui.ImageRegistryGen()`, so a new cell, a picture that came or went and an image go-gui let go
+  of draw again); `onDraw` draws, says once when a frame
+  is not drawn whole (`Grid.Skipped`, `Truncated`) and queues `Session.Painted`. The session is
+  opened with `Kitty`, `Graphics` (`pics.take`) and what a picture is sent as (`PicturePixels`
+  `picturePixels`, `PictureSide` `pictureSideMax`, `PictureUncompressed`); `resize` sends the size
+  again when the cell's pixels changed, which is how Twin learns the new cell
+  (`TestCellChangeIsSaid`); `pictureRefused` says the first picture that is not drawn on stderr
+  and, in a line, through `Session.Notify`, from the pictures' goroutine; `loopEnded`
+  frees the pictures. Input: `onKeyDown` and
   `onMouseDown` are the container's (go-gui would move the focus for an unconsumed Tab, and marks
   a press handled as it focuses the grid), `onEvent` (the window's `OnEvent`) takes what no shape
   handles: characters, key ups, releases, moves, scrolls, `EventUnfocused` / `EventFocused`
@@ -1569,10 +1602,51 @@ all of the above ("Commands").
   `gridSize(w, h)` is the columns and rows of a window in logical pixels, `px(v)` a device length
   in the logical pixels go-gui draws in.
 - `render.go` — `renderer`: `setFrame` parses a frame into its grid only when `Seq` differs,
-  `draw(canvas)` draws it: backgrounds (one rectangle a run, those of the window's own colour left
-  out), marks, then text, each cluster alone at its cell. `canvas` is the four calls used of
-  `*gui.DrawContext` (a recorder in the tests). `fitScale` draws a cluster wider than its cells
-  smaller. `parses`, `draws`, `skipped` and `truncated` are read by `app` and the tests.
+  `draw(canvas)` draws it: pictures, backgrounds (one rectangle a run, those of the window's own
+  colour left out), marks, then text, each cluster alone at its cell. `canvas` is the six calls
+  used of `*gui.DrawContext` (a recorder in the tests). `fitScale` draws a cluster wider than its
+  cells smaller. `parses`, `draws`, `skipped` and `truncated` are read by `app` and the tests.
+  Pictures: `placeholders` takes a run of placeholder cells apart into stretches that go on from
+  one another (`placed`: `Cell.Placement`, then the picture held under that id, the cell inside
+  its grid), `tile` joins stretches of the same columns in rows that follow into a `tile`, and
+  `pictures` draws each tile with one `ImageClipped`: the whole picture at the one place its
+  grid's first cell gives (`fitPicture`: fitted into `cols`×`rows` cells with its shape kept,
+  centred, on whole device pixels, as a terminal fits a virtual placement), clipped to the tile's
+  cells, the clip `clipInset` inside them because go-gui rounds a clip outwards (the tests hold
+  it to `clipOf`, a copy of go-gui v0.102.0's internal `gpu.ClipRect`: the soft backend alone
+  would pass without the inset, and `TestClipRoundingIsGoGUIs` fails when the pinned version
+  changes, so that the copy is read again). go-gui draws a
+  canvas's images under its rectangles whatever the order of the calls, so a tile's background is
+  drawn only beside the picture. `pictureFilter` is linear, as a terminal smooths a picture, but
+  for a tiny one (`tinySide`, 128 pixels) enlarged `tinyEnlarged` (4) times or more, which is
+  nearest. A placeholder with no picture held is its background. `TestPictureCellsOutOfPlace`
+  holds the tiles to cells that go on from one another.
+- `pictures.go` — the pictures Twin sent (the header comment has the rules): Twin is asked for
+  `picturePixels` (2^23: a picture that fills 3840×2160 device pixels is sent pixel for pixel),
+  no side over `pictureSideMax` (4096, all go-gui registers) and a PNG that is not compressed
+  (in this process the bytes cost nothing; compressing 8 megapixels costs Twin half a second and
+  the window a quarter). `pictures.take` is the session's `Graphics` and only queues the bytes;
+  one goroutine at a time (`work`, in `round`s) reads them in order with `twin.DecodeGraphics`
+  (`read`) and runs each command (`run`): a deletion frees, a picture is bounded
+  (`decodePicture`: `pngBytesMax`, the PNG header's size against `picturePixels` and
+  `pictureSideMax`), decoded here by `image/png` (go-gui's `RegisterEncodedImage` takes 16 MiB of
+  PNG at most), its pixels given to go-gui as they are (`pixelsOf`: no copy of an opaque 8-bit
+  picture) by `gui.UseImage` under a name used once (`pictureSerial`), and held by id (`hold`),
+  the oldest let go past `picturesMax` (8) or `pictureBytesMax` (64 MiB: two of the largest).
+  go-gui's registry is budgeted and lets go of what it used least: `setRegistryBudget` gives it
+  `registryBudget` (what is held here and its own 32 MiB), and `get`, the renderer's lookup,
+  registers a picture again should it be gone, and returns it without its pixels, so that the
+  renderer, which keeps what it looked up from frame to frame, never keeps a deleted picture's. A picture a later command of the batch deletes,
+  replaces or loses is not decoded. A write that cannot be read, or more than `pendingBytesMax`
+  (128 MiB) waiting, forgets everything held (`forgetAll`): blank, never a wrong picture; on
+  an overflow the write that came last is kept. `refuse` says the first refusal (`refused`, the
+  app's `pictureRefused`). A panic in a decoder is recovered there (`read`, `run`); one anywhere
+  else in the reader ends that goroutine and `crashed` starts another, which forgets everything
+  held, and after `crashesMax` (3) within one busy spell gives pictures up, which is said whatever
+  was said before; no call of go-gui's is made with
+  the lock held but under a defer. `gen` grows with every change and `changed` (the app's
+  `wake`) has the window draw again; `close` frees everything. `parse`, `decode` and `bytesMax`
+  are fields for the tests.
 - `boxdraw.go` — U+2500 to U+259F as rectangles: `boxArms` (the weight of each character's four
   arms, checked against the Unicode names by `TestBoxArmsTable`), `drawLines` (light and heavy),
   `drawDouble` (all-double), `drawCorner` (rounded corners: a quarter circle and two strokes),
@@ -1640,9 +1714,18 @@ Rules a change must keep:
   fractional scales.
 - **Box drawing and block elements are rectangles** that reach their cell's edges in the same
   bands in every cell, never glyphs, so borders join and half-block pictures have no seams.
+- **A picture is drawn only where a placeholder cell names an image held**, at the place its
+  grid's first cell gives, clipped to whole cells: nothing here knows what a dialog or a scroll
+  is, and nothing of the protocol is parsed in `gui/` (`twin.DecodeGraphics`,
+  `cellgrid.Cell.Placement`). A cell whose picture is not held is blank, an id names one picture
+  at a time, and what cannot be read forgets everything rather than guess. Text of a file never
+  makes a placeholder cell (Twin's `unsafeRune`; `TestLivePictures` holds it in the window, with
+  a file's name and text that carry one). `Graphics` only queues: decoding is never on the
+  session's goroutine, nor on the window's thread.
 - **Nothing is drawn or parsed twice**: `setFrame` by `Seq`, `onDraw` only when go-gui's canvas
   cache misses (`TestRedrawOnlyOnChange`), and the renderer allocates nothing per frame
-  (`TestDrawAllocatesNothing`). A pass with nothing new still costs go-gui's own work, about 5 ms
+  (`TestDrawAllocatesNothing`, `TestDrawingPicturesAllocatesNothing`; `allocsPerRun` takes the
+  least of a few tries, since a session a test before closed may still have a command ending). A pass with nothing new still costs go-gui's own work, about 5 ms
   at 200×60 (see `version`).
 - **Build with `-tags prod`**; a test of what the tag changes goes in a `//go:build prod` file
   (`keys_dev_test.go` is its counterpart: `inspectorTakesF12`).
@@ -1687,8 +1770,9 @@ terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Gree
 Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
 rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
 selection; configuration (font, size, colours, the desktop's light or dark setting, a font
-fallback list: Hebrew falls back to whatever face go-glyph finds first); pictures (Kitty
-placeholders are left blank, `Kitty` is false); dragging files out (the session's `DragPaths` is
+fallback list: Hebrew falls back to whatever face go-glyph finds first); pictures shown over more
+than 2^23 device pixels or 4096 across (a pane of a window larger than 4K: sent smaller, and
+enlarged by the window); dragging files out (the session's `DragPaths` is
 ready and the last press is kept in `pointer.press`, the window does not ask yet); terminal
 plugins (`errPluginTerminal`; other programs run in the user's terminal emulator); packaging and the release build. Every pointer
 move still costs a pass of go-gui's (a window with an `OnEvent` has no idle moves).

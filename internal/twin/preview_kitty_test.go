@@ -242,7 +242,7 @@ func TestKittyImageSize(t *testing.T) {
 	if sent.Width != 4 || k.cols != 40 || k.rows != 20 { // 10×20 cells assumed: 400×400 shown
 		t.Errorf("small: sent %d, grid %d×%d", sent.Width, k.cols, k.rows)
 	}
-	if w, h := sendSize(4000, 3000, 4000, 3000); w*h > kittyMaxPixels || w != 1672 {
+	if w, h := sendSize(4000, 3000, 4000, 3000, 0, 0); w*h > kittyMaxPixels || w != 1672 || h != 1254 {
 		t.Errorf("large: %d×%d", w, h)
 	}
 	if k, _ := newKittyImage(ctx, img, halfBlockImage{}, 0, 5, g, color.Black); k != nil {
@@ -573,5 +573,100 @@ func TestKittyDiacriticsAreOneCell(t *testing.T) {
 		if ansi.StringWidth(cell) != 1 || ansi.StringWidthWc(cell) != 1 {
 			t.Errorf("diacritic %d (%U): %d, %d cells", i, kitty.Diacritic(i), ansi.StringWidth(cell), ansi.StringWidthWc(cell))
 		}
+	}
+}
+
+// What a Session's host may ask of a picture: more pixels than a terminal gets, no side
+// over a length, and a PNG that is not compressed. With none asked, a picture is sent as
+// twin-fm always sent it: the same size and the same bytes.
+func TestKittyPictureLimits(t *testing.T) {
+	for _, tt := range []struct {
+		w, h, dw, dh       int // The picture, and the size it is shown at
+		maxPixels, maxSide int
+		tw, th             int // The size it is sent at
+	}{
+		{4000, 3000, 4000, 3000, 0, 0, 1672, 1254},          // twin-fm: 2^21 pixels
+		{4000, 3000, 4000, 3000, -5, -5, 1672, 1254},        // Nothing asked, however it is written
+		{4000, 3000, 1200, 900, 0, 0, 1200, 900},            // Under them: as it is shown
+		{640, 480, 2560, 1920, 1 << 23, 4096, 640, 480},     // Never enlarged, whatever is asked
+		{4000, 3000, 3840, 2160, 1 << 23, 4096, 3840, 2160}, // A 4K window's pixels: as it is shown
+		{8000, 6000, 8000, 6000, 1 << 23, 0, 3344, 2508},    // 2^23 pixels
+		{9000, 1000, 9000, 1000, 1 << 23, 0, 8688, 965},     // Under 2^23, with a side of any length
+		{9000, 1000, 9000, 1000, 1 << 23, 4096, 4096, 454},  // A side of 4096 at most
+		{1000, 9000, 1000, 9000, 1 << 23, 4096, 454, 4096},  // Either side
+		{5000, 4000, 5000, 4000, 1 << 24, 4096, 4096, 3276}, // The side, where the pixels allow more
+		{4000, 3000, 4000, 3000, 0, 1000, 1000, 750},        // A side alone, under twin-fm's pixels
+		{3000, 1, 3000, 1, 0, 100, 100, 1},                  // Never less than a pixel
+	} {
+		tw, th := sendSize(tt.w, tt.h, tt.dw, tt.dh, tt.maxPixels, tt.maxSide)
+		if tw != tt.tw || th != tt.th {
+			t.Errorf("%d×%d shown at %d×%d, %d pixels and a side of %d at most: sent at %d×%d, want %d×%d", tt.w, tt.h, tt.dw, tt.dh, tt.maxPixels, tt.maxSide, tw, th, tt.tw, tt.th)
+		}
+	}
+
+	saved := kittyNextID.Load()
+	t.Cleanup(func() { kittyNextID.Store(saved) })
+	img := image.NewNRGBA(image.Rect(0, 0, 2400, 1600))
+	for y := range 1600 {
+		for x := range 2400 {
+			img.SetNRGBA(x, y, color.NRGBA{uint8(x*7 + y), uint8(y*3 + x/5), uint8((x * y) >> 6), uint8(200 + (x+y)%56)})
+		}
+	}
+	bg := color.RGBA{22, 24, 29, 255}
+	ctx := context.Background()
+	const cols, rows = 150, 60 // 2400×1920 pixels of 16×32: the picture fills its width, 2400×1600
+	sent := func(g graphicsSpec) (k *kittyImage, data []byte, cfg image.Config) {
+		t.Helper()
+		kittyNextID.Store(1000)
+		k, err := newKittyImage(ctx, img, halfBlockImage{}, cols, rows, g, bg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = sentPNG(t, k.transmit)
+		if cfg, err = png.DecodeConfig(bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+		return k, data, cfg
+	}
+	// twin-fm's: at most 2^21 pixels, compressed for speed; the very bytes of the picture
+	// scaled as ever and written as ever.
+	plain := graphicsSpec{kitty: true, cellW: 16, cellH: 32}
+	k, data, cfg := sent(plain)
+	if cfg.Width != 1773 || cfg.Height != 1182 || k.cols != 150 || k.rows != 50 {
+		t.Fatalf("twin-fm's: %d×%d pixels in %d×%d cells", cfg.Width, cfg.Height, k.cols, k.rows)
+	}
+	var want bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&want, fitImage(img, 1773, 1182, bg)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, want.Bytes()) || !bytes.Equal(k.transmit, kittyTransmit(k.id, 150, 50, want.Bytes(), false)) {
+		t.Errorf("twin-fm's picture is not the bytes it was: %d bytes of PNG, want %d", len(data), want.Len())
+	}
+	// A window's: its own pixels, the same grid, the same pixels whether compressed or not.
+	large := plain
+	large.maxPixels, large.maxSide = 1<<23, 4096
+	k, data, cfg = sent(large)
+	if cfg.Width != 2400 || cfg.Height != 1600 || k.cols != 150 || k.rows != 50 || len(data) >= 3*2400*1600 {
+		t.Errorf("a window's: %d×%d pixels in %d×%d cells, %d bytes", cfg.Width, cfg.Height, k.cols, k.rows, len(data))
+	}
+	raw := large
+	raw.uncompressed = true
+	_, uncompressed, cfg := sent(raw)
+	if cfg.Width != 2400 || cfg.Height != 1600 || len(uncompressed) < 3*2400*1600 || len(uncompressed) > 4*2400*1600+1<<20 {
+		t.Errorf("not compressed: %d×%d pixels in %d bytes", cfg.Width, cfg.Height, len(uncompressed))
+	}
+	a, errA := png.Decode(bytes.NewReader(data))
+	b, errB := png.Decode(bytes.NewReader(uncompressed))
+	if errA != nil || errB != nil || !bytes.Equal(a.(*image.RGBA).Pix, b.(*image.RGBA).Pix) {
+		t.Errorf("the picture differs with the compression: %v, %v", errA, errB)
+	}
+	side := plain
+	side.maxSide = 1000
+	if _, _, cfg = sent(side); cfg.Width != 999 || cfg.Height != 666 { // 1000×666 asked, and its shape kept
+		t.Errorf("a side of 1000 at most: %d×%d", cfg.Width, cfg.Height)
+	}
+	// Each is a picture of its own to the preview cache, and twin-fm's key is what it was.
+	if plain == large || large == raw || plain != (graphicsSpec{kitty: true, cellW: 16, cellH: 32}) {
+		t.Error("the options do not tell the pictures apart")
 	}
 }
