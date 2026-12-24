@@ -91,9 +91,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, refit, flash, read, m.syncImages(), m.syncConns())
 }
 
+// userInput reports whether msg is the user acting on Twin: a key pressed, a click, a turn of
+// the wheel, a paste. A key held down is not counted again where the terminal marks its
+// repeats: the press before them was. (No host marks them yet: Twin asks a terminal for no
+// event types and twin-gui's window sends none, so today every repeat counts.) Releases, the pointer's moves, the focus and the
+// window's size do nothing by themselves. A new kind of input goes here
+// (TestUserInputCounts fails for one it does not know).
+func userInput(msg tea.Msg) bool {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		return !msg.IsRepeat
+	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.PasteMsg:
+		return true
+	}
+	return false
+}
+
 // route is Update without the jobs' snapshot.
 func (m model) route(msg tea.Msg) (model, tea.Cmd) {
 	var cmd tea.Cmd
+	if userInput(msg) { // Before what it does, which may be to start a plugin
+		m.inputs++
+	}
 	switch msg := msg.(type) {
 	case result:
 		cmd = msg.apply(&m)

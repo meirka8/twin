@@ -318,7 +318,7 @@ func TestTrampolineResultsWaitForThePane(t *testing.T) {
 	}
 	id := m.leftPane.id
 	was := spotOf(&m.leftPane)
-	for _, msg := range []result{programExitedMsg{ran: true}, paneRereadMsg{paneID: id}, sshLoginMsg{paneID: id, target: fakeHost, was: was}} {
+	for _, msg := range []result{programExitedMsg{ran: true}, paneRereadMsg{paneID: id, until: m.keyClock().Add(time.Hour)}, sshLoginMsg{paneID: id, target: fakeHost, was: was}} {
 		c := m
 		c.leftPane.loadSeq, c.leftPane.pending = 7, 7
 		seq := c.leftPane.loadSeq
@@ -570,24 +570,14 @@ func TestTrampolineCloseWhileOpening(t *testing.T) {
 	l.noSockets()
 }
 
-// A session with a terminal still refuses a terminal plugin, and says so; the splits of a
-// multiplexer are disabled in any window, also after the config is read again; and Terminal
+// The splits of a multiplexer are disabled in any window, also after the config is read again; and Terminal
 // needs a program that knows the trampoline's role.
 func TestSessionTerminalOption(t *testing.T) {
 	l := newHostedLab(t)
 	dir := t.TempDir()
 	writeFiles(t, dir, "x", "z.txt")
-	prog := filepath.Join(l.dir, "p.sh")
-	if err := os.WriteFile(prog, []byte("#!/bin/sh\ntouch ran\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	s := hostedSession(t, l, "pty", dir, nil)
-	s.start(pluginTerminalCmd(pluginRun{what: "Plugin P", argv: []string{prog}, dir: dir}))
-	waitIdle(t, s)
 	inspect(t, s, func(m *model) {
-		if want := "Plugin P: " + errPluginTerminal.Error() + "\n"; sessionLog(m) != want {
-			t.Errorf("the log has %q, want %q", sessionLog(m), want)
-		}
 		for range 2 {
 			for _, name := range []string{"shell_split", "edit_split"} {
 				if a, ok := m.actionNamed(name); !ok || a.available(m) || !strings.Contains(a.needs, "multiplexer") {

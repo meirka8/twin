@@ -39,7 +39,8 @@ missing) and `TWIN_TMUX_REQUIRED=1` (the real tmux tests fail without tmux 3.0 o
 `TWIN_7Z_REQUIRED=1` (`TestSevenZipRealProgram` fails without 7zz, 7z or 7za). A last
 step fails the run unless `TestMoveAcrossRealDevices`, `TestTrashAcrossRealDevices`,
 `TestTrashKeyAcrossRealDevices`, `TestQuoteRoundTripRealShells`, `TestRealTmuxSplit`,
-`TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone` and `TestSevenZipRealProgram` passed in the log.
+`TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone`, `TestSevenZipRealProgram`, `TestUserInputCounts`
+(skips without Bubble Tea's source, as under `-trimpath`) and `TestTerminalPluginInTwin` (skips without `/dev/ptmx`) passed in the log.
 The tmpfs has `nr_inodes` for `perf_test.go`'s folder of 100,000 entries: a separate step, without
 `-race`, runs `TWIN_PERF_REQUIRED=1 go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' ./internal/twin` (the
 first paint, best of 5, under 250 ms or `TWIN_PERF_LIMIT_MS`; skipped under `-race`), and the last
@@ -117,7 +118,9 @@ only `cmd/twin-fm/main.go` is elsewhere:
   then a second REALPATH; `directoryLoadedMsg.realDir` / `pane.realDir` record it when both
   agree, else the listing notes it changed; a connection's failure on the first REALPATH is
   the result at once, with `keepShown`; the climb uses it too); `refreshCmd` is for after an operation and
-  climbs to the nearest existing ancestor. Each request takes the next `loadSeq`; the result
+  climbs to the nearest existing ancestor. Each request takes the next `loadSeq` through `pane.ask(src, dir)`, the only place that sets
+  `pending`, `pendingSrc` and `pendingDir` (`TestOnlyAskSetsPending`), by which `pane.leaving()` says the pane is on
+  its way to another folder; the result
   carries its pane id, `seq`, source and directory, and `applyListing` installs it only if it is
   the last request or a newer listing of the directory shown (`shownSeq`). `pane.all` is the whole listing, `pane.files` what the pane shows of it: `arrange()` rebuilds
   `files` from `all` after a sort, a filter, a hidden-files toggle or a listing, and the cursor,
@@ -519,11 +522,16 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `hosted.sent` and waits for how it ended (`readTerminalResult`: `*hostedExitError`, which
   `isExitStatus` takes as an exit status, `*hostedStartError`, `errTerminalGone`). An emulator's exit
   with success means nothing (hand-over to a server) and it is never killed. `halt` / `cleanUp` are
-  Close's: the programs run on. At most `terminalsMax` at a time. What keeps a program from being
+  Close's: the programs run on, but for a terminal plugin (`hostedHooks.plugin`,
+  `terminalRequest.Plugin`), which its trampoline ends; `hostedHooks.kill` sends `packetKill` for one
+  that wrote too much, and waits `killWait` for the answer. The flags of `packetExited` say that the
+  terminal was closed or a plugin stopped too often; `terminalVersion` goes up with any change of the
+  protocol. At most `terminalsMax` at a time. What keeps a program from being
   handed over (`handOver`) is a `*notStartedError`: worded without the program's name, with no reread,
   and a refused command line is the draft again. Residual risk: any process running as the user
   can read the token from the command line, connect first and receive the request (argv,
-  environment, the folder's descriptor), and can report a status for a program that never ran; a
+  environment, the folder's descriptor), can report a status for a program that never ran and, for a
+  terminal plugin, write its reply; a
   sandbox that shares the runtime folder and sees host PIDs can do the same and reach a folder
   outside it through the descriptor. The barriers are the 0700 folders and the same-uid check on
   both ends, that is, the user's own account. A replacement between the recheck and the exec is still
@@ -532,11 +540,16 @@ only `cmd/twin-fm/main.go` is elsewhere:
   and for hours), so a caller of `programInTerminal` repeats in `recheck` every check it made at the key
   press, folders passed by path included, and its result never acts on the pane as it is by then:
   `programExitedMsg` only rereads (after a listing on its way: `whenListed`, `paneRereadMsg`), and
+  a plugin's moves wait for such a listing too (`pluginMovesMsg`) and then pass `plugin_reply.go`'s guards;
   `sshLoginMsg` / `sftpConnectedMsg` move the pane only if it still shows what it did (`paneSpot`).
 - `terminal_child.go` — the trampoline, `terminalChild`: this program run by the emulator (the
   header comment has the rules). It marks every descriptor close-on-exec, asks the session what to
   run, refuses without a terminal (`errNoTTY`) and runs it as the terminal's foreground group (`lendTerminal`, `waitExitStops`,
-  `setForeground`, shared with `plugin_terminal.go`), never killing it; `terminalEnviron` is the
+  `setForeground`, shared with `plugin_terminal.go`), never killing it, except a terminal plugin
+  (own group always, `Pdeathsig`, RLIMIT_CORE 0 set on the trampoline before the start; the group killed when
+  the leader ends, on `packetKill`, past `pluginStopsMax` stops, and `terminalPluginGrace` (2 s) after the
+  SIGHUP it gets when its terminal closes or `watchSession` sees the session gone; `terminalHungUp` looks
+  at the terminal once more when it ends); `terminalEnviron` is the
   caller's environment with the variables of `terminalVar` from the trampoline's own. Tests
   (`terminal_host_test.go`, `terminal_session_test.go`): the test binary is the emulator
   (`fakeTerminal`), the trampoline and the program (`fakeHosted`), told apart by their first
@@ -710,22 +723,35 @@ only `cmd/twin-fm/main.go` is elsewhere:
   focus/select of its pane and drops its reload; `checkReplyName`: `checkFileName` and no U+FFFD).
 - `plugin_reply.go` — the moves applied (the header comment has the rules): `pluginTarget` (pane id,
   source, folder, `dirID`, `sent`, and what the next key acts on: `cursor`, `selected`, `lost`;
-  `targetOf`) and `stillOn` (same source, path and folder identity), `m.shownPane(id)` (a hidden tab
-  is gone), `m.holdsFocus` (a focus or select is held to more: dropped with a modal open, a quick
-  search, or the cursor or selection changed since the request; reload still applies),
-  `m.applyMoves` (stale: `logNotice`; `gotoMove` through `loadDirectoryCmd(localFS{}, …)`, dropped
-  with a note while a modal is open or the pane has a quick search; its listing carries a
-  `pluginGoto` in `directoryLoadedMsg.byPlugin`, and `m.heldGoto` checks the same again, plus the
-  pane's `loadSeq` and `stillOn`, when it lands). A focus, select or goto that applies sets
-  `m.pluginMoved` (by `keyClock`); for `pluginMoveGuard` (0.5 s) `action.do` refuses the
+  and where the keyboard was: `active`, `panel`; `m.targetOf`) and `stillOn` (same source, path and folder identity), `m.shownPane(id)` (a hidden tab
+  is gone). The rule: a focus, select or goto applies only if the user gave Twin no input since the request.
+  `m.inputs` counts it in one place, `route` (`userInput` in update.go: key presses but marked repeats, clicks, the
+  wheel, pastes; `TestUserInputCounts` knows every message type of Bubble Tea), and `pluginTarget.inputs` is its
+  value at the request (`pressedSince`). Under it `m.changed` still compares the state, for what changes without
+  the user: a modal, a quick search, the cursor or selection, the pane with the keyboard (side panel included), a
+  pane `leaving()` for a folder that is not the reply's own goto (`pluginTarget.going`). `m.holdsFocus` is both; do not
+  loosen either. Panes are known by id (`swap_panes`). A reload still applies, but not to a leaving pane.
+  `m.applyMoves` is `checkGotos`, then `doMoves`. `checkGotos`, before any move, drops a goto (`logNotice`,
+  and a note where the user should know) unless its pane is `stillOn` and `userMovedOn` finds both panes of the request as
+  those rules want them; `doMoves` does the focuses and selects (stale: `logNotice`), stamps
+  `pluginMoved`, then asks for the gotos (`gotoMove`: `loadDirectoryCmd(localFS{}, …)`, its listing marked with a
+  `pluginGoto` in `directoryLoadedMsg.byPlugin`). `m.heldGoto` checks it all again when the listing lands, plus the
+  pane's `loadSeq`, against `pluginGoto.expect`: the two panes as the reply left them, shared by its gotos
+  (`landed` updates it), and drops one later than `pluginGoto.until` (`pluginHoldMax`); under a hidden tab it
+  clears `pending`, so the tab is read when shown. A focus, select or goto that applies sets
+  `m.pluginMoved` (by `keyClock`, read once the moves are done); for `pluginMoveGuard` (0.5 s) `action.do` refuses the
   `pluginGuarded` actions (copy, move, trash, trash_ask, delete_permanently, rename,
   multi_rename, pack, user_menu, chmod, chown, and every `plugin.*`: `isPluginGuarded`) with
   "press again" (`pluginJustMoved`, `pluginHeldNotice`), and the places that choose the work
   check again through `m.pluginHeld` (`openUserMenu`, `runMenuEntry`, `runPlugin`,
   `chmodTargets`, `chownTargets`). After a
-  terminal plugin `m.startMoves` asks for the gotos, then lists the other shown panes in one command,
-  `pluginRelistedMsg`, whose `apply` installs the listings and then does the focus and select and
-  the notice. `pane.namedEntry` (exact name among `files`: twice, hidden, missing), `focusNamed`,
+  terminal plugin `m.startMoves` lists the shown panes again, each in its own command: those the moves need
+  (`pluginMoves.needs`: a pane's own, both for a goto) through a `relisting`, which gathers them for
+  `pluginRelistedMsg`; its `apply` checks the gotos, installs the listings, then does the moves and the notice. A pane
+  with a goto is reread only if it stays (dropped, held or not listable). It first waits (`pluginMovesMsg`) while a needed pane
+  has a listing on its way, and rereads another such pane later (`rereadCmd`, `rereadLater`: `paneRereadMsg`, which after `pluginHoldMax` asks anyway unless the pane is leaving): no reread or `reload` calls a pane back. Either wait ends after
+  `pluginHoldMax` (5 s): every move dropped (`dropHeld`). `pane.entryNames` indexes the pane's entries once a
+  reply (`find`: exact name among `files`, else twice, hidden or missing), for `focusNamed` and
   `selectNamed` (a new map; a `set` that picks clears `selectionLost`, an `add` never does, a set to
   nothing over a selection sets it).
 - `plugin_terminal.go` — terminal plugins (`terminal = true`; the header comment has the rules):
@@ -744,6 +770,12 @@ only `cmd/twin-fm/main.go` is elsewhere:
   makes the `pluginDoneMsg` with `ran`. Tests: `stubTerminal`, the fake's `term*` modes, and a
   real pseudo-terminal session (`termhost`, `TestTerminalPluginTakesTheTerminal`: stdin
   /dev/null, the terminal on another descriptor, a plugin whose exec fails, then one that runs).
+  In a session `pluginExec.runHosted` runs it through `terminalHost.run` with the same `command` (request,
+  reply pipe and checked program as descriptors, run as `/proc/self/fd/5` by the trampoline); Twin keeps
+  the pipe's read end, with the same cap and `endReply`. `pluginRun.recheck` (plugin.go) looks again, once the
+  terminal is open, at the entries, the folder and its real_dir, the other pane's folder and the
+  program's mode and owner, and refuses, never rebuilding the request. A reply counts only from a plugin that
+  ended with success with its terminal still open (`closed`). Tests: `plugin_session_test.go`.
 - `find.go` — Find files (the header comment has the rules). `findSpec` is what to look for
   (`compile` gives a `findMatch`); `runFind` runs `fd`/`fdfind` (names) or `rg` (content) when
   `lookTool` finds them, else `walkFind`, a walk on the `fdwalk.go` helpers. Programs start through
@@ -1412,10 +1444,9 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   The seams go through `activeHost`, one `sessionHost` a process (`ErrSessionOpen`); `twin-fm`
   never sets it, so each seam falls through to what it did: `copyToClipboardCmd`, `cellSize()`,
   `programInTerminal` (what `runWith` and the ssh login call in place of `execProcess`) and
-  `pluginInTerminal` (in place of `execPlugin`). With `SessionOptions.Terminal` the first runs the
+  `pluginInTerminal` (in place of `execPlugin`). With `SessionOptions.Terminal` both run the
   program in the user's terminal emulator (`terminal_host.go`; `NewSession` refuses the option in a
-  program that did not call `ChildMain(TerminalRole)`); without it, and always for a terminal plugin
-  (`errPluginTerminal`), the program is refused (`errNeedsTerminal`). The callback that releases what
+  program that did not call `ChildMain(TerminalRole)`); without it the program is refused (`errNeedsTerminal`). The callback that releases what
   the command held runs either way; once a session ran in the process (`sessionsRan`) a late one
   never reaches `tea.Exec`. In a session `setActions` disables `shell_split` and `edit_split`
   (`windowActions`, actions.go). `logNoticeMsg` puts a line of the host side's in the log.
@@ -1773,8 +1804,7 @@ selection; configuration (font, size, colours, the desktop's light or dark setti
 fallback list: Hebrew falls back to whatever face go-glyph finds first); pictures shown over more
 than 2^23 device pixels or 4096 across (a pane of a window larger than 4K: sent smaller, and
 enlarged by the window); dragging files out (the session's `DragPaths` is
-ready and the last press is kept in `pointer.press`, the window does not ask yet); terminal
-plugins (`errPluginTerminal`; other programs run in the user's terminal emulator); packaging and the release build. Every pointer
+ready and the last press is kept in `pointer.press`, the window does not ask yet). Every pointer
 move still costs a pass of go-gui's (a window with an `OnEvent` has no idle moves).
 
 ## Releasing

@@ -156,8 +156,7 @@ func (p *pane) historyCmd(order []int) tea.Cmd {
 	if len(order) == 0 {
 		return nil
 	}
-	p.loadSeq++
-	p.pending, p.pendingSrc = p.loadSeq, localFS{}
+	p.ask(localFS{}, p.history.entries[order[0]].path)
 	type try struct {
 		index int
 		path  string

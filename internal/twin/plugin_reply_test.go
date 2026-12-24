@@ -1,6 +1,7 @@
 package twin
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -28,18 +30,31 @@ const (
 	fakePluginStops = "TWIN_FAKE_PLUGIN_STOPS" // How many times "termstop" stops itself
 	fakePluginProg  = "TWIN_FAKE_PLUGIN_PROG"  // The plugin "termhost" runs
 	fakePluginBad   = "TWIN_FAKE_PLUGIN_BAD"   // The plugin "termhost" runs first, whose exec fails
+	fakePluginLab   = "TWIN_FAKE_PLUGIN_LAB"   // The hostedLab "termwait" and "termstay" tell that they run
 )
 
 // fakeTerminalPlugin is the test binary as a terminal plugin: "terminal" logs what it was
 // given, writes to its standard output and the text to fd 4; "termflood" writes to fd 4 for
 // ever; "termstop" stops itself first; "termhost" is Twin, in a terminal of its own, running
-// "terminal" (TestTerminalPluginTakesTheTerminal).
+// "terminal" (TestTerminalPluginTakesTheTerminal); "termtwin" is Twin whole, in one
+// (TestTerminalPluginInTwin). For a session (plugin_session_test.go):
+// "termwait" waits for a line typed, or the end of its terminal, and then replies;
+// "termleave" does too, with a program it leaves in its group, whose pid it tells the lab;
+// "termstay" writes half a reply, ignores what it is told to end by and stays, as does a
+// program it left in its group, whose pid it tells the lab.
 func fakeTerminalPlugin(mode string) int {
 	if mode == "termhost" {
 		return fakeTerminalHost()
 	}
+	if mode == "termtwin" {
+		return fakeTerminalTwin()
+	}
 	if mode == "termsleep" {
 		time.Sleep(3 * time.Second) // Out of the group: nothing kills it, so not for long
+		return 0
+	}
+	if mode == "termsit" {
+		time.Sleep(time.Minute) // Until it is killed
 		return 0
 	}
 	req, reply := os.NewFile(pluginRequestFD, "request"), os.NewFile(pluginReplyFD, "reply")
@@ -62,6 +77,30 @@ func fakeTerminalPlugin(mode string) int {
 		}
 	}
 	switch mode {
+	case "termwait":
+		tellLab(os.Getenv(fakePluginLab), hostedSeen{Who: "program", PID: os.Getpid(), PPID: os.Getppid()})
+		signal.Ignore(syscall.SIGHUP) // It ends well whatever happens
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	case "termleave":
+		exe, _ := os.Executable()
+		child := exec.Command(exe)
+		child.Env = append(os.Environ(), fakePluginEnv+"=termsit")
+		if err := child.Start(); err != nil {
+			return 7
+		}
+		tellLab(os.Getenv(fakePluginLab), hostedSeen{Who: "program", PID: os.Getpid(), PPID: os.Getppid(), Args: [][]byte{[]byte(strconv.Itoa(child.Process.Pid))}})
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	case "termstay":
+		signal.Ignore(syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+		exe, _ := os.Executable()
+		child := exec.Command(exe)
+		child.Env = append(os.Environ(), fakePluginEnv+"=termsit")
+		if err := child.Start(); err != nil {
+			return 7
+		}
+		_, _ = fmt.Fprint(reply, `{"version":1,"notice":"ha`)
+		tellLab(os.Getenv(fakePluginLab), hostedSeen{Who: "program", PID: os.Getpid(), PPID: os.Getppid(), Args: [][]byte{[]byte(strconv.Itoa(child.Process.Pid))}})
+		time.Sleep(time.Minute) // Until it is killed
 	case "termflood":
 		line := []byte(strings.Repeat("x", 4095) + "\n")
 		for {
@@ -167,7 +206,7 @@ func replyFor(t *testing.T, m model, reply string, ran bool) pluginDoneMsg {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := pluginDoneMsg{what: "Plugin Fake", ran: ran, targets: [2]pluginTarget{targetOf(m.activePane(), true), targetOf(m.inactivePane(), true)}}
+	done := pluginDoneMsg{what: "Plugin Fake", ran: ran, targets: [2]pluginTarget{m.targetOf(m.activePane(), true), m.targetOf(m.inactivePane(), true)}}
 	return replied(done, r, true)
 }
 
@@ -717,24 +756,7 @@ func TestTerminalPluginFailures(t *testing.T) {
 // The terminal plugin's group is the terminal's foreground while it runs, and Twin's is
 // again afterwards: the test binary is Twin in a session of its own on a pseudo-terminal.
 func TestTerminalPluginTakesTheTerminal(t *testing.T) {
-	master, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		t.Skipf("no pseudo-terminal: %v", err)
-	}
-	ptm := os.NewFile(uintptr(master), "ptmx")
-	defer ptm.Close()
-	if err := unix.IoctlSetPointerInt(master, unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatal(err)
-	}
-	n, err := unix.IoctlGetInt(master, unix.TIOCGPTN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pts, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pts.Close()
+	ptm, pts := openPTY(t)
 	var screen bytes.Buffer
 	read := make(chan struct{})
 	go func() { // What the terminal shows, until the test closes it

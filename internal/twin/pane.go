@@ -32,8 +32,10 @@ type pane struct {
 	searching bool            // Opened by quick_search: takes typed keys while empty (typing)
 	loadSeq   int             // Number of the last listing asked for; see loadDirectoryCmd
 	pending   int             // loadSeq of a listing asked for and not answered yet; 0 if none
-	// pendingSrc is the source of the listing pending asks for.
+	// pendingSrc and pendingDir are what the listing pending asks for: the source and the
+	// folder. Only ask sets them.
 	pendingSrc Source
+	pendingDir string
 	shownSeq   int    // Number of the listing shown, -1 before the first
 	dirID      fileID // Identity of the directory shown, if its source tells
 	// realDir is the real path of the directory shown as its listing found it, for a source
@@ -178,9 +180,10 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 		m.offerSFTPLogin(msg.paneID, s.conn.target, msg.requested, msg.err)
 		errs = nil
 	}
-	if held, note := m.heldGoto(msg); held {
-		return m.notify(note) // Nothing moves: see pluginGoto
+	if held, cmd := m.heldGoto(msg); held {
+		return cmd // Nothing moves: see pluginGoto
 	}
+	var landed *pane // Moved by a plugin's goto
 	var cmds []tea.Cmd
 	installed := false
 	panes := m.panes()
@@ -211,12 +214,14 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 			cmds = append(cmds, m.recordVisit(p, msg, from, dir, focus, first))
 			p.shownSeq = msg.seq
 			if msg.byPlugin != nil {
-				m.pluginMoved = m.keyClock() // See pluginGuarded
+				landed = p
 			}
 		}
 		if !shown && latest && shownTab && p.stale {
 			// The listing showTab left to come failed: read where the tab is, or above it
 			cmds = append(cmds, p.refreshCmd(""))
+		} else if !shown && latest && msg.byPlugin != nil && msg.byPlugin.ran {
+			cmds = append(cmds, m.rereadCmd(p)) // The goto failed: the pane was left out for it
 		}
 		if shown && shownTab {
 			p.stale = false
@@ -240,16 +245,32 @@ func (msg directoryLoadedMsg) apply(m *model) tea.Cmd {
 		cmds = append(cmds, m.retargetWatch()) // The pane may be elsewhere now
 		m.closeStaleFilters()
 	}
-	return tea.Batch(append(cmds, m.reportError(errors.Join(errs...)))...)
+	cmds = append(cmds, m.reportError(errors.Join(errs...)))
+	if landed != nil {
+		m.landed(msg.byPlugin, landed) // Last: see pluginGuarded
+	}
+	return tea.Batch(cmds...)
 }
 
 // loadDirectoryCmd lists dir of src for the pane: its own location to reload, another one
 // to navigate. The pane moves there only once the listing succeeds (see applyListing), and
 // only if it asks for no other listing in the meantime: each request is numbered.
 func (p *pane) loadDirectoryCmd(src Source, dir, focusPath string) tea.Cmd {
-	p.loadSeq++
-	p.pending, p.pendingSrc = p.loadSeq, src
+	p.ask(src, dir)
 	return p.listCmd(p.loadSeq, src, dir, focusPath, false)
+}
+
+// ask numbers a new request of the pane, for the listing of dir of src. Every listing the
+// pane is given goes through it, so that leaving is right.
+func (p *pane) ask(src Source, dir string) {
+	p.loadSeq++
+	p.pending, p.pendingSrc, p.pendingDir = p.loadSeq, src, dir
+}
+
+// leaving reports whether the pane is on its way to another folder than the one it shows: a
+// listing of it is asked for and has not come.
+func (p *pane) leaving() bool {
+	return p.pending != 0 && (p.pendingSrc != p.source || p.pendingDir != p.path)
 }
 
 // reloadCmd lists the pane's own directory again, with the cursor on focusPath if given,
@@ -261,8 +282,7 @@ func (p *pane) reloadCmd(focusPath string) tea.Cmd {
 // refreshCmd is reloadCmd after an operation that may have removed the pane's directory:
 // if it is gone, the pane goes to its nearest ancestor that is still there.
 func (p *pane) refreshCmd(focusPath string) tea.Cmd {
-	p.loadSeq++
-	p.pending, p.pendingSrc = p.loadSeq, p.source
+	p.ask(p.source, p.path)
 	return p.listCmd(p.loadSeq, p.source, p.path, focusPath, true)
 }
 
@@ -727,8 +747,7 @@ func (p *pane) leaveCmd() tea.Cmd {
 		outDir, focus = p.backDir(), ""
 	}
 	// Where it was entered from may be gone since: then its nearest ancestor that is left.
-	p.loadSeq++
-	p.pending, p.pendingSrc = p.loadSeq, out
+	p.ask(out, outDir)
 	return p.listCmd(p.loadSeq, out, outDir, focus, true)
 }
 

@@ -158,13 +158,20 @@ The reply may also move the panes. These fields are part of version 1, and all o
 - Each move applies only while its pane still shows the folder of the request (the same source,
   path and folder, not one put at its path since) and is shown (not a hidden tab). Otherwise the
   move is dropped, and the error log says so.
-- `focus` and `select` decide what your next key acts on, so they are held to more: they
-  are dropped, and the notice and the log say why, while a dialog is open (the palette, a
-  question), while the pane has a quick search, or when you moved the pane's cursor or changed
-  its selection after the plugin started. A `goto` is dropped the same way while a dialog is open
-  or the pane has a quick search, since the pane would move under your next key, also when the
-  dialog opens before the folder is listed. A `reload`, which keeps the folder, still applies.
-- For half a second after a plugin moved a cursor, a selection or a pane, Copy, Move, Trash,
+- `focus`, `select` and `goto` apply only if you have not pressed a key, clicked, turned the wheel or
+  pasted in Twin since you started the plugin: they decide what your next key acts on, or where it
+  copies to. Otherwise they are dropped, and the notice and the log say why. It does not matter
+  whether what you did shows, or whether you undid it. A key you hold down counts once if your
+  terminal says that it repeats. A terminal plugin takes the terminal, so keys typed into it do
+  not count, nor do those typed into its window when it runs from `twin-gui`.
+- They are dropped too when something changed without you: a dialog came up, the pane is on its way
+  to another folder, or its cursor or selection is not what it was (its entry was removed and the
+  pane read again). A `goto` is held to all this for both panes, whichever it moves, until its folder
+  is listed, and is dropped if that takes more than 5 seconds. The reply's own `focus` and `select`
+  do not count.
+- A `reload`, which keeps the folder, applies whatever you did, but not to a pane on its way to
+  another folder.
+- For half a second after a plugin finished moving a cursor, a selection or a pane, Copy, Move, Trash,
   Delete, Rename, Multi-Rename, Pack, Permissions, Owner, the user menu (opening it and running
   an entry) and every plugin refuse with "A plugin just changed the panes; press again", so a
   key you pressed at that instant does not act on what the plugin chose.
@@ -245,6 +252,14 @@ something, such as a picker. All of the above holds, with these differences:
 - The panes are read again afterwards, and `focus` and `select` apply to those listings, so they
   find the files the plugin made. If a program the plugin started outside its process group keeps
   fd 4 open, Twin stops waiting after half a second, reports it, and applies none of the reply.
+- If a pane the moves need (its own; for a `goto`, both) is still loading 5 seconds later, a server
+  that does not answer say, none of the moves apply, and the notice and the log say so.
+- From Twin's window (`twin-gui`) the plugin runs in your terminal emulator
+  ([`[gui] terminal`](manual.html#configuration)), in a window of its own, with the same descriptors, folder and
+  request, and you can go on using Twin meanwhile. If an entry or a folder the request names changed
+  while the terminal opened, nothing is run. If you do anything in Twin before it ends, the reply moves
+  no pane, as above. Closing the plugin's terminal, or Twin's window, ends the
+  plugin: it gets SIGHUP and is killed after 2 seconds, and none of its reply is applied.
 
 A picker with [fzf](https://github.com/junegunn/fzf) that puts the cursor on the file you choose
 (it needs `jq`):

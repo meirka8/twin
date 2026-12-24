@@ -430,7 +430,7 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	// in the notice, the toast and the log.
 	for _, name := range hostileNames {
 		moved := m
-		targets := [2]pluginTarget{targetOf(moved.activePane(), true), targetOf(moved.inactivePane(), true)}
+		targets := [2]pluginTarget{moved.targetOf(moved.activePane(), true), moved.targetOf(moved.inactivePane(), true)}
 		reply := pluginReply{Notice: name, Focus: asJSON(t, replyFocus{Name: name}),
 			Select: asJSON(t, replySelect{Pane: "other", Names: []string{name, name + "\x1b[2J.gone"}}),
 			Goto:   asJSON(t, replyGoto{Path: "rel\x1b]0;x\a" + name}), Reload: asJSON(t, name)}

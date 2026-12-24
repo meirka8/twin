@@ -39,7 +39,8 @@ import (
 //     its host says it can (Terminal), and refuses it otherwise (errNeedsTerminal); it
 //     never reaches tea.Exec or flushInput's /dev/tty. terminal is a seam for the tests
 //     only. A program in a terminal emulator outlives the session: Close lets go of it and
-//     never ends it. Once Close
+//     never ends it, but for a terminal plugin, whose reply nobody would read: its
+//     trampoline ends it. Once Close
 //     starts, the host is closed: a command still running starts no call of its functions
 //     once Close has returned, but for one already past the check (closed is looked at,
 //     then the function called: no lock, which a blocking callback could hold Close on),
@@ -136,10 +137,6 @@ var errLoopStuck = errors.New("the session's loop did not end in time (is Wake o
 // frameEvery bounds how long a stream of messages with no break goes without a frame.
 const frameEvery = 16 * time.Millisecond
 
-// errPluginTerminal is what a terminal plugin gets in a session that has a terminal for
-// other programs: its request and reply do not go through one yet.
-var errPluginTerminal = errors.New("a plugin that needs the terminal does not run from a window yet; run it from twin-fm")
-
 // errNoTerminalRole is NewSession's error for Terminal in a program that would not know
 // what to do when a terminal ran it.
 var errNoTerminalRole = errors.New("twin: SessionOptions.Terminal needs a main that calls ChildMain(TerminalRole) first")
@@ -165,10 +162,10 @@ var (
 )
 
 // exec is tea.Exec for a session: the program runs in a terminal emulator and exec's
-// command waits for its end (terminal_host.go), or it is refused (without Terminal, and a
-// terminal plugin always; the tests' terminal aside). Either way fn reports it and releases
-// what the program was given (the folder it was to start in, a plugin's descriptors). h is
-// nil for a command that runs after its session closed.
+// command waits for its end (terminal_host.go; a terminal plugin's pluginExec.runHosted),
+// or it is refused (without Terminal; the tests' terminal aside). Either way fn reports it
+// and releases what the program was given (the folder it was to start in, a plugin's
+// descriptors). h is nil for a command that runs after its session closed.
 func (h *sessionHost) exec(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd {
 	return func() tea.Msg {
 		var err error
@@ -178,10 +175,13 @@ func (h *sessionHost) exec(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd {
 		case h.terminal != nil:
 			err = h.terminal(c)
 		case h.emulator != nil:
-			if x, ok := c.(*flushingExec); ok {
+			switch x := c.(type) {
+			case *flushingExec:
 				err = h.emulator.run(x.Cmd, x.hosted)
-			} else {
-				err = &notStartedError{errPluginTerminal}
+			case *pluginExec:
+				err = x.runHosted(h.emulator)
+			default: // Never: these are what the seams are given
+				err = &notStartedError{errNeedsTerminal}
 			}
 		default:
 			err = &notStartedError{errNeedsTerminal}

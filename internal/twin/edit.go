@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -44,13 +45,17 @@ func programInTerminal(c *exec.Cmd, hosted hostedHooks, fn tea.ExecCallback) tea
 
 // hostedHooks are what a command does around a program that runs in a terminal emulator,
 // which takes a while to open and leaves Twin in use. In twin-fm the program starts at once
-// with Twin suspended, and neither is called. Each may be nil.
+// with Twin suspended, and none is used. Each may be nil.
 type hostedHooks struct {
 	// recheck looks again at what the command checked, right before the program is handed
 	// over; its error refuses it.
 	recheck func() error
 	// sent lets go of what the program was given, once it has it.
 	sent func()
+	// plugin: it is a terminal plugin, which is not left to run without the session; kill,
+	// once closed, ends it at once (plugin_terminal.go).
+	plugin bool
+	kill   <-chan struct{}
 }
 
 // noPane is the paneID of a program run for no pane in particular.
@@ -193,7 +198,7 @@ func (msg programExitedMsg) apply(m *model) tea.Cmd {
 			if m.inWindow() && p.pending != 0 {
 				// The user is on the way to another folder, perhaps: a refresh would call
 				// the pane back.
-				cmds = append(cmds, m.whenListed(paneRereadMsg{paneID: p.id}))
+				cmds = append(cmds, m.rereadLater(p))
 				continue
 			}
 			cmds = append(cmds, p.refreshCmd(focus))
@@ -203,16 +208,29 @@ func (msg programExitedMsg) apply(m *model) tea.Cmd {
 }
 
 // paneRereadMsg rereads the pane paneID, if it is shown, once no listing is on its way to
-// it: a program that ended while the user was moving it.
-type paneRereadMsg struct{ paneID int }
+// it: a program that ended while the user was moving it. One that does not come by until
+// (by keyClock) is not waited for: the pane is read again at once, since that listing may be
+// from before the program's changes, but for a pane on its way to another folder, which is
+// left alone.
+type paneRereadMsg struct {
+	paneID int
+	until  time.Time
+}
+
+// rereadLater reads p again once the listing on its way to it has come.
+func (m *model) rereadLater(p *pane) tea.Cmd {
+	return m.whenListed(paneRereadMsg{paneID: p.id, until: m.keyClock().Add(pluginHoldMax)})
+}
 
 func (msg paneRereadMsg) apply(m *model) tea.Cmd {
 	p := m.shownPane(msg.paneID)
 	switch {
 	case p == nil:
 		return nil // A hidden tab is read again when it is shown
-	case p.pending != 0:
+	case p.pending != 0 && m.keyClock().Before(msg.until):
 		return m.whenListed(msg)
+	case p.leaving():
+		return nil
 	}
 	return p.refreshCmd("")
 }

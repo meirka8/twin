@@ -41,6 +41,28 @@ import (
 //     (it may be half written).
 //   - Afterwards both panes are read again (it may have changed any file), and the reply
 //     applies as a job plugin's does (plugin_reply.go).
+//
+// In a session (runHosted) it runs in the user's terminal emulator, through the trampoline
+// every program there goes through (terminal_host.go, terminal_child.go), with the same
+// contract and checks:
+//
+//   - What it gets is made here and sent as descriptors: the request on fd 3, the write end
+//     of the reply's pipe on fd 4, the program checked as fd 5, run as /proc/self/fd/5 there
+//     too, so no path of the program is looked up a second time.
+//   - Twin reads the reply itself, under the same limit; past it the trampoline, whose child
+//     the plugin is, is told to kill the group (hostedHooks.kill). Group, foreground, stops,
+//     core file and the kill at the end are the trampoline's, by the rules above.
+//   - The terminal takes seconds to open, with Twin in use meanwhile. Once it has, all the
+//     request says is checked again (pluginRun.recheck); a change refuses the run.
+//   - The plugin ends with what asked for it: its terminal or Twin's window closed, it is
+//     hung up on, and killed a moment later. The reply applies only if the plugin ended with
+//     success, its terminal still open: what it said when that closed was not the user's.
+//   - Known limits. A process of the same user that takes the token and connects before the
+//     trampoline is given the request and the pipe, and its reply applies, under
+//     plugin_reply.go's guards (terminal_host.go says who can). What left the group (setsid)
+//     may write to the reply until the pipe is closed, after the plugin ended too. An entry
+//     rewritten in place while the terminal opens passes recheck, which compares identities,
+//     so the request has its old size and time.
 
 // pluginStopsMax is how many times a terminal plugin may be stopped before it is killed.
 const pluginStopsMax = 10
@@ -63,7 +85,7 @@ var (
 )
 
 // pluginInTerminal is execPlugin, except in a process where a Session (session.go) ran,
-// which refuses the plugin.
+// which runs the plugin in a terminal emulator (runHosted) or refuses it.
 func pluginInTerminal(c tea.ExecCommand, fn tea.ExecCallback) tea.Cmd {
 	if h, ok := inSession(); ok {
 		return h.exec(c, fn)
@@ -96,7 +118,9 @@ type pluginExec struct {
 	reply []byte // What it wrote to fd 4
 	over  bool   // More than pluginOutputLimit
 	held  bool   // Something outside its group kept fd 4 open
-	stops int    // How many times it was stopped
+	stops int    // How many times it was stopped (in a session: more than pluginStopsMax, or 0)
+	// closed: its terminal was closed while it ran (in a session).
+	closed bool
 }
 
 func (x *pluginExec) SetStdin(r io.Reader)  { x.in = r }
@@ -121,12 +145,7 @@ func (x *pluginExec) runProgram() error {
 	}
 	defer replyR.Close()
 
-	cmd := exec.Command(fmt.Sprintf("/proc/self/fd/%d", pluginProgFD))
-	cmd.Args = slices.Clone(x.run.argv) // Its argv[0] as configured; what runs is fd 5
-	cmd.ExtraFiles = []*os.File{req, replyW, x.prep.prog}
-	// The child changes to the folder after the fork, while it still has the descriptor.
-	cmd.Dir = fmt.Sprintf("/proc/self/fd/%d", x.prep.dir.Fd())
-	cmd.Env = append(pluginEnv(x.run.dir), fmt.Sprintf("TWIN_REQUEST_FD=%d", pluginRequestFD), fmt.Sprintf("TWIN_REPLY_FD=%d", pluginReplyFD))
+	cmd := x.command(req, replyW)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = x.in, x.out, x.err
 	cmd.WaitDelay = pluginWaitDelay
 	attr := &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
@@ -187,6 +206,71 @@ func (x *pluginExec) runProgram() error {
 	return err
 }
 
+// command is the plugin's program with its descriptors, folder and environment.
+func (x *pluginExec) command(req, reply *os.File) *exec.Cmd {
+	cmd := exec.Command(fmt.Sprintf("/proc/self/fd/%d", pluginProgFD))
+	cmd.Args = slices.Clone(x.run.argv) // Its argv[0] as configured; what runs is fd 5
+	cmd.ExtraFiles = []*os.File{req, reply, x.prep.prog}
+	// The child changes to the folder after the fork, while it still has the descriptor.
+	cmd.Dir = fmt.Sprintf("/proc/self/fd/%d", x.prep.dir.Fd())
+	cmd.Env = append(pluginEnv(x.run.dir), fmt.Sprintf("TWIN_REQUEST_FD=%d", pluginRequestFD), fmt.Sprintf("TWIN_REPLY_FD=%d", pluginReplyFD))
+	return cmd
+}
+
+// runHosted is Run for a session: the plugin runs in a terminal emulator of t. See the top
+// of the file.
+func (x *pluginExec) runHosted(t *terminalHost) error {
+	req, err := requestFile(x.prep.body)
+	if err != nil {
+		return &notStartedError{fmt.Errorf("writing the request: %w", err)}
+	}
+	defer req.Close()
+	replyR, replyW, err := os.Pipe()
+	if err != nil {
+		return &notStartedError{fmt.Errorf("the reply's pipe: %w", err)}
+	}
+	defer replyR.Close()
+
+	reply := &cappedBuffer{limit: pluginOutputLimit + 1}
+	overflow := make(chan struct{}) // Closed once it wrote too much
+	reply.full = func() { close(overflow) }
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		_, _ = io.Copy(reply, replyR)
+	}()
+	err = t.run(x.command(req, replyW), hostedHooks{
+		plugin:  true,
+		kill:    overflow,
+		recheck: func() error { return x.run.recheck(x.prep) },
+		sent: func() { // The folder held open would keep its drive from being unmounted
+			replyW.Close()
+			req.Close()
+			x.prep.Close()
+		},
+	})
+	replyW.Close() // Not sent, perhaps
+	x.endReply(replyR, drained, reply)
+
+	var refused *notStartedError
+	var failed *hostedStartError
+	var exit *hostedExitError
+	switch {
+	case errors.As(err, &refused):
+	case errors.As(err, &failed):
+		err = fmt.Errorf("%s: %w", x.run.argv[0], err)
+	default: // It ran, or may have: nobody could say
+		x.ran = true
+	}
+	if errors.As(err, &exit) {
+		x.closed = exit.closed
+		if exit.stopped {
+			x.stops = pluginStopsMax + 1
+		}
+	}
+	return err
+}
+
 // endReply waits for the reply's reader to see the end of fd 4, at most pluginWaitDelay
 // (a program outside the group may hold it open), and keeps what it read.
 func (x *pluginExec) endReply(r *os.File, drained chan struct{}, reply *cappedBuffer) {
@@ -210,13 +294,14 @@ func (x *pluginExec) done(err error) tea.Msg {
 		msg.err = fmt.Errorf("%s: %w", run.what, err)
 		return msg
 	}
-	var exit *exec.ExitError
 	switch {
 	case x.over:
 		return fail(fmt.Errorf("wrote more than %s to its reply (fd %d); stopped", formatBytes(pluginOutputLimit), pluginReplyFD))
 	case x.stops > pluginStopsMax:
 		return fail(fmt.Errorf("it was stopped more than %d times; Twin stopped it for good", pluginStopsMax))
-	case errors.As(err, &exit):
+	case x.closed:
+		return fail(errors.New("its terminal was closed while it ran; nothing of its reply was applied"))
+	case isExitStatus(err):
 		return fail(fmt.Errorf("%s: %w", run.argv[0], err))
 	case err != nil:
 		return fail(err)

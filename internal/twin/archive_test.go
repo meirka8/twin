@@ -716,8 +716,8 @@ func TestGoldenArchivePane(t *testing.T) {
 	golden.RequireEqual(t, frame(m))
 }
 
-// An index that comes after the pane moved on leaves the pane where it is; a cancelled one
-// says so; the job is a read, keyed by the archive's path.
+// An index that comes after the pane moved on leaves the pane where it is and says so; a
+// cancelled one says so; the job is a read, keyed by the archive's path.
 func TestArchiveIndexedLate(t *testing.T) {
 	local, other := t.TempDir(), t.TempDir()
 	p := writeArchive(t, local, "a.zip", zipBytes(t, zm{name: "f", body: "f"}))
@@ -735,6 +735,10 @@ func TestArchiveIndexedLate(t *testing.T) {
 		t.Fatal(err)
 	}
 	m = send(t, m, m.leftPane.loadDirectoryCmd(localFS{}, other, "")()) // The user went on
+	// Update alone: send would run the notice's timer, which clears it
+	if next, _ := m.Update(res); !strings.Contains(next.(model).notice, "a.zip was read, but the pane had moved on") {
+		t.Errorf("a late index: notice %q", next.(model).notice)
+	}
 	m = send(t, m, res)
 	if !isLocal(m.leftPane.source) || m.leftPane.path != other {
 		t.Errorf("a late index took the pane to %T %q", m.leftPane.source, m.leftPane.path)

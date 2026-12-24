@@ -12,6 +12,7 @@ type perfCounts struct {
 	sorts      atomic.Int64 // sortFiles
 	entryStyle atomic.Int64 // styles.entry, once a name drawn
 	icons      atomic.Int64 // iconOf
+	entryNames atomic.Int64 // pane.entryNames: the entries looked at for a plugin's names
 }
 
 // perfHooks is nil except in the tests of perf_test.go, so in Twin a hook is one load and

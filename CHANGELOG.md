@@ -15,6 +15,23 @@ The versions before 1.0 are one per phase of the roadmap, so each entry is a sum
 - The code moved to `internal/twin`, with the command in `cmd/twin-fm`: install with
   `go install github.com/meirka8/twin/cmd/twin-fm@latest` (the binary is `twin-fm`) and build with
   `go build ./cmd/twin-fm`. The old path `github.com/meirka8/twin` no longer holds a command.
+- A plugin's `focus`, `select` and `goto` apply only if you have not pressed a key, clicked, turned
+  the wheel or pasted in Twin since you started it; otherwise they are dropped, with a notice. They
+  could redirect your next Move or Delete. A `goto` is also dropped when the cursor, the selection or
+  the folder of either pane changed.
+- No move of a plugin calls a pane back that is on its way to another folder, `reload` included.
+- The moves of a terminal plugin are dropped when a pane they need is still loading after 5
+  seconds, and so is any plugin's `goto` whose folder takes longer than that to list.
+- An archive that finishes being read after its pane went elsewhere says so, instead of nothing.
+
+### Fixed
+
+- The half second in which Copy, Move, Delete and others refuse after a plugin moved the panes
+  counts from the end of its moves: selecting thousands of entries could use it up. Such a select
+  is also much faster.
+- After a terminal plugin, a pane whose source does not answer no longer holds up the other's
+  listing, and a pane whose `goto` could not be listed is read again.
+- A `goto` dropped while its pane was under another tab no longer leaves that tab loading for ever.
 
 ## 1.0.0 - 2026-12-20
 

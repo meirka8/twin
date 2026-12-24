@@ -564,7 +564,8 @@ func (msg archiveIndexedMsg) apply(m *model) tea.Cmd {
 		}
 		if msg.req.old == nil {
 			if p.source != msg.req.outer || p.path != msg.req.outerDir {
-				return nil
+				// Said, since the user asked for the archive and gets another folder
+				return m.notify(fmt.Sprintf("%s was read, but the pane had moved on", msg.req.f.Name))
 			}
 			return p.loadDirectoryCmd(msg.src, "/", "")
 		}
@@ -575,8 +576,7 @@ func (msg archiveIndexedMsg) apply(m *model) tea.Cmd {
 			return p.refreshCmd("")
 		}
 		// The folder, or the nearest one above it that the archive still has
-		p.loadSeq++
-		p.pending, p.pendingSrc = p.loadSeq, msg.src
+		p.ask(msg.src, p.path)
 		return p.listCmd(p.loadSeq, msg.src, p.path, "", true)
 	}
 	return nil

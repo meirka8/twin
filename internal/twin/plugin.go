@@ -358,7 +358,7 @@ func (m *model) runPlugin(e pluginEntry) tea.Cmd {
 			run.realOther, run.realOtherID = other.path, other.dirID
 		}
 	}
-	run.targets = [2]pluginTarget{targetOf(p, true), targetOf(other, sendOther)}
+	run.targets = [2]pluginTarget{m.targetOf(p, true), m.targetOf(other, sendOther)}
 	if err := run.req.checkUTF8(); err != nil {
 		return m.reportError(fmt.Errorf("%s: %w", what, err))
 	}
@@ -403,7 +403,7 @@ func (msg pluginDoneMsg) apply(m *model) tea.Cmd {
 	}
 	if msg.ran { // The rest once the panes are read again (plugin_reply.go)
 		m.resendImages() // The program may have cleared them
-		return tea.Batch(m.reportError(msg.err), m.startMoves(msg, notes))
+		return tea.Batch(m.reportError(msg.err), m.startMoves(msg, notes, time.Time{}))
 	}
 	cmds, more := m.applyMoves(msg.what, msg.targets, msg.moves)
 	if notes = append(notes, more...); len(notes) > 0 {
@@ -453,14 +453,8 @@ func preparePlugin(ctx context.Context, run *pluginRun) (pluginPrepared, error) 
 	fail := func(err error) (pluginPrepared, error) {
 		return pluginPrepared{}, fmt.Errorf("%s: %w", run.what, err)
 	}
-	for _, c := range run.checks {
-		check := unchanged
-		if s, ok := c.src.(*searchSource); ok {
-			check = s.checkResult
-		}
-		if err := check(c.f); err != nil {
-			return fail(fmt.Errorf("%w; nothing was run", err))
-		}
+	if err := run.checkEntries(); err != nil {
+		return fail(err)
 	}
 	dir, err := openRunDir(run.what, run.dir, run.dirID)
 	if err != nil {
@@ -476,11 +470,7 @@ func preparePlugin(ctx context.Context, run *pluginRun) (pluginPrepared, error) 
 		run.req.Active.RealDir = pluginFolderPath(dir)
 	}
 	if run.realOther != "" && run.req.Other != nil {
-		// Opened as the active one is: "" unless it is still the folder listed.
-		if f, err := openRunDir(run.what, run.realOther, run.realOtherID); err == nil {
-			run.req.Other.RealDir = pluginFolderPath(f)
-			f.Close()
-		}
+		run.req.Other.RealDir = run.otherRealDir()
 	}
 	if err := run.req.checkUTF8(); err != nil {
 		return fail(err)
@@ -503,6 +493,52 @@ func preparePlugin(ctx context.Context, run *pluginRun) (pluginPrepared, error) 
 	}
 	keep = true
 	return pluginPrepared{dir: dir, prog: prog, body: body}, nil
+}
+
+// checkEntries checks that the entries the request names are the ones listed.
+func (run *pluginRun) checkEntries() error {
+	for _, c := range run.checks {
+		check := unchanged
+		if s, ok := c.src.(*searchSource); ok {
+			check = s.checkResult
+		}
+		if err := check(c.f); err != nil {
+			return fmt.Errorf("%w; nothing was run", err)
+		}
+	}
+	return nil
+}
+
+// otherRealDir is the real_dir of the other pane's folder, opened as the active one's is: ""
+// unless it is still the folder listed.
+func (run *pluginRun) otherRealDir() string {
+	f, err := openRunDir(run.what, run.realOther, run.realOtherID)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	return pluginFolderPath(f)
+}
+
+// recheck checks again, for a plugin that starts a while after preparePlugin made prep (in a
+// session, once its terminal is open), that all its request says still holds: the entries,
+// the folder it runs in and where that is, the other pane's folder, and that the program
+// opened is still one Twin runs. The request is never made anew: what changed refuses it.
+func (run *pluginRun) recheck(prep pluginPrepared) error {
+	if err := run.checkEntries(); err != nil {
+		return err
+	}
+	st, err := fstatx(prep.dir)
+	if err != nil {
+		return fmt.Errorf("the folder %s: %w; nothing was run", run.dir, err)
+	}
+	if !statxID(st).same(localID(run.dir, true)) || run.realActive && pluginFolderPath(prep.dir) != run.req.Active.RealDir {
+		return fmt.Errorf("the folder %s changed since it was listed; nothing was run", run.dir)
+	}
+	if run.realOther != "" && run.req.Other != nil && run.otherRealDir() != run.req.Other.RealDir {
+		return fmt.Errorf("the other pane's folder %s changed since it was listed; nothing was run", run.realOther)
+	}
+	return checkOpenProgram(prep.prog)
 }
 
 // runPluginProgram runs the plugin of run and reads its reply: see the top of the file.
@@ -681,20 +717,27 @@ func openPluginProgram(argv0 string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	f := os.NewFile(uintptr(fd), path)
+	if err := checkOpenProgram(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// checkOpenProgram is checkPluginProgram on the program opened as f, of the path it was
+// opened by.
+func checkOpenProgram(f *os.File) error {
+	path, fd := f.Name(), int(f.Fd())
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		_ = unix.Close(fd)
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	name := path // The file reached, after the symlinks, named too
 	if real, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd)); err == nil && real != path {
 		name = fmt.Sprintf("%s (that is %s)", path, real)
 	}
-	if err := checkPluginProgram(name, st.Mode, st.Uid, uint32(os.Getuid())); err != nil {
-		_ = unix.Close(fd)
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), path), nil
+	return checkPluginProgram(name, st.Mode, st.Uid, uint32(os.Getuid()))
 }
 
 // checkPluginProgram refuses a program file Twin would not run: anything but a regular

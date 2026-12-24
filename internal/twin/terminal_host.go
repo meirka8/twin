@@ -42,9 +42,14 @@ import (
 //     memfd holding a terminalRequest as JSON, terminalRequestMax), the folder to start in,
 //     then what the program gets as fd 3 and on; or 'Q': nothing to run, Twin has said why.
 //     3. trampoline: 'S' once the program started. 4. trampoline: 'X', the wait status (4
-//     bytes) and 1 if the terminal was closed meanwhile; or 'E', an errno (4 bytes) and a
-//     text (terminalReplyMax), when it did not start. The program to run goes one way only;
-//     all the session takes from the other side is how it went.
+//     bytes) and a byte of flags (terminalClosedFlag: the terminal was closed meanwhile);
+//     or 'E', an errno (4 bytes) and a text (terminalReplyMax), when it did not start. The
+//     program to run goes one way only; all the session takes from the other side is how it
+//     went. For a terminal plugin the session may also say 'K' after the request: kill it now.
+//   - A terminal plugin (hostedHooks.plugin; plugin_terminal.go) goes the same way, its
+//     program, request and reply's pipe among the descriptors, but is not left to itself:
+//     the trampoline ends it when the session goes away. The session reads the reply from
+//     the pipe itself, so the trampoline never sees it.
 //   - Who may connect: the socket is in a folder no other user may enter (socketDir: 0700,
 //     checked at every level), and the peer must be of the same user (SO_PEERCRED). A check
 //     of its pid would add nothing: the emulator's server starts it, so it is nobody's Twin
@@ -55,9 +60,10 @@ import (
 //   - What is left: any process of the user can read the token from the emulator's command
 //     line, connect before the trampoline and be given the request (the arguments, the
 //     environment, the folder's descriptor), and can then report a status for a program that
-//     never ran. A sandbox that shares the runtime folder and sees the host's processes can
-//     too, and through the descriptor reach a folder outside it. The barriers are the 0700
-//     folders and the same-user check on both ends: the user's own account, no less. Such a
+//     never ran, and for a plugin write a reply (which plugin_reply.go trusts with no more
+//     than moving the panes). A sandbox that shares the runtime folder and sees the host's
+//     processes can too, and through the descriptor reach a folder outside it. The barriers
+//     are the 0700 folders and the same-user check on both ends: the user's own account, no less. Such a
 //     process can also keep the trampoline out by connecting without end: the oldest silent
 //     connection of terminalHandshakes gives way to a new one, so a few that say nothing
 //     keep nobody out.
@@ -100,11 +106,12 @@ const (
 	terminalHelloWait   = 5 * time.Second  // For a connection to say who it is
 	terminalSendWait    = 10 * time.Second // For the request to be taken
 	terminalStopWait    = time.Second      // For what is under way to let go, on Close
+	terminalKillWait    = 10 * time.Second // For the trampoline to say a plugin was killed
 )
 
 // terminalVersion is the protocol's: the trampoline is Twin's executable as it is on disk
 // by then, which an upgrade may have replaced since the session started.
-const terminalVersion = 1
+const terminalVersion = 2
 
 // inTerminalFlag is the first argument of a trampoline; the socket and the token follow.
 const inTerminalFlag = "--in-terminal"
@@ -116,6 +123,13 @@ const (
 	packetStarted = 'S'
 	packetExited  = 'X'
 	packetFailed  = 'E'
+	packetKill    = 'K'
+)
+
+// The flags of packetExited.
+const (
+	terminalClosedFlag  = 1 // The terminal was closed while the program ran
+	terminalStoppedFlag = 2 // A plugin, killed: it was stopped too often (pluginStopsMax)
 )
 
 var (
@@ -127,11 +141,13 @@ var (
 	errTerminalReply    = errors.New("the terminal's side sent something that makes no sense; how the program ended is not known")
 )
 
-// hostedExitError is how a program in a terminal emulator ended, when not with success:
-// exec.ExitError's part, which only the parent of the program can have.
+// hostedExitError is how a program in a terminal emulator ended, when not with success (or,
+// for a plugin, with success but closed): exec.ExitError's part, which only the parent of
+// the program can have.
 type hostedExitError struct {
-	status syscall.WaitStatus
-	closed bool // Its terminal was closed while it ran
+	status  syscall.WaitStatus
+	closed  bool // Its terminal was closed while it ran
+	stopped bool // A plugin, killed for it was stopped too often
 }
 
 func (e *hostedExitError) Error() string {
@@ -170,6 +186,8 @@ type terminalRequest struct {
 	Path []byte // The program, as exec.Cmd found it
 	Argv [][]byte
 	Env  [][]byte
+	// Plugin: it is a terminal plugin, which ends with the session (terminal_child.go).
+	Plugin bool
 }
 
 // terminalHost runs a Session's programs in terminal emulators.
@@ -193,6 +211,7 @@ type terminalHost struct {
 	self                            func() (string, error)
 	peerUID                         func(*net.UnixConn) (uint32, error)
 	connectWait, failGrace, helloIn time.Duration
+	killWait                        time.Duration
 }
 
 // terminalLook finds a terminal emulator; TestMain replaces it, so that no test starts one.
@@ -201,7 +220,7 @@ var terminalLook = absoluteLookPath
 func newTerminalHost(log func(string)) *terminalHost {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &terminalHost{log: log, ctx: ctx, cancel: cancel, getenv: os.Getenv, look: terminalLook, self: os.Executable, peerUID: peerUID,
-		connectWait: terminalConnectWait, failGrace: terminalFailGrace, helloIn: terminalHelloWait}
+		connectWait: terminalConnectWait, failGrace: terminalFailGrace, helloIn: terminalHelloWait, killWait: terminalKillWait}
 	t.setConfig(guiConfig{})
 	return t
 }
@@ -257,7 +276,25 @@ func (t *terminalHost) run(c *exec.Cmd, hooks hostedHooks) error {
 	if hooks.sent != nil {
 		hooks.sent()
 	}
-	return t.orEnded(readTerminalResult(conn))
+	if hooks.kill != nil {
+		over := make(chan struct{})
+		defer close(over)
+		go func() {
+			select {
+			case <-hooks.kill:
+				// A trampoline that does not answer is not waited for either.
+				_ = conn.SetDeadline(time.Now().Add(t.killWait))
+				_, _ = conn.Write([]byte{packetKill})
+			case <-over:
+			}
+		}()
+	}
+	err = readTerminalResult(conn)
+	var exit *hostedExitError
+	if !hooks.plugin && errors.As(err, &exit) && exit.status.Exited() && exit.status.ExitStatus() == 0 {
+		err = nil // A program that ended well did, whatever became of its terminal
+	}
+	return t.orEnded(err)
 }
 
 // handOver opens a terminal and gives its trampoline c to run; the connection is where it
@@ -272,7 +309,7 @@ func (t *terminalHost) handOver(c *exec.Cmd, hooks hostedHooks) (*net.UnixConn, 
 		return nil, err
 	}
 	defer folder.Close()
-	body, err := encodeTerminalRequest(c)
+	body, err := encodeTerminalRequest(c, hooks.plugin)
 	if err != nil {
 		return nil, err
 	}
@@ -328,8 +365,8 @@ func openStartFolder(dir string) (*os.File, error) {
 	return os.OpenFile(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 }
 
-// encodeTerminalRequest is a file holding the request to run c.
-func encodeTerminalRequest(c *exec.Cmd) (*os.File, error) {
+// encodeTerminalRequest is a file holding the request to run c, a terminal plugin or not.
+func encodeTerminalRequest(c *exec.Cmd, plugin bool) (*os.File, error) {
 	env := c.Env
 	if env == nil {
 		env = os.Environ()
@@ -343,7 +380,7 @@ func encodeTerminalRequest(c *exec.Cmd) (*os.File, error) {
 		}
 		return out
 	}
-	req := terminalRequest{Path: []byte(c.Path), Argv: list(c.Args), Env: list(env)}
+	req := terminalRequest{Path: []byte(c.Path), Argv: list(c.Args), Env: list(env), Plugin: plugin}
 	if size > terminalRequestMax/2 { // Exec would not take it either: said as exec does
 		return nil, &fs.PathError{Op: "exec", Path: c.Path, Err: syscall.E2BIG}
 	}
@@ -667,13 +704,13 @@ func readTerminalResult(conn *net.UnixConn) error {
 			started = true
 		case n == 6 && buf[0] == packetExited && started:
 			status := syscall.WaitStatus(binary.LittleEndian.Uint32(buf[1:]))
-			if status.Exited() && status.ExitStatus() == 0 {
+			if status.Exited() && status.ExitStatus() == 0 && buf[5] == 0 {
 				return nil
 			}
 			if !status.Exited() && !status.Signaled() {
 				return errTerminalReply
 			}
-			return &hostedExitError{status: status, closed: buf[5] != 0}
+			return &hostedExitError{status: status, closed: buf[5]&terminalClosedFlag != 0, stopped: buf[5]&terminalStoppedFlag != 0}
 		case n >= 5 && n <= terminalReplyMax && buf[0] == packetFailed && !started:
 			return &hostedStartError{text: string(buf[5:n]), errno: syscall.Errno(binary.LittleEndian.Uint32(buf[1:]))}
 		default:

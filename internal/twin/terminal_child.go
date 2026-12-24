@@ -49,6 +49,18 @@ import (
 //     program, which decides, and the trampoline still waits for it and says how it ended.
 //   - The session gone (its window closed): nothing happens to the program. The trampoline
 //     does not even look until it has something to say, and then it is told by nobody.
+//   - A terminal plugin (terminalRequest.Plugin; plugin_terminal.go has its rules) is the
+//     exception to all of that: its answer is for the session alone, so it does not outlive
+//     what asked. It has no core file, always leads a group of its own and dies with the
+//     trampoline (Pdeathsig, its leader; the kernel hangs up on the rest of a foreground
+//     group). The group is killed when the leader ends, while that is still a zombie; when
+//     the session says so (packetKill: it wrote too much); past pluginStopsMax stops; and
+//     terminalPluginGrace after it was told to end (SIGHUP) because its terminal closed or
+//     the session went away, which the trampoline watches for, or after a SIGTERM. Whether
+//     the terminal is there still is looked at when it ends too (terminalHungUp): what was
+//     read from a terminal that closed, an end of file, is nobody's answer. Known limit: with
+//     the trampoline itself killed (SIGKILL), a member of the group other than its leader
+//     that ignores SIGHUP lives on.
 
 // errNoTTY is a trampoline not in a terminal: what started it is no terminal emulator.
 var errNoTTY = errors.New("the terminal emulator gave no terminal; check [gui] terminal")
@@ -62,6 +74,8 @@ const (
 	// terminalStopPause slows a program that stops itself over and over, after
 	// pluginStopsMax times.
 	terminalStopPause = 100 * time.Millisecond
+	// terminalPluginGrace is what a plugin has to end by itself once it is told to.
+	terminalPluginGrace = 2 * time.Second
 )
 
 // terminalChild is the trampoline: args are the socket and the token. It returns the exit
@@ -88,7 +102,11 @@ func terminalChild(args []string) int {
 		return 0 // Nothing to run: Twin says why
 	}
 	defer x.close()
-	status, closed, err := x.run(signals, func() { _, _ = conn.Write([]byte{packetStarted}) })
+	var session <-chan bool
+	if x.req.Plugin {
+		session = watchSession(conn)
+	}
+	end, err := x.run(signals, session, func() { _, _ = conn.Write([]byte{packetStarted}) })
 	if err != nil {
 		reply := binary.LittleEndian.AppendUint32([]byte{packetFailed}, 0)
 		var errno syscall.Errno
@@ -99,12 +117,27 @@ func terminalChild(args []string) int {
 		_, _ = conn.Write(append(reply, text[:min(len(text), terminalReplyMax-len(reply))]...))
 		return 1
 	}
-	reply := append(binary.LittleEndian.AppendUint32([]byte{packetExited}, uint32(status)), 0)
-	if closed {
-		reply[5] = 1
+	reply := append(binary.LittleEndian.AppendUint32([]byte{packetExited}, uint32(end.status)), 0)
+	if end.closed {
+		reply[5] |= terminalClosedFlag
+	}
+	if end.stopped {
+		reply[5] |= terminalStoppedFlag
 	}
 	_, _ = conn.Write(reply) // Fails when Twin is gone: then nobody asks
 	return 0
+}
+
+// watchSession waits for what the session says while a plugin runs: true to kill it now
+// (packetKill), false when the session is gone, or says anything else.
+func watchSession(conn *net.UnixConn) <-chan bool {
+	said := make(chan bool, 1)
+	go func() {
+		buf := make([]byte, 2)
+		n, err := conn.Read(buf)
+		said <- err == nil && n == 1 && buf[0] == packetKill
+	}()
+	return said
 }
 
 // complainInTerminal says err in the terminal, and waits for Enter if there is someone to
@@ -237,19 +270,26 @@ func receivedFiles(oob []byte) ([]*os.File, error) {
 	return files, nil
 }
 
+// terminalEnd is how a program in the trampoline's terminal ended.
+type terminalEnd struct {
+	status  syscall.WaitStatus
+	closed  bool // The terminal was closed meanwhile
+	stopped bool // A plugin, killed for it was stopped more than pluginStopsMax times
+}
+
 // run runs the program in the terminal of the trampoline's standard input and waits for its
-// end; started is called once it runs. closed says the terminal was closed meanwhile. The
+// end; started is called once it runs. session is watchSession's, nil but for a plugin. The
 // error is why it did not start.
-func (x *terminalRun) run(signals <-chan os.Signal, started func()) (status syscall.WaitStatus, closed bool, err error) {
+func (x *terminalRun) run(signals <-chan os.Signal, session <-chan bool, started func()) (end terminalEnd, err error) {
 	select {
 	case s := <-signals:
 		if s == syscall.SIGHUP || s == syscall.SIGTERM {
-			return 0, false, errTerminalEarly
+			return end, errTerminalEarly
 		}
 	default:
 	}
 	if _, err := unix.IoctlGetTermios(0, unix.TCGETS); err != nil {
-		return 0, false, errNoTTY
+		return end, errNoTTY
 	}
 	text := func(from [][]byte) []string {
 		out := make([]string, len(from))
@@ -262,11 +302,19 @@ func (x *terminalRun) run(signals <-chan os.Signal, started func()) (status sysc
 		Dir:   fmt.Sprintf("/proc/self/fd/%d", x.folder.Fd()),
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, ExtraFiles: x.extra}
 	attr := &syscall.SysProcAttr{}
+	plugin := x.req.Plugin
+	if plugin {
+		// Before it starts, on the trampoline itself, which it inherits it from.
+		if err := limitProcess(0, procLimit{unix.RLIMIT_CORE, 0}); err != nil {
+			return end, fmt.Errorf("limiting it: %w", err)
+		}
+		attr.Setpgid, attr.Pdeathsig = true, syscall.SIGKILL
+	}
 	cmd.SysProcAttr = attr
 	giveBack, lent := lendTerminal(attr, os.Stdin)
 	defer func() { _ = giveBack() }() // A failed exec included
 	if err := cmd.Start(); err != nil {
-		return 0, false, err
+		return end, err
 	}
 	x.close() // The program has them: kept here they would hold the folder's drive
 	started()
@@ -274,42 +322,83 @@ func (x *terminalRun) run(signals <-chan os.Signal, started func()) (status sysc
 
 	// Signals are passed on to the program's group (or to it alone, when it is in the
 	// trampoline's), only while it is not reaped.
-	var mu sync.Mutex
+	var mu sync.Mutex // Guards reaped and end.closed
 	reaped := false
+	to := pid
+	if lent || plugin { // It leads a group of its own
+		to = -pid
+	}
+	tell := func(sigs ...syscall.Signal) {
+		mu.Lock()
+		defer mu.Unlock()
+		if reaped {
+			return
+		}
+		for _, s := range sigs {
+			_ = syscall.Kill(to, s)
+		}
+	}
 	ended := make(chan struct{})
 	passed := make(chan struct{})
 	go func() {
 		defer close(passed)
+		var kill <-chan time.Time // A plugin told to end is killed then
+		endBy := func(s syscall.Signal) {
+			tell(s, syscall.SIGCONT) // A stopped one acts on it only then
+			if plugin && kill == nil {
+				kill = time.After(terminalPluginGrace)
+			}
+		}
 		for {
 			select {
 			case s := <-signals:
-				mu.Lock()
 				if s == syscall.SIGHUP {
-					closed = true
+					mu.Lock()
+					end.closed = true
+					mu.Unlock()
 				}
 				// SIGINT and SIGQUIT are the terminal's own, which it sends the program too.
-				if !reaped && (s == syscall.SIGHUP || s == syscall.SIGTERM) {
-					to := pid
-					if lent {
-						to = -pid
-					}
-					_ = syscall.Kill(to, s.(syscall.Signal))
-					_ = syscall.Kill(to, syscall.SIGCONT) // A stopped one acts on it only then
+				if s == syscall.SIGHUP || s == syscall.SIGTERM {
+					endBy(s.(syscall.Signal))
 				}
-				mu.Unlock()
+			case now := <-session:
+				session = nil // It says one thing only
+				if now {
+					tell(syscall.SIGKILL)
+				} else {
+					endBy(syscall.SIGHUP)
+				}
+			case <-kill:
+				tell(syscall.SIGKILL)
 			case <-ended:
 				return
 			}
 		}
 	}()
-	if lent {
+	switch {
+	case plugin:
+		waitExitStops(pid, func(stops int) {
+			if stops > pluginStopsMax {
+				end.stopped = true
+				tell(syscall.SIGKILL)
+			} else if lent {
+				lendAgain(pid)
+			}
+		})
+		tell(syscall.SIGKILL) // What it left in its group goes with it
+		if terminalHungUp(0) {
+			mu.Lock()
+			end.closed = true
+			mu.Unlock()
+		}
+	case lent:
 		waitExitStops(pid, func(stops int) {
 			if stops > pluginStopsMax {
 				time.Sleep(terminalStopPause)
 			}
 			lendAgain(pid)
 		})
-	} else {
+	default:
 		waitExit(pid)
 	}
 	_ = giveBack() // Before the terminal closes: see the top of the file
@@ -320,9 +409,17 @@ func (x *terminalRun) run(signals <-chan os.Signal, started func()) (status sysc
 	close(ended)
 	<-passed
 	if cmd.ProcessState == nil {
-		return 0, closed, werr // Never: it started
+		return end, werr // Never: it started
 	}
-	return cmd.ProcessState.Sys().(syscall.WaitStatus), closed, nil
+	end.status = cmd.ProcessState.Sys().(syscall.WaitStatus)
+	return end, nil
+}
+
+// terminalHungUp reports whether the terminal fd was closed at its other end.
+func terminalHungUp(fd int) bool {
+	fds := []unix.PollFd{{Fd: int32(fd)}} // A hang-up is told unasked
+	err := ignoringEINTR(func() error { _, err := unix.Poll(fds, 0); return err })
+	return err == nil && fds[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0
 }
 
 // lendAgain makes the group of pid, stopped, the terminal's foreground group again if no

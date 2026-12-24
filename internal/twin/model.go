@@ -195,6 +195,9 @@ type model struct {
 	// keyClock: the operations of pluginGuarded refuse for pluginMoveGuard after it, so a
 	// key pressed in that instant never acts on what the plugin chose (plugin_reply.go).
 	pluginMoved time.Time
+	// inputs counts what the user gave Twin (userInput): a plugin's reply moves nothing if it
+	// grew since the request (plugin_reply.go).
+	inputs uint64
 	// lastClick is the last click of the mouse, to tell a double click (see mouse.go).
 	lastClick clickMemo
 	// onScreen is what the panes show and since when, for drags out of a Session's window

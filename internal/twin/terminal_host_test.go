@@ -2,7 +2,6 @@ package twin
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -556,26 +555,9 @@ func TestTrampolineTerminal(t *testing.T) {
 func TestTrampolineKilled(t *testing.T) {
 	l := newHostedLab(t)
 	h, _ := l.host("pty")
-	kill := func(pid int) {
-		t.Helper()
-		if pid <= 1 {
-			t.Fatalf("pid %d", pid)
-		}
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-			t.Fatal(err)
-		}
-	}
 	done := l.start(h, l.dir, l.program("hold")...)
 	seen := l.next("program")
-	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", seen.PPID)) // The emulator is the trampoline's parent
-	if err != nil {
-		t.Fatal(err)
-	}
-	emulator, err := strconv.Atoi(strings.Fields(string(status[bytes.LastIndexByte(status, ')')+2:]))[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	kill(emulator)
+	killPID(t, parentOf(t, seen.PPID)) // The emulator
 	if s := l.next("signal"); s.Signal != "hangup" {
 		t.Errorf("the window closed is %q", s.Signal)
 	}
@@ -584,7 +566,7 @@ func TestTrampolineKilled(t *testing.T) {
 	}
 
 	done = l.start(h, l.dir, l.program("hold")...)
-	kill(l.next("program").PPID)
+	killPID(t, l.next("program").PPID)
 	if err := waitErr(t, done); !errors.Is(err, errTerminalGone) {
 		t.Errorf("the trampoline killed: %v", err)
 	}
@@ -1053,7 +1035,7 @@ func TestTrampolineOutlivesItsDeadlines(t *testing.T) {
 	}
 	defer session.Close()
 	c := command("/bin/true")
-	body, err := encodeTerminalRequest(c)
+	body, err := encodeTerminalRequest(c, false)
 	if err != nil {
 		t.Fatal(err)
 	}
