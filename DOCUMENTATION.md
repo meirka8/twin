@@ -2396,6 +2396,9 @@ program = "/usr/bin/ssh"         # The ssh client of SFTP panes
 
 [gui]
 terminal = "kitty --"            # Where Twin's window (twin-gui) runs programs that need a terminal
+font = "JetBrains Mono"          # The font of Twin's window
+font_size = 11                   # Its size, in points
+fallback_fonts = ["Noto Sans Hebrew"]   # Tried first for the characters the font lacks
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -2513,6 +2516,30 @@ verify = false                   # Read each copied file back and compare its sh
     one word gets `-e`. If yours takes the command otherwise (some take a single string after
     `-e`), spell it out in `[gui] terminal`. A `$TERMINAL` that is not installed is passed over: then
     come `xdg-terminal-exec`, `x-terminal-emulator` and the terminals above, in that order.
+- `[gui] font` is the font Twin's window draws its text in: the name of a family that is installed,
+  as `fc-list : family` lists it, in any case (`"JetBrains Mono"`). It should be a monospace one: a
+  cell is as wide as its letter M. Left out, it is `monospace`: DejaVu Sans Mono, Liberation Mono
+  or Noto Sans Mono, the first of them that is installed. `monospace`, `sans-serif` and `serif`
+  can be written too. A family that is not installed is said in the status bar, once, and the
+  window's own font is used. A value that is not a name in quotes, a blank one and one with a
+  character that is not text are errors.
+- `[gui] font_size` is the size of that font in points, from 6 to 72, whole or not (`11`, `10.5`);
+  the default is 10.5. A point is 1/72 inch, and the window counts 96 pixels to the inch before
+  the display's scale, so 12 points are 16 pixels at a scale of 1 and 24 at a scale of 2: the
+  number means what it means in a terminal emulator's config. Anything else is an error.
+- `[gui] fallback_fonts` is a list of families, tried in their order for a character the font does
+  not have (`["Noto Sans Hebrew", "Noto Sans Arabic"]`). After them Twin's window tries, of those
+  installed, DejaVu Sans Mono, Liberation Mono, Cousine, Noto Sans Mono, DejaVu Sans, Noto Sans,
+  Noto Sans Hebrew, Noto Sans Arabic, Noto Sans Thai, Liberation Sans, Arimo, FreeMono and
+  FreeSans, plain faces all of them, the monospace ones first since their letters fill a cell;
+  what none of them has (colour emoji, Chinese, Japanese and Korean, icons) is drawn in the first
+  installed font that has it. Whatever the font, a character is drawn in its own cell, made
+  smaller if it is wider than that. A character two cells wide is looked for in your families
+  only. A family that is not installed is said once and passed over. At most 16 families; a value
+  that is not a list of names is an error.
+- The three font settings apply as soon as the file is saved: the cells are measured again and the
+  panes laid out for the new grid, in a window of the same size. `twin-fm` draws in its terminal's
+  font and uses none of them.
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
@@ -2677,8 +2704,18 @@ cursor = 238
   `ansi` uses only the terminal's own 16 colours. `mono` uses no colour at all (see below).
 - `mode` is `auto` (the default), `dark` or `light`. `auto` follows the terminal's background:
   Twin asks the terminal for it at start, and uses the dark mode until the terminal answers
-  (or if it never does). Every theme except `ansi` has a dark and a light mode; Nord has no
-  light theme of its own, so its light mode is Polar Night text on Snow Storm.
+  (or if it never does). Every theme but `mono` has a dark and a light mode, `ansi` included:
+  both of its modes use the terminal's own 16 colours, the light one those that read on a light
+  background. Nord has no light theme of its own, so its light mode is Polar Night text on Snow
+  Storm.
+  - In Twin's window (`twin-gui`), `auto` follows the desktop's colour scheme, light or dark, at
+    start and whenever you change it while Twin runs. The window asks the desktop's settings
+    portal (`org.freedesktop.portal.Settings`, the key `color-scheme`), which GNOME, KDE Plasma,
+    COSMIC and others answer. A desktop with no portal, or with no preference set, gives the dark
+    mode. `dark` and `light` decide whatever the desktop says.
+  - The window's own colours are the theme's: its background is `bg` and text with no colour of
+    its own is `fg`, so a light theme is a light window. In a terminal those two are the
+    terminal's own. With `mono` the window is dark or light all the same, in two fixed colours.
 - `[theme.colors]` overrides single colours of the chosen theme, in both modes. A colour is
   `"#rrggbb"`, `"#rgb"`, or a number from 0 to 255 for one of the terminal's 256 colours (0 to
   15 are its basic ones), bare or in quotes. A name with a dot is written quoted
@@ -2960,6 +2997,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
   temporary files.
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
+- Twin's window (`twin-gui`) has no right-to-left layout yet. A name in Hebrew or Arabic is drawn
+  one letter a cell in the order it is stored, from left to right, so it reads backwards, and
+  Arabic letters are not joined. In `twin-fm` that is up to the terminal.
 
 ## Under the hood
 

@@ -166,11 +166,14 @@ func drawFrame(m metrics, tm gui.TextMeasurer, f twin.Frame) (*recorder, *render
 type fakeSession struct {
 	mu       sync.Mutex
 	frame    twin.Frame
+	after    *twin.Frame // When set, the frame from the next call of Frame on: Twin rendering while the window draws
 	sent     []tea.Msg
-	refuse   error    // What Send returns, when set
-	painted  []uint64 // The frames Painted was called with
-	notices  []string // What Notify was called with
-	order    []string // What was sent ("sent tea.MouseClickMsg") and painted ("painted 2"), in the order of the calls
+	refuse   error               // What Send returns, when set
+	painted  []uint64            // The frames Painted was called with
+	notices  []string            // What Notify was called with
+	lights   []bool              // What SetLight was called with
+	opts     twin.SessionOptions // What it was opened with (fakeApp)
+	order    []string            // What was sent ("sent tea.MouseClickMsg") and painted ("painted 2"), in the order of the calls
 	quits    int
 	closes   int
 	closeErr error
@@ -237,6 +240,19 @@ func (s *fakeSession) Notify(text string) {
 	s.notices = append(s.notices, text)
 }
 
+func (s *fakeSession) SetLight(light bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lights = append(s.lights, light)
+}
+
+// lit is what SetLight was called with so far.
+func (s *fakeSession) lit() []bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]bool(nil), s.lights...)
+}
+
 // noticed are the texts Notify was called with so far.
 func (s *fakeSession) noticed() []string {
 	s.mu.Lock()
@@ -261,7 +277,11 @@ func (s *fakeSession) set(f twin.Frame) {
 func (s *fakeSession) Frame() twin.Frame {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.frame
+	f := s.frame
+	if s.after != nil {
+		s.frame, s.after = *s.after, nil
+	}
+	return f
 }
 
 func (s *fakeSession) RequestQuit() {
@@ -337,12 +357,22 @@ func (s *fakeSession) counts() (quits, closes int) {
 // text measurer (the cell is the guess), OnInit run.
 func fakeApp(t testing.TB, s *fakeSession, w, h int) *app {
 	t.Helper()
+	return fakeAppWith(t, s, w, h, nil)
+}
+
+// fakeAppWith is fakeApp with prepare run on the app before its window is made, which
+// is when OnInit runs.
+func fakeAppWith(t testing.TB, s *fakeSession, w, h int, prepare func(a *app)) *app {
+	t.Helper()
 	a := newApp(os.Stderr)
 	a.open = func(o twin.SessionOptions) (session, error) {
 		s.mu.Lock()
-		s.wake = o.Wake
+		s.wake, s.opts = o.Wake, o
 		s.mu.Unlock()
 		return s, nil
+	}
+	if prepare != nil {
+		prepare(a)
 	}
 	cfg := a.windowCfg()
 	cfg.Width, cfg.Height = w, h

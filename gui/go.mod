@@ -8,6 +8,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.10
 	github.com/go-gui-org/go-glyph v1.31.0
 	github.com/go-gui-org/go-gui v0.102.0
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/meirka8/twin v0.0.0
 )
 
@@ -33,7 +34,6 @@ require (
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/go-pdf/fpdf v0.9.0 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
-	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
 	github.com/jezek/xgb v1.3.1 // indirect
 	github.com/klauspost/compress v1.21.0 // indirect

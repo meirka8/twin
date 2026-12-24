@@ -1,15 +1,17 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"image/color"
 	"io"
 	"os"
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +46,7 @@ type session interface {
 	Frame() twin.Frame
 	Painted(seq uint64)
 	Notify(text string)
+	SetLight(light bool)
 	RequestQuit()
 	Done() <-chan struct{}
 	Close(timeout time.Duration) error
@@ -81,6 +84,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	a := newApp(stderr)
+	a.schemes = portalScheme
+	a.watchScheme() // Before the window is made: the answer is there by the time it opens
 	a.win = gui.NewWindow(a.windowCfg())
 	return a.run(backend.Run)
 }
@@ -103,6 +108,16 @@ type app struct {
 	// draws them.
 	pics *pictures
 
+	// schemes says the desktop's colour scheme (scheme.go): the portal's, a test's, or nil
+	// for none. schemeAt is when it was asked, schemeKnown is closed at its first answer
+	// or when it has none to give, and schemeWait is how long the window's start waits
+	// for that: a field for the tests.
+	schemes     schemeSource
+	schemeAt    time.Time
+	schemeKnown chan struct{}
+	knownOnce   sync.Once
+	schemeWait  time.Duration
+
 	// The window's thread only.
 	inited     bool // OnInit ran: the soft backend runs it itself for a window not drawn yet
 	r          renderer
@@ -110,6 +125,10 @@ type app struct {
 	cols, rows int        // The size Twin was last told
 	sized      bool       // It was told one
 	gen        uint64     // Grows when the metrics change, so that the canvas is drawn again
+	look       *twin.Look // The look of the frame last seen: only its font is kept, the colours are each frame's
+	want       lookFont   // The font it asks for
+	fontStale  bool       // The font asked for is not the one measured
+	missing    []string   // The families asked for that are not installed, as last said
 	sendFailed bool       // A Send that failed has been reported
 	cutSaid    bool       // A frame not drawn whole has been reported
 	keys       keyboard   // The key down waiting for its character (keys.go)
@@ -120,6 +139,7 @@ type app struct {
 	now func() time.Time
 
 	mu        sync.Mutex
+	light     bool    // The desktop's colour scheme is light, as last reported
 	sess      session // nil until OnInit opened it, and for good when it could not
 	ending    bool    // closeSession ran: no session is opened any more
 	startErr  error   // Why no session was opened
@@ -144,12 +164,13 @@ func newApp(stderr io.Writer) *app {
 			}
 			return s, nil
 		},
-		exit:      os.Exit,
-		now:       time.Now,
-		closeWait: closeTimeout,
-		loopWait:  loopEndWait,
-		wakes:     make(chan struct{}, 1),
-		ended:     make(chan struct{}),
+		exit:       os.Exit,
+		now:        time.Now,
+		closeWait:  closeTimeout,
+		loopWait:   loopEndWait,
+		schemeWait: schemeWait,
+		wakes:      make(chan struct{}, 1),
+		ended:      make(chan struct{}),
 	}
 	// A picture that came or went is a wake: the canvas's version has changed with it.
 	a.pics = newPictures(a.wake, a.pictureRefused)
@@ -159,7 +180,8 @@ func newApp(stderr io.Writer) *app {
 
 // windowCfg is the window: the size it opens at and the smallest it is asked to be, as
 // near to the cells wanted as a guess of the cell allows (no font is measured before the
-// backend exists), and the hooks.
+// backend exists, and no config is read before the session opens), and the hooks. Its
+// background is the default one until OnInit knows the theme's, before anything is shown.
 func (a *app) windowCfg() gui.WindowCfg {
 	guess := newMetrics(nil, 1)
 	w, h := guess.windowSize(initialCols, initialRows)
@@ -278,13 +300,15 @@ func (a *app) complain(format string, args ...any) {
 }
 
 // init is the window's OnInit: the backend exists, so the fonts can be asked about, and
-// nothing has been drawn. It opens the session.
+// nothing has been drawn. It opens the session, in the light theme if the desktop is known
+// to be light by now (awaitScheme), and takes how Twin wants the window to look.
 func (a *app) init(w *gui.Window) {
 	if a.inited {
 		return
 	}
 	a.inited = true
 	w.SetView(a.view)
+	a.awaitScheme()
 	opts := twin.SessionOptions{
 		Clipboard: a.copy,
 		Wake:      a.wake,
@@ -303,6 +327,7 @@ func (a *app) init(w *gui.Window) {
 		a.mu.Unlock()
 		return
 	}
+	opts.Light = a.light // Under mu: a change reported from now on is told the session (setScheme)
 	s, err := a.open(opts)
 	if err != nil {
 		a.startErr = err
@@ -313,10 +338,15 @@ func (a *app) init(w *gui.Window) {
 	a.sess = s
 	a.mu.Unlock()
 	go a.waker(w)
+	// How Twin wants the window to look, known before its first frame: the config's font,
+	// which the first size is measured with, and the theme's background, which the window
+	// is cleared with from its first pass on.
+	first := s.Frame().Look
+	_, bg := windowColors(first)
+	w.Config.BgColor = guiColor(bg)
+	a.setLook(w, first)
 	a.resize(w) // The size first, as a session asks
-	// The window's own background, so that Twin's theme is the one for it, and true
-	// colour (which a session starts with: said again, so that it does not depend on it).
-	a.send(tea.BackgroundColorMsg{Color: color.RGBA{R: defaultBG.r, G: defaultBG.g, B: defaultBG.b, A: 0xff}})
+	// True colour, which a session starts with: said again, so that it does not depend on it.
 	a.send(tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	go func() {
 		// Twin has quit, or failed: close the session (never on the window's thread, which
@@ -325,6 +355,109 @@ func (a *app) init(w *gui.Window) {
 		_ = a.closeSession() // run reports it
 		w.Close()
 	}()
+}
+
+// watchScheme starts asking for the desktop's colour scheme, on goroutines of its own
+// that end with the window's loop. Without a source it does nothing.
+func (a *app) watchScheme() {
+	if a.schemes == nil {
+		return
+	}
+	a.schemeAt, a.schemeKnown = time.Now(), make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-a.ended
+		cancel()
+	}()
+	go func() {
+		defer a.schemeAnswered() // With no answer to give: nothing to wait for
+		a.schemes(ctx, a.setScheme)
+	}()
+}
+
+// schemeAnswered says the source answered, or never will.
+func (a *app) schemeAnswered() { a.knownOnce.Do(func() { close(a.schemeKnown) }) }
+
+// awaitScheme waits for the scheme's first answer, on the window's thread as it starts:
+// for what is left of schemeWait since the bus was asked, which is before the window was
+// made, so in practice not at all. An answer that comes later is taken as a change.
+func (a *app) awaitScheme() {
+	if a.schemeKnown == nil {
+		return
+	}
+	timer := time.NewTimer(max(a.schemeWait-time.Since(a.schemeAt), 0))
+	defer timer.Stop()
+	select {
+	case <-a.schemeKnown:
+	case <-timer.C:
+	}
+}
+
+// setScheme is the desktop's colour scheme, as the source reports it, on its goroutine:
+// kept for the session that is not open yet, and told the one that is. No preference is
+// dark, Twin's default.
+func (a *app) setScheme(now scheme) {
+	light := now == schemeLight
+	a.mu.Lock()
+	changed := light != a.light
+	a.light = light
+	s := a.sess
+	a.mu.Unlock()
+	a.schemeAnswered()
+	if s != nil && changed {
+		s.SetLight(light)
+	}
+}
+
+// setLook takes the look of a frame, on the window's thread. Its colours are not kept:
+// each frame is drawn in its own (renderer.setFrame, onDraw). Its font is: when it asks
+// for another one, the cell is measured again and Twin is told the size, changed or not,
+// as after any change of the cell.
+func (a *app) setLook(w *gui.Window, l *twin.Look) {
+	if l == a.look {
+		return
+	}
+	a.look = l
+	var want lookFont
+	if l != nil {
+		want = lookFont{family: l.Font, size: float32(l.FontSize), fallback: l.FallbackFonts}
+	}
+	if want.equal(a.want) {
+		return
+	}
+	a.want, a.fontStale = want, true
+	a.resize(w)
+	w.InvalidateLayout() // The input method's rectangle is a cell
+}
+
+// fonts works out the font to draw in and the families to fall back on from what the
+// look asks for and what is installed, gives the renderer the latter, and says which
+// families asked for are not installed: once each, on stderr and in Twin's status bar.
+func (a *app) fonts(w *gui.Window, tm gui.TextMeasurer) font {
+	var installed []string
+	if tm != nil {
+		installed = gui.ListSystemFonts(w)
+	}
+	f, fallback, own, missing := fontsOf(a.want, newCatalogue(installed))
+	a.r.setFaces(newFaces(tm, f, fallback, own))
+	var news []string
+	for _, name := range missing {
+		if !slices.Contains(a.missing, name) {
+			news = append(news, strconv.Quote(name))
+		}
+	}
+	a.missing = missing
+	if len(news) > 0 {
+		text := "[gui]: the font " + news[0] + " is not installed"
+		if len(news) > 1 {
+			text = "[gui]: the fonts " + strings.Join(news, ", ") + " are not installed"
+		}
+		a.complain("twin-gui: %s\n", text)
+		if s := a.session(); s != nil {
+			s.Notify(text)
+		}
+	}
+	return f
 }
 
 // session is the session, nil without one.
@@ -425,10 +558,12 @@ func (a *app) view(w *gui.Window) gui.View {
 		AcceptsTextInput: true,
 		OnKeyDown:        a.onKeyDown,
 		OnMouseDown:      a.onMouseDown,
+		// Neither the grid nor its canvas has a colour: what is under the cells is what the
+		// window is cleared with, the background of the frame drawn (onDraw).
+		Color: gui.ColorTransparent,
 		Content: []gui.View{gui.DrawCanvas(gui.DrawCanvasCfg{
 			ID:        canvasID,
 			Sizing:    gui.FillFill,
-			Color:     guiColor(defaultBG),
 			Clip:      true,
 			VersionFn: a.version,
 			OnDraw:    func(dc *gui.DrawContext) { a.onDraw(w, dc) },
@@ -444,18 +579,20 @@ func (a *app) placeIME(w *gui.Window) {
 	w.IMESetRect(0, m.px(max(a.rows-1, 0)*m.cellH), m.px(m.cellW), m.px(m.cellH))
 }
 
-// resize measures the cell when the scale or the text measurer changed, and tells Twin
-// the window's size in cells when it is not the one it was last told, and again when the
-// cell changed: Twin asks for the cell's size (cellSize) only when it is told a size, and
-// a picture it sent is made for the pixels of the cells it knew.
+// resize measures the cell when the scale, the text measurer or the font asked for
+// changed, and tells Twin the window's size in cells when it is not the one it was last
+// told, and again when the cell changed: Twin asks for the cell's size (cellSize) only
+// when it is told a size, and a picture it sent is made for the pixels of the cells it
+// knew.
 func (a *app) resize(w *gui.Window) {
 	tm := w.TextMeasurer()
 	scale := w.BackingScale
 	if !(scale > 0) {
 		scale = 1 // The backend says it with its first frame
 	}
-	if m := &a.r.m; m.cellW == 0 || m.scale != scale || m.measured != (tm != nil) {
-		if was := a.r.m; a.r.setMetrics(newMetrics(tm, scale)) {
+	if m := &a.r.m; m.cellW == 0 || m.scale != scale || m.measured != (tm != nil) || a.fontStale {
+		a.fontStale = false
+		if was := a.r.m; a.r.setMetrics(measure(tm, scale, a.fonts(w, tm))) {
 			a.gen++
 			a.cell.Store(uint64(a.r.m.cellW)<<32 | uint64(a.r.m.cellH))
 			if was.cellW != a.r.m.cellW || was.cellH != a.r.m.cellH {
@@ -486,6 +623,7 @@ func (a *app) resize(w *gui.Window) {
 func (a *app) version() uint64 {
 	if s := a.session(); s != nil {
 		a.seen = s.Frame()
+		a.setLook(a.win, a.seen.Look) // Before the version is read: a new font is a new cell
 	}
 	return a.seen.Seq + (a.gen+a.pics.gen.Load()+gui.ImageRegistryGen())<<40
 }
@@ -510,8 +648,14 @@ func (a *app) version() uint64 {
 // on the screen for that moment at the click's stamp, and a drag needs one that had been
 // there for half a second (twin's dragRowGuard), so the click is never taken for one made
 // on a frame the user had not seen. A Painted that comes late only makes a frame younger.
+//
+// The window is cleared with the background of the frame drawn here: go-gui reads
+// Config.BgColor after the pass, on this thread, as it draws what the pass made
+// (Window.FrameBackground), and a pass that draws what it kept leaves both as they were.
+// So the cells of one theme are never shown on the window of another.
 func (a *app) onDraw(w *gui.Window, dc *gui.DrawContext) {
 	a.r.setFrame(a.seen)
+	w.Config.BgColor = guiColor(a.r.bg)
 	a.r.draw(dc)
 	if (a.r.truncated || a.r.skipped > 0) && !a.cutSaid {
 		a.cutSaid = true
@@ -677,7 +821,7 @@ func drawsNerdFont(tm gui.TextMeasurer) bool {
 	if tm == nil {
 		return false
 	}
-	st := baseStyle()
+	st := defaultFont.style()
 	for _, icon := range nerdProbes {
 		l, err := tm.LayoutText(icon, st, 0)
 		if err != nil || len(l.Glyphs) == 0 {

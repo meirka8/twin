@@ -1,12 +1,16 @@
 package host
 
-import "github.com/meirka8/twin/internal/cellgrid"
+import (
+	"github.com/meirka8/twin/internal/cellgrid"
+	"github.com/meirka8/twin/internal/twin"
+)
 
 // rgb is an opaque colour.
 type rgb struct{ r, g, b uint8 }
 
 // ansi16 are the indexed colours 0 to 15 (the Tango palette): 0 to 7 the ANSI colours, 8
-// to 15 the bright ones. A constant for now, as the default colours are.
+// to 15 the bright ones. A constant: Twin's themes name their colours in full, but for
+// the ansi theme and a [theme.colors] written as a number.
 var ansi16 = [16]rgb{
 	{0x2e, 0x34, 0x36}, {0xcc, 0x00, 0x00}, {0x4e, 0x9a, 0x06}, {0xc4, 0xa0, 0x00},
 	{0x34, 0x65, 0xa4}, {0x75, 0x50, 0x7b}, {0x06, 0x98, 0x9a}, {0xd3, 0xd7, 0xcf},
@@ -49,16 +53,35 @@ func colorOf(c cellgrid.Color, def rgb) rgb {
 	return def
 }
 
-// resolve gives the foreground and background a style is drawn with: its colours, the
-// window's in place of Default, the two exchanged for Reverse (Style.Resolve, which is
-// given the window's colours so that a reversed default is the window's other colour), and
-// the foreground half way to the background for Faint.
-func resolve(s cellgrid.Style) (fg, bg rgb) {
+// lookColor is a colour of Twin's look as a colour to draw: an indexed one as a cell of
+// that colour is drawn.
+func lookColor(c twin.LookColor) rgb {
+	if c.Indexed {
+		return indexed(c.Index)
+	}
+	return rgb{c.R, c.G, c.B}
+}
+
+// windowColors are the window's own colours under a frame with the look l: the theme's
+// text and background, or the defaults for a frame that has no look.
+func windowColors(l *twin.Look) (fg, bg rgb) {
+	if l == nil {
+		return defaultFG, defaultBG
+	}
+	return lookColor(l.FG), lookColor(l.BG)
+}
+
+// resolve gives the foreground and background a style is drawn with in a window whose
+// own colours are winFG and winBG: its colours, the window's in place of Default, the two
+// exchanged for Reverse (Style.Resolve, which is given the window's colours so that a
+// reversed default is the window's other colour), and the foreground half way to the
+// background for Faint.
+func resolve(s cellgrid.Style, winFG, winBG rgb) (fg, bg rgb) {
 	f, b := s.Resolve(
-		cellgrid.RGB(defaultFG.r, defaultFG.g, defaultFG.b),
-		cellgrid.RGB(defaultBG.r, defaultBG.g, defaultBG.b),
+		cellgrid.RGB(winFG.r, winFG.g, winFG.b),
+		cellgrid.RGB(winBG.r, winBG.g, winBG.b),
 	)
-	fg, bg = colorOf(f, defaultFG), colorOf(b, defaultBG)
+	fg, bg = colorOf(f, winFG), colorOf(b, winBG)
 	if s.Attrs.Has(cellgrid.Faint) {
 		fg = mix(fg, bg, 1, 2)
 	}

@@ -134,21 +134,21 @@ func TestResizeSendsSize(t *testing.T) {
 	a.win.TestRender(nil)
 	check("the same scale again")
 
-	// The other two messages of the start: the window's background and true colour.
+	// The other message of the start is true colour. The window names no background: its
+	// own is the theme's, which Twin gives it (TestWindowColoursAreTheThemes).
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var bg, profile bool
+	var profile bool
 	for _, msg := range s.sent {
 		switch msg := msg.(type) {
 		case tea.BackgroundColorMsg:
-			r, g, b, _ := msg.RGBA()
-			bg = msg.IsDark() && uint8(r>>8) == defaultBG.r && uint8(g>>8) == defaultBG.g && uint8(b>>8) == defaultBG.b
+			t.Errorf("the window told Twin a background, %v", msg)
 		case tea.ColorProfileMsg:
 			profile = msg.String() == "TrueColor"
 		}
 	}
-	if !bg || !profile {
-		t.Errorf("background sent and dark: %v, true colour sent: %v (%v)", bg, profile, s.sent)
+	if !profile {
+		t.Errorf("true colour was not sent (%v)", s.sent)
 	}
 }
 
@@ -464,6 +464,13 @@ func TestGoldenFrameRenders(t *testing.T) {
 // timeout.
 func loopUntil(t *testing.T, w *gui.Window, timeout time.Duration, each func()) {
 	t.Helper()
+	loopShowing(t, w, timeout, each, nil)
+}
+
+// loopShowing is loopUntil with shown given every picture the backend makes of the
+// window, as it would put it on the screen: valid until the next one.
+func loopShowing(t *testing.T, w *gui.Window, timeout time.Duration, each func(), shown func(*image.RGBA)) {
+	t.Helper()
 	lr, err := soft.NewRenderer(w, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -482,10 +489,13 @@ func loopUntil(t *testing.T, w *gui.Window, timeout time.Duration, each func()) 
 	for !w.CloseRequested() {
 		if w.FrameFn() {
 			w.Lock()
-			_, err := lr.Draw(w, width, height)
+			img, err := lr.Draw(w, width, height)
 			w.Unlock()
 			if err != nil {
 				t.Fatal(err)
+			}
+			if shown != nil {
+				shown(img)
 			}
 		}
 		if each != nil {

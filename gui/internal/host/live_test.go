@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,9 +48,33 @@ func runLive(t *testing.T, w, h int, steps []step) *live {
 // what was said, where runLive wants nothing.
 func runLiveSaying(t *testing.T, w, h int, steps []step, said func(stderr string)) *live {
 	t.Helper()
+	return runLiveWith(t, w, h, liveHooks{said: said}, steps)
+}
+
+// liveHooks are what a live test adds to the run: prepare is given the app before its
+// window is made (OnInit runs as it is made), shown every picture of the window as the
+// backend would put it on the screen, and said what was said on stderr, where a run with
+// no said wants nothing said.
+type liveHooks struct {
+	prepare func(a *app)
+	shown   func(l *live, img *image.RGBA)
+	said    func(stderr string)
+}
+
+// runLiveWith is runLive with hooks.
+func runLiveWith(t *testing.T, w, h int, hooks liveHooks, steps []step) *live {
+	t.Helper()
+	said := hooks.said
 	var stderr bytes.Buffer
 	a := newApp(&stderr)
 	l := &live{t: t, a: a}
+	if hooks.prepare != nil {
+		hooks.prepare(a)
+	}
+	var shown func(*image.RGBA)
+	if hooks.shown != nil {
+		shown = func(img *image.RGBA) { hooks.shown(l, img) }
+	}
 	a.open = func(o twin.SessionOptions) (session, error) {
 		s, err := twin.NewSession(o)
 		if err != nil {
@@ -70,7 +95,7 @@ func runLiveSaying(t *testing.T, w, h int, steps []step, said func(stderr string
 	}
 	next, since, asked := 0, time.Now(), false
 	code := a.run(func(win *gui.Window) {
-		loopUntil(t, win, 2*time.Minute, func() {
+		loopShowing(t, win, 2*time.Minute, func() {
 			if asked {
 				return
 			}
@@ -95,7 +120,7 @@ func runLiveSaying(t *testing.T, w, h int, steps []step, said func(stderr string
 				asked = true
 				l.cs.RequestQuit()
 			}
-		})
+		}, shown)
 	})
 	a.errMu.Lock() // A goroutine of the app's may still be saying something
 	out := stderr.String()

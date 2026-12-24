@@ -188,7 +188,7 @@ nfpms:
           - libgl1-mesa-dri
           - libdecor-0-0
           - libdecor-0-plugin-1-gtk | libdecor-0-plugin-1-cairo
-          - fonts-dejavu-core | fonts-liberation | fonts-noto-mono
+          - fonts-dejavu-core | fonts-liberation # Each has a monospace face and Hebrew; fonts-noto-mono alone has no Hebrew
           - x-terminal-emulator
           - git
           - openssh-client
@@ -213,6 +213,7 @@ nfpms:
           - libdecor
           - libdecor-gtk
           - dejavu-sans-mono-fonts
+          - dejavu-sans-fonts # Hebrew and other scripts the monospace face lacks
           - git
           - openssh-clients
           - udisks2

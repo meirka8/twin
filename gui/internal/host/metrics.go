@@ -12,6 +12,7 @@ import (
 // turned into logical ones only when it is drawn (px): cell edges then fall on pixel
 // edges at any scale, and neighbouring cells meet with no seam.
 type metrics struct {
+	font         font    // What text is drawn in: the cell is its
 	scale        float32 // Device pixels per logical pixel, above 0
 	cellW, cellH int     // The cell: the advance of "M" by the line height, in device pixels
 	advance      float32 // The font's own advance of "M", in logical pixels
@@ -20,28 +21,28 @@ type metrics struct {
 	underlineY   int     // From a cell's top to the top of an underline
 	strikeY      int     // From a cell's top to the top of a strikethrough
 	measured     bool    // From the font; false is a guess made with no text measurer
+	mono         bool    // Every printable ASCII character is as wide as "M": none needs fitting
 }
 
-// baseStyle is the style of a cell's text before its colour and attributes.
-func baseStyle() gui.TextStyle {
-	return gui.TextStyle{Family: fontFamily, Size: fontSize}
-}
+// newMetrics measures the cell of the default font with tm at scale: see measure.
+func newMetrics(tm gui.TextMeasurer, scale float32) metrics { return measure(tm, scale, defaultFont) }
 
-// newMetrics measures the cell with tm at scale. A scale that is not a positive number
+// measure measures the cell of f with tm at scale. A scale that is not a positive number
 // counts as 1 (the backend has not said yet), and with no measurer (before a backend
 // exists, and in a test with none) the cell is a guess of the usual proportions of a
 // monospace font.
-func newMetrics(tm gui.TextMeasurer, scale float32) metrics {
+func measure(tm gui.TextMeasurer, scale float32, f font) metrics {
 	if !(scale > 0) || math.IsInf(float64(scale), 0) {
 		scale = 1
 	}
-	m := metrics{scale: scale, advance: 0.6 * fontSize, ascent: 0.8 * fontSize}
-	lineH := float32(1.2 * fontSize)
+	m := metrics{font: f, scale: scale, advance: 0.6 * f.size, ascent: 0.8 * f.size, mono: true}
+	lineH := 1.2 * f.size
 	if tm != nil {
-		st := baseStyle()
+		st := f.style()
 		adv, h := tm.TextWidth("M", st), tm.FontHeight(st)
 		if adv > 0 && h > 0 {
 			m.advance, lineH, m.ascent, m.measured = adv, h, tm.FontAscent(st), true
+			m.mono = uniform(tm, st, adv)
 		}
 	}
 	m.cellW = max(1, roundPx(m.advance*scale))
@@ -51,8 +52,22 @@ func newMetrics(tm gui.TextMeasurer, scale float32) metrics {
 	// nearest pixel, so centring it would move it by less than half a pixel.
 	baseline := roundPx(m.ascent * scale)
 	m.underlineY = clamp(baseline+m.lineT, 0, m.cellH-m.lineT)
-	m.strikeY = clamp(baseline-roundPx(0.3*fontSize*scale), 0, m.cellH-m.lineT)
+	m.strikeY = clamp(baseline-roundPx(0.3*f.size*scale), 0, m.cellH-m.lineT)
 	return m
+}
+
+// uniform reports whether every printable ASCII character of the font of st is adv wide,
+// as in a monospace font. A font that is not ([gui] font may name any family) has letters
+// wider than the cell, which is the width of its "M".
+func uniform(tm gui.TextMeasurer, st gui.TextStyle, adv float32) bool {
+	var one [1]byte
+	for c := byte('!'); c <= '~'; c++ {
+		one[0] = c
+		if w := tm.TextWidth(string(one[:]), st); w > adv+0.05 || w < adv-0.05 {
+			return false
+		}
+	}
+	return true
 }
 
 // roundPx is v to the nearest whole pixel.

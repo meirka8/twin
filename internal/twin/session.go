@@ -103,15 +103,24 @@ type SessionOptions struct {
 	// program again. So its main must call ChildMain(TerminalRole) first, and NewSession
 	// refuses the option without. False refuses such programs.
 	Terminal bool
+	// Light: the desktop's colour scheme is light as the session starts, so the first
+	// frame's Look is the light theme's unless [theme] mode says otherwise. SetLight says
+	// a change. See window_look.go.
+	Light bool
 }
 
 // Frame is a frame Twin rendered: Text is lines of ANSI-styled text (SGR sequences, and
-// the Kitty protocol's placeholders when Kitty is set) for a window of W×H cells. Seq
-// numbers the frames; it grows only when Text, W or H changes.
+// the Kitty protocol's placeholders when Kitty is set) for a window of W×H cells, and Look
+// how the window itself is to look under it: the theme's colours Text was rendered for,
+// and the config's font (window_look.go). Seq numbers the frames; it grows only when Text,
+// W, H or the look changes. Look is never nil in a session's frame, the one before the
+// first size included; its pointer changes only when the look does, and what it points to
+// is shared: read only.
 type Frame struct {
 	Seq  uint64
 	Text string
 	W, H int
+	Look *Look
 }
 
 // PicturePixelsMax is the most SessionOptions.PicturePixels asks for: 4096×4096.
@@ -234,7 +243,11 @@ func cellSizeOf(h *sessionHost) (int, int) {
 //
 // The host's contract:
 //   - Send the window's size (a tea.WindowSizeMsg, in cells) first, and again on every
-//     change; until then the frame is for 0×0. Send the background colour when known.
+//     change; until then the frame is for 0×0. Say whether the desktop is light or dark
+//     (SessionOptions.Light, SetLight), and draw each frame with the colours and the font
+//     of its own Look: the window's own colours are the theme's. (A host with a
+//     background of its own may send it as a tea.BackgroundColorMsg instead, as a terminal
+//     does; the Look is the theme's all the same.)
 //   - Keys are tea.KeyPressMsg as Bubble Tea makes them: Code and Mod name the key, Text is
 //     what it types (set for any key that types, in any script), and BaseCode the key at
 //     the same place on a US layout, which Twin reads only for a key whose Code is not
@@ -326,9 +339,14 @@ func startSessionWith(m model, opts SessionOptions, terminal func(tea.ExecComman
 	h := &sessionHost{clipboard: opts.Clipboard, cellSize: opts.CellSize, terminal: terminal}
 	m.onScreen.on = true
 	m.setActions(m.actions) // Those of a window
+	if opts.Light {
+		m.lightBG = true // The desktop's colour scheme, as SetLight says it later
+		m.restyle()
+	}
 	s := &Session{now: time.Now, opts: opts, host: h, first: m, last: m, final: m, done: make(chan struct{}), over: make(chan struct{})}
 	s.cond = sync.NewCond(&s.mu)
-	s.frame.Store(&Frame{})
+	look := m.look()
+	s.frame.Store(&Frame{Look: &look}) // Before any size: how the window is to look as it opens
 	if opts.Terminal {
 		h.emulator = newTerminalHost(func(text string) { s.enqueue(logNoticeMsg{text: text}) })
 		h.emulator.setConfig(m.cfg.GUI)
@@ -835,14 +853,19 @@ func (s *Session) step(m *model, rendered *time.Time) (more bool) {
 	return true
 }
 
-// publish renders m and makes it the frame, and wakes the host if it changed.
+// publish renders m and makes it the frame, with the look of the window it was rendered
+// for, and wakes the host if either changed.
 func (s *Session) publish(m model) {
 	text := m.render()
 	last := s.frame.Load()
-	if text == last.Text && m.width == last.W && m.height == last.H {
+	look := last.Look
+	if now := m.look(); !now.equal(*look) {
+		look = &now
+	}
+	if text == last.Text && m.width == last.W && m.height == last.H && look == last.Look {
 		return
 	}
-	s.frame.Store(&Frame{Seq: last.Seq + 1, Text: text, W: m.width, H: m.height})
+	s.frame.Store(&Frame{Seq: last.Seq + 1, Text: text, W: m.width, H: m.height, Look: look})
 	s.wake()
 }
 

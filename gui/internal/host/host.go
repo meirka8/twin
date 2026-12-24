@@ -29,7 +29,12 @@
 //     command queue), and never for a pass that draws what go-gui kept.
 //   - A cell is a whole number of device pixels (metrics.go), and every rectangle and
 //     glyph is placed at column × cell width, row × cell height: the font's advances never
-//     lay anything out (render.go).
+//     lay anything out (render.go), whichever font a cluster is drawn in (fonts.go).
+//   - How the window looks is Twin's to say: its own colours are the theme's and its font
+//     is the config's, both carried by every frame (twin.Look). The window says only
+//     whether the desktop is light or dark (scheme.go), and draws each frame in that
+//     frame's colours, so no frame is ever drawn with one theme's cells on another
+//     theme's window.
 //   - A picture is drawn at the window's own pixels over the cells that name it: Twin
 //     draws it as it does in kitty, as placeholder cells, and sends its pixels through the
 //     session's Graphics (pictures.go, render.go).
@@ -45,14 +50,13 @@ import (
 	"github.com/go-gui-org/go-gui/gui"
 )
 
-// The font and the colours are constants in this step; configuration and the desktop's
-// light or dark setting come later.
 const (
-	// fontFamily is go-gui's default monospace family, which go-glyph resolves from the
-	// fonts installed (DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, in that order).
+	// fontFamily is the font's family without a [gui] font: go-gui's default monospace
+	// family, which go-glyph resolves from the fonts installed (DejaVu Sans Mono,
+	// Liberation Mono, Noto Sans Mono, in that order). fontSize is the text size without
+	// a [gui] font_size, in logical pixels: 10.5 points (fonts.go).
 	fontFamily = "monospace"
-	// fontSize is the text size in logical pixels.
-	fontSize = 14
+	fontSize   = 14
 
 	// initialCols and initialRows are the grid the window opens at, as near as the cell
 	// can be guessed before a font is measured; minCols and minRows the smallest the
@@ -78,8 +82,11 @@ const (
 	appID = "twin-gui"
 )
 
-// defaultFG and defaultBG are the window's own colours, what a cell's Default means. Twin
-// is told the background (tea.BackgroundColorMsg), so its theme is the dark one.
+// defaultFG and defaultBG are the window's own colours until Twin names its theme's: the
+// window before its session opened, and a frame with no Look (a test's). What a cell's
+// Default means is the theme's text and background, which every frame of a session
+// carries (twin.Look, palette.go): the window is drawn in the colours of the frame it
+// shows, whole, and cleared with them (app.onDraw).
 var (
 	defaultFG = rgb{0xd7, 0xda, 0xe0}
 	defaultBG = rgb{0x16, 0x18, 0x1d}

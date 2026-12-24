@@ -29,22 +29,35 @@ import (
 // Programs are found by absoluteLookPath: never in the folder a pane shows.
 
 // guiConfig is the [gui] section: what only twin-gui does. twin-fm reads the same file and
-// uses none of it.
+// uses none of it. The font settings are checked in window_look.go.
 type guiConfig struct {
 	// Terminal is the terminal emulator programs run in, with the arguments after which it
 	// takes the command to run: "kitty --", "alacritty -e". nil looks for one.
 	Terminal *string `toml:"terminal"`
+	// Font is the family the window draws text in, a string; FontSize its size in points,
+	// a number from fontSizeMin to fontSizeMax; FallbackFonts the families tried, in their
+	// order, for a character the font lacks, a list of strings. Each is nil for the
+	// window's own. They are read as written, so that a wrong type is said in Twin's
+	// words; check parses them into font, fontSize and fallback.
+	Font          any `toml:"font"`
+	FontSize      any `toml:"font_size"`
+	FallbackFonts any `toml:"fallback_fonts"`
+
+	font     string   // Font, "" for none
+	fontSize float64  // FontSize in points, 0 for none
+	fallback []string // FallbackFonts
 }
 
-// check reports a [gui] setting Twin cannot use.
-func (c guiConfig) check() error {
-	if c.Terminal == nil {
-		return nil
+// check reports the [gui] settings Twin cannot use, each of them, and parses the font's.
+func (c *guiConfig) check() error {
+	var errs []error
+	if c.Terminal != nil {
+		if _, err := splitTerminal(*c.Terminal); err != nil {
+			errs = append(errs, fmt.Errorf("gui.terminal: %w", err))
+		}
 	}
-	if _, err := splitTerminal(*c.Terminal); err != nil {
-		return fmt.Errorf("gui.terminal: %w", err)
-	}
-	return nil
+	errs = append(errs, c.checkFont())
+	return errors.Join(errs...)
 }
 
 // splitTerminal reads a terminal emulator and its arguments.

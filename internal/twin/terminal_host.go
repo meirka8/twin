@@ -227,8 +227,9 @@ func newTerminalHost(log func(string)) *terminalHost {
 
 // setConfig gives the host the [gui] section as last read.
 func (t *terminalHost) setConfig(c guiConfig) {
-	if was := t.cfg.Load(); was == nil || *was != c { // Called after every message
-		t.cfg.Store(&c)
+	// Called after every message. Only the terminal is read here, and kept.
+	if was := t.cfg.Load(); was == nil || was.Terminal != c.Terminal {
+		t.cfg.Store(&guiConfig{Terminal: c.Terminal})
 	}
 }
 

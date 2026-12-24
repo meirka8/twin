@@ -507,7 +507,9 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `openRunDir`, which the program starts in through `/proc/self/fd/N`; `passDir`, which also gives
   it as fd 3); `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
   status is only logged, with no toast. `execProcess` runs a `flushingExec` (`terminal_exec.go`).
-- `terminal_emulator.go` — the `[gui]` section (`guiConfig`, checked by both programs) and
+- `terminal_emulator.go` — the `[gui]` section (`guiConfig`, checked by both programs: `terminal`,
+  and the font settings of `window_look.go`; it holds a slice, so it is never compared, and
+  `terminalHost.setConfig` keeps only the terminal) and
   `terminalCommand`, pure: the emulator and its arguments from `[gui] terminal`, `$TERMINAL`,
   `systemTerminals`, `knownTerminals` (the table says which arguments were verified). Tests never find
   a real one: `TestMain` replaces `terminalLook` and unsets `$TERMINAL`.
@@ -1311,7 +1313,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   actions; `m.setConfig` stores both as `m.cfg` and `m.actions` (`configMsg.changed` tells a
   reread from an unchanged file). `previewConfig` is `[preview]` (`syntax`, `markdown`, `programs`, `images`):
   `options()` makes the `previewOptions`, `check()` refuses an unknown `images`. `archivesConfig`
-  is `[archives]` (`enter`, `enterOn()`: nil is true; a bool has nothing to check). A new setting is a field of `config`, added
+  is `[archives]` (`enter`, `enterOn()`: nil is true; a bool has nothing to check). `[gui]` is `guiConfig` (`terminal_emulator.go`; its font settings, `font`, `font_size` and `fallback_fonts`, are read as `any` so that a wrong type is said in Twin's words, and parsed by `checkFont` of `window_look.go`). A new setting is a field of `config`, added
   with the feature it sets.
 - `state.go` — `state.json` at `$XDG_STATE_HOME/twin/` (`statePath`): the favorites (nil means
   never saved, so the defaults), the right pane's directory and the recent SFTP targets
@@ -1382,7 +1384,10 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   the terminal running them. `setTerminalColors` takes `tea.ColorProfileMsg` and `tea.BackgroundColorMsg` (`update.go`
   routes them; `Init` requests the background). `m.colorsDropped` keeps `logNotice` (a log line
   without a toast) to one note per config read. The unknown-colour error says the colours are
-  listed in DOCUMENTATION.md, so a new token goes in that table.
+  listed in DOCUMENTATION.md, so a new token goes in that table. In a session (twin-gui) light or
+  dark is the host's word (`SessionOptions.Light`, `Session.SetLight`: `m.lightBG`, with `m.termBg`
+  forgotten), `[theme] mode` deciding over it as over a terminal's background, and the palette's
+  `Fg` and `Bg` are the window's own colours (`window_look.go`).
 - `styles.go` — `newStyles(palette, plain)` builds the `styles` struct; there are no style
   globals, views take `m.styles` (`pane.view(st *styles)`). Sizes (borders, padding) are the
   same in every theme (`layoutStyles`); `plainStyles` is the colourless set. The key bar, help and palette use `hintKey`, `hintLabel`,
@@ -1450,10 +1455,27 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   the command held runs either way; once a session ran in the process (`sessionsRan`) a late one
   never reaches `tea.Exec`. In a session `setActions` disables `shell_split` and `edit_split`
   (`windowActions`, actions.go). `logNoticeMsg` puts a line of the host side's in the log.
+  `Frame.Look` is how the window is to look under the frame (`window_look.go`): `publish` makes a
+  new frame when the text, the size or the look changed, and keeps the look's pointer while it is
+  the same; the frame before the first size has it too. `SessionOptions.Light` is the desktop's
+  colour scheme at the start and `Session.SetLight` a change of it.
   `TestTeaCallsAllowlisted` fails on a bubbletea function used outside its allowlist and on a
   direct `execProcess(` / `execPlugin(` call, so a new `tea.` helper cannot go dead in the GUI
   unnoticed. `ChildMain(roles...)` is the re-exec roles a program's `main` calls first: the Markdown
   child always, the trampoline only with `TerminalRole`, which `twin-fm` does not name; `KeyNames` and `BoundKeys` are for the host's key translation test.
+- `window_look.go` — how a session's window is to look (the header comment has the rules): `Look`
+  (`Light`; `FG` and `BG`, the theme's text and background as `LookColor`s, which keep a basic or
+  indexed colour's number; `Font`, `FontSize` in points and `FallbackFonts`, the `[gui]` settings)
+  and `m.look()`, which picks the palette again (`themeConfig.pick`; the mono theme and a theme
+  with no colour get `monoDark` / `monoLight`). `lightMsg` is `SetLight` on the loop: `m.lightBG`,
+  `m.termBg = nil` (a session's pictures lie over the theme's background), `restyle`; nothing at
+  all when neither changes, since a restyle is a new `styleGen`, which keys the preview cache.
+  `guiConfig.checkFont` reads `[gui] font` (`fontFamily`: a name in quotes, trimmed, at most
+  `fontNameMax` bytes, `pluginText`), `font_size` (`fontSize`: a number from `fontSizeMin` 6 to
+  `fontSizeMax` 72, whole or not; NaN and Inf refused) and `fallback_fonts` (a list of families,
+  at most `fallbackFontsMax` 16) into `guiConfig.font`, `fontSize` and `fallback`. Twin knows
+  nothing of the fonts installed: the host says when a family is not there. twin-fm checks the
+  settings and uses none (`TestGUIFontLeavesTheFrame`).
 
 Outside `internal/twin`:
 
@@ -1555,7 +1577,8 @@ own `go.mod` and `go.sum`, a `require github.com/meirka8/twin v0.0.0` and `repla
 github.com/meirka8/twin => ../`. Nested, so that go-gui and what it brings (go-glyph, purego, xgb,
 dbus, go-text, and newer versions of x/sys, x/text, x/image, x/sync, regexp2 and goldmark than the
 root pins) never enter `twin-fm`'s `go.mod`, `go.sum` or binary: a change in `gui/` must leave
-`git diff -- go.mod go.sum` at the root empty. Go's `internal` rule lets the nested module import
+`git diff -- go.mod go.sum` at the root empty. The host itself imports godbus (`scheme.go`), which
+go-gui brings anyway. Go's `internal` rule lets the nested module import
 `internal/twin` and `internal/cellgrid`, since its path is below the root module's. `twin-gui`
 therefore runs Twin's code on the GUI module's versions of the shared dependencies; `go test
 github.com/meirka8/twin/internal/...` run inside `gui/` runs Twin's own tests on them (about 2
@@ -1577,8 +1600,13 @@ program built on `internal/twin`, and sets `$TERMINAL` to `/bin/false`, so that 
 emulator of the machine starts either), and everything is drawn on `gui.NewTestWindow` and go-gui's `soft` backend, into
 memory. Run them with the display variables unset all the same. They need a monospace font where
 go-glyph looks (the system's and the user's font folders, no fontconfig): DejaVu Sans Mono is what
-CI installs, and the tests that draw with the machine's fonts fail with `needsFont` without one.
-They assert positions, sizes and pixels of rectangles, never a width a font measures.
+CI installs, and the tests that draw with the machine's fonts fail with `needsFont` without one
+(`TestHebrewIsDrawnInAPlainFace` and `TestMissingFontIsSaid` also want DejaVu Sans, of the same
+package, `fonts-dejavu-core`).
+They assert positions, sizes and pixels of rectangles, never a width a font measures. No test
+talks to a D-Bus of the machine: `TestMain` unsets `DBUS_SESSION_BUS_ADDRESS`, `newApp` has no
+colour scheme source (only `Main` gives it the portal's), and the portal's conversation is tested
+against a bus the test plays over a pipe (`fakeBus`, `scheme_test.go`).
 `TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` and `TestPicturesOnTheScreen` save their
 pictures there. CI's `gui` job runs
 all of the above ("Commands").
@@ -1586,9 +1614,10 @@ all of the above ("Commands").
 `gui/cmd/twin-gui/main.go` calls `twin.ChildMain(twin.TerminalRole)` and then `host.Main`. Everything else is
 `gui/internal/host`:
 
-- `host.go` — the package's rules (the comment at the top) and its constants: the font (`fontFamily`
-  "monospace", which go-glyph resolves itself, `fontSize`), the window's default colours
-  (`defaultFG`, `defaultBG`: what a cell's `Default` means), the grid the window opens at and the
+- `host.go` — the package's rules (the comment at the top) and its constants: the font without a
+  `[gui]` setting (`fontFamily` "monospace", which go-glyph resolves itself, `fontSize` 14 logical
+  pixels, 10.5 points), the window's colours before Twin names its theme's and for a frame with no
+  `Look` (`defaultFG`, `defaultBG`), the grid the window opens at and the
   smallest it asks for, `closeTimeout` (5 s), `gridID` (the ID of the container that holds the focus) and `canvasID`
   (the canvas's in it), and `appID` ("twin-gui": the desktop entry's name, given to go-gui as
   `WindowCfg.WMClass`, which is xdg_toplevel's app_id on Wayland and WM_CLASS on X11;
@@ -1596,13 +1625,16 @@ all of the above ("Commands").
 - `app.go` — `Main(args, stdout, stderr) int` (flags `--version`, `--help`; exit code 2 with "no
   display" when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set, before any window is made) and
   `app`, the window with its session behind the `session` interface (`Send`, `Frame`, `Painted`,
-  `Notify`, `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
+  `Notify`, `SetLight`, `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
   `backend.Run` on the main goroutine, catches SIGTERM, SIGHUP and SIGINT, recovers a panic of the
   loop (the stack only for a `runtime.Error`) and reports through `report`, once: exit code 1 for a
   session that did not open or close cleanly, 2 for a failure of the window. `init` is `OnInit`:
   it opens the session (`open`, a field for the tests) with `NerdFont` from `drawsNerdFont` (a
-  layout of a few Nerd Font symbols: each must have a glyph), sends the size, the background and
-  true colour, and starts the goroutine that waits for `Done`. `closeSession` is the only caller of
+  layout of a few Nerd Font symbols: each must have a glyph) and `Light` from the desktop's colour
+  scheme (`awaitScheme`, below), takes the look of the session's first frame (the config's font,
+  and the theme's background as `Window.Config.BgColor`), sends the size and
+  true colour, and starts the goroutine that waits for `Done`. It names no background: the
+  window's own is the theme's. `closeSession` is the only caller of
   `Session.Close`. `wake` / `waker` pass the session's `Wake` on; `closeRequest` is the close
   button; `view` is the grid: a container (`gridID`; focusable, `AcceptsTextInput`, which is what
   starts the input method and which a canvas does not have) around the one canvas (`canvasID`);
@@ -1619,7 +1651,20 @@ all of the above ("Commands").
   and, in a line, through `Session.Notify`, from the pictures' goroutine; `loopEnded`
   frees the pictures. Input: `onKeyDown` and
   `onMouseDown` are the container's (go-gui would move the focus for an unconsumed Tab, and marks
-  a press handled as it focuses the grid), `onEvent` (the window's `OnEvent`) takes what no shape
+  a press handled as it focuses the grid). How the window looks is the frame's `twin.Look`:
+  `version` hands every frame's look to `setLook`, which keeps only its font (`want`, a
+  `lookFont`) and, when that changed, marks it stale and runs `resize` (and
+  `Window.InvalidateLayout`, for the input method's rectangle); `resize` then calls `fonts`
+  (`fontsOf` with the backend's catalogue, `gui.ListSystemFonts`; the renderer's `faces`; a family
+  asked for that is not installed is said once, on stderr and through `Session.Notify`) and
+  measures the cell of that font. The colours are never kept: `renderer.setFrame` takes them from
+  the frame it parses and `onDraw` sets `Window.Config.BgColor` to that frame's background, which
+  go-gui reads after the pass as it draws what the pass made; the grid and its canvas have no
+  colour of their own. The desktop's colour scheme: `Main` sets `schemes` (`portalScheme`) and
+  calls `watchScheme` before the window is made; `setScheme` keeps the last report (`light`,
+  under `mu`, which `init` reads as it opens the session) and tells an open session a change
+  (`SetLight`); `awaitScheme` is the window's start waiting for the first report, `schemeWait`
+  (150 ms) at most since the bus was asked. `onEvent` (the window's `OnEvent`) takes what no shape
   handles: characters, key ups, releases, moves, scrolls, `EventUnfocused` / `EventFocused`
   (`away`). `key` runs `keyboard.keyDown` and sends or pastes (`paste`: `Window.GetClipboard` as
   one `tea.PasteMsg`; more than `pasteMax`, 256 KiB, is refused whole with a notice through
@@ -1627,16 +1672,28 @@ all of the above ("Commands").
   `Clipboard` (queued to the window's thread, `Window.SetClipboard`). Everything goes through
   `send`, which says a refusal other than `ErrSessionEnded` once. `exit`, `closeWait`, `loopWait`
   and `now` are fields for the tests.
-- `metrics.go` — `metrics`: the cell (the advance of "M" by the line height) in whole device pixels
+- `metrics.go` — `metrics`: the `font` (family and size in logical pixels) and its cell (the
+  advance of "M" by the line height) in whole device pixels
   for one scale, the font's own advance and ascent, the stroke thickness and where an underline and
-  a strikethrough go. `newMetrics(tm, scale)` measures, or guesses with no text measurer;
+  a strikethrough go, and `mono`: every printable ASCII character is as wide as "M" (`uniform`,
+  asked once a measure), so none needs fitting. `measure(tm, scale, font)` measures, or guesses
+  with no text measurer (0.6 by 1.2 of the size), and `newMetrics(tm, scale)` is it for `defaultFont`;
   `gridSize(w, h)` is the columns and rows of a window in logical pixels, `px(v)` a device length
   in the logical pixels go-gui draws in.
 - `render.go` — `renderer`: `setFrame` parses a frame into its grid only when `Seq` differs,
   `draw(canvas)` draws it: pictures, backgrounds (one rectangle a run, those of the window's own
   colour left out), marks, then text, each cluster alone at its cell. `canvas` is the six calls
-  used of `*gui.DrawContext` (a recorder in the tests). `fitScale` draws a cluster wider than its
-  cells smaller. `parses`, `draws`, `skipped` and `truncated` are read by `app` and the tests.
+  used of `*gui.DrawContext` (a recorder in the tests). `fg` and `bg` are the window's own colours
+  under the frame parsed (`windowColors(f.Look)`), what `resolve` gives a cell with none of its
+  own. `place` is how a cluster is drawn (a `placing`, remembered by text, typeface and cells in
+  `fit`): the family, when the main font lacks it and `faces` finds one (`fonts.go`), how much
+  smaller, when it is wider than its cells, and how far down, so that its baseline is the row's
+  whatever the family's ascent. An ASCII character skips it only while the font is `mono`. The
+  placings are thinned between frames, never inside one: at the top of `draw`, once `fit` holds
+  `fitCacheMax` (4096), it becomes `fitOld` and starts empty, and `place` takes back from
+  `fitOld` what the frame asks for without measuring; so a frame of more clusters than the bound
+  is measured once, and what no frame uses any more is gone two thinnings later.
+  `parses`, `draws`, `skipped` and `truncated` are read by `app` and the tests.
   Pictures: `placeholders` takes a run of placeholder cells apart into stretches that go on from
   one another (`placed`: `Cell.Placement`, then the picture held under that id, the cell inside
   its grid), `tile` joins stretches of the same columns in rows that follow into a `tile`, and
@@ -1684,8 +1741,43 @@ all of the above ("Commands").
   `drawBlock` (halves, eighths, quarters, shades). `boxDrawn(r)` is false for the dashed lines, the
   diagonals and single/double mixes, which are drawn as text with the cell declared to go-glyph.
 - `palette.go` — `indexed(n)` (0 to 15 a fixed palette, 16 to 255 xterm's cube and greys),
-  `resolve(style)`: the colours drawn, through `cellgrid.Style.Resolve` for Reverse, Faint as a
-  blend.
+  `lookColor` and `windowColors(look)` (the look's text and background, an indexed one as a cell
+  of that colour; `defaultFG` / `defaultBG` for no look), `resolve(style, winFG, winBG)`: the
+  colours drawn, through `cellgrid.Style.Resolve` for Reverse, Faint as a blend.
+- `fonts.go` — the fonts (the header comment has what go-glyph does by itself and the rules).
+  `font` is a family as go-glyph knows it and a size in logical pixels (`pointPx`: a point is 4/3
+  of one); `catalogue` is the families installed by lower-case name (go-glyph is exact about
+  case), nil when the backend lists none; `fontsOf(lookFont, catalogue)` gives the font, the
+  families to fall back on (the config's, then `fallbackFamilies`, of those installed, each once,
+  without the main one; a generic name such as `sans-serif` counts as installed) and the families
+  asked for that are missing.
+  `faces` chooses the family of a cluster: `family(text, wide)` is "" for one the main font has,
+  for a private-use character (an icon: go-glyph ranks the icon fonts) and for one no family of
+  the list has; else the first family that `has` it, which lays the cluster out in the family and
+  wants every glyph from the family's own file (`glyph.Item.FontPath`, `fileOf`: the file a space
+  is drawn from) and none the missing-glyph box. A cluster of two cells is asked of the config's
+  families only (`own`): the built-in ones have no ideograph, and a folder of Chinese names would
+  ask each of them about every character. A family that is the main font under another name is
+  left out.
+- `scheme.go` — the desktop's colour scheme (the header comment has the rules, and why go-gui's
+  own `SystemAppearance`, which runs `gsettings`, is not used): `portalScheme` is the
+  `schemeSource` of the settings portal, `watchPortal(ctx, dial, answerIn, report)` its
+  conversation on a connection of its own (godbus: `Auth`, `Hello`, `AddMatch` for
+  `SettingChanged` first, then `ReadOne`, or `Read` on an older portal, within `schemeTimeout`,
+  2 s). A signal is never believed, only taken as a hint (`appearanceHint`: the portal's member,
+  at the portal's path, for the appearance namespace, whoever sent it and whatever it says) to
+  read again: the scheme is always the answer to a read, which the bus routes to the portal's
+  owner. The connection's signal handler is `hints`, which keeps nothing: any number of hints
+  are one mark in a one-slot channel. After the first answer the watcher only waits in its
+  loop: a read runs on a goroutine of its own, one at a time, its answer in a buffered channel,
+  no two beginning within `hintPause` (100 ms); a hint that comes while a read is under way, or
+  before its answer is taken, is read again (`again`), since a portal may answer with the value
+  of before a change it has signalled already. Nothing is assumed of the order of signals and
+  answers. A scheme is reported when it differs from the last. `schemeOf` reads the value
+  (1 dark, 2 light, anything else none: dark). `sessionBusAddress` is the `unix:` entries of
+  `$DBUS_SESSION_BUS_ADDRESS`, else the socket `bus` of `$XDG_RUNTIME_DIR`: no other transport
+  is ever dialled (godbus would connect to a `tcp:` or `nonce-tcp:` host), and nothing is run to
+  find or start a bus. No bus, no portal or no answer is no scheme, said nowhere.
 - `keys.go` — the keyboard (the header comment has what go-gui sends for a press and the rules):
   `keyboard.keyDown(e)` and `keyboard.char(e)` are the whole translation, pure but for the key
   down that waits for its character (`typing`, `key`, `mods`; `reset` on key up and focus loss).
@@ -1738,6 +1830,31 @@ Rules a change must keep:
 - **`Painted` follows a draw**: `onDraw` queues it through `Window.QueueCommand` with the `Seq` of
   the frame it drew, so it runs on the loop's next pass, after the pixels are shown and after the
   events dispatched meanwhile were sent; a pass that draws what go-gui kept tells Twin nothing.
+- **A frame is drawn in its own colours, whole.** The window's own colours are the theme's, which
+  every frame carries (`twin.Look`); the renderer takes them with the frame it parses and the
+  window is cleared with that frame's background, set in `onDraw`. Never keep a look's colours
+  between frames, and never give the grid or its canvas a colour: `TestFrameIsDrawnInItsOwnColours`
+  and `TestThemeSwitchDrawsNoMixedFrame` (every picture the window shows while the desktop turns
+  light and dark) fail when the clear colour comes a draw late.
+- **The window's start waits for nothing but `schemeWait`.** The bus is asked on its own
+  goroutine, before the window is made; a slow or missing bus is no scheme, and a late answer is
+  a change (`TestSchemeNeverHoldsTheWindow`).
+- **Only a unix socket is dialled, and no signal is believed.** The bus's address comes from the
+  environment (`TestSessionBusAddress` has every transport), and any client of the bus can send
+  this connection a signal: the scheme is only ever what the portal answers
+  (`TestPortalScheme`, `TestAppearanceHint`).
+- **The portal's watcher never waits in a read and keeps no signal**: a read is on its own
+  goroutine, a hint is a mark, and a hint during a read means one more read, whatever order the
+  portal answers in (`TestPortalSchemeStaleAnswer`, `TestPortalSchemeFlood`,
+  `TestPortalSchemeSilentPortalFlood`, `TestHintsKeepNothing`). Do not order hints against
+  answers by godbus's sequence numbers: a portal may answer a read with a value older than a
+  signal it has sent.
+- **The placings are never forgotten inside a frame**: measuring a cluster costs a layout or
+  several, so a frame must be measured once however many clusters it has
+  (`TestPlacingsOutliveALargeFrame`).
+- **The font's advance of another family lays nothing out either**: a cluster drawn in a fallback
+  family is placed at its cell and fitted to it like any other, its baseline on the row's
+  (`TestFallbackIsDrawnOnTheGrid`, `TestHebrewIsDrawnInAPlainFace`).
 - **Positions are whole device pixels.** A cell is a whole number of them at any scale (go-gui
   draws in logical pixels, 1.25 or 1.5 of a device pixel on a scaled display), every rectangle and
   cluster is at column × cell width, row × cell height, and a font's advance never lays anything
@@ -1800,8 +1917,15 @@ terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Gree
 
 Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
 rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
-selection; configuration (font, size, colours, the desktop's light or dark setting, a font
-fallback list: Hebrew falls back to whatever face go-glyph finds first); pictures shown over more
+selection; right-to-left text (a cluster is drawn at its own cell in the frame's order, as kitty
+and alacritty do, so a Hebrew or Arabic name reads from left to right, and Arabic letters are
+not joined);
+changing the font's size from the keyboard (Ctrl+plus, Ctrl+minus and Ctrl+0 can be bound in
+`[keys]`, so the window does not take them); the 16 colours of `indexed` are fixed, not a
+setting; the window opens at the same pixels whatever the font (the config is read after it is
+made), and the title bar's light or dark is the desktop's (go-gui's `TitlebarDark` is not
+called); a family that has several widths resolves to whichever go-glyph met first (Noto Sans
+Hebrew to its Condensed face); pictures shown over more
 than 2^23 device pixels or 4096 across (a pane of a window larger than 4K: sent smaller, and
 enlarged by the window); dragging files out (the session's `DragPaths` is
 ready and the last press is kept in `pointer.press`, the window does not ask yet). Every pointer

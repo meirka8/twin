@@ -233,7 +233,7 @@ func checkJoins(t *testing.T, f twin.Frame, scale float32, wantChars int) {
 			if !known {
 				t.Fatalf("%q at %d,%d is not in the test's table of arms", c.Text, x, y)
 			}
-			fg, _ := resolve(c.Style())
+			fg, _ := resolve(c.Style(), defaultFG, defaultBG)
 			spans := edgeSpans(t, rec, m, x, y, fg)
 			for _, edge := range []byte("lrud") {
 				if has := strings.IndexByte(arms, edge) >= 0; has != (len(spans[edge]) > 0) {
@@ -412,7 +412,7 @@ func TestColours(t *testing.T) {
 		{"faint", cellgrid.Style{FG: cellgrid.RGB(200, 100, 0), BG: cellgrid.RGB(0, 0, 0), Attrs: cellgrid.Faint}, rgb{100, 50, 0}, rgb{0, 0, 0}},
 		{"faint and reverse", cellgrid.Style{FG: cellgrid.RGB(0, 0, 0), BG: cellgrid.RGB(200, 100, 0), Attrs: cellgrid.Faint | cellgrid.Reverse}, rgb{100, 50, 0}, rgb{0, 0, 0}},
 	} {
-		fg, bg := resolve(tc.style)
+		fg, bg := resolve(tc.style, defaultFG, defaultBG)
 		if fg != tc.fg || bg != tc.bg {
 			t.Errorf("%s: drawn %v on %v, want %v on %v", tc.name, fg, bg, tc.fg, tc.bg)
 		}
@@ -617,8 +617,10 @@ func TestClustersAreFittedToTheirCells(t *testing.T) {
 		"😀": 21,   // A quarter more than two cells
 		"x": 100,  // ASCII: never asked about
 	}}
-	m := newMetrics(fm, 1)
-	if !m.measured || m.cellW != 8 || m.cellH != 17 || m.advance != 8.4 {
+	// The cell is measured in a font whose ASCII is all of one width, a monospace one; the
+	// frame is then drawn with a measurer that would call "x" far too wide, were it asked.
+	m := newMetrics(fixedMeasurer{}, 1)
+	if !m.measured || !m.mono || m.cellW != 8 || m.cellH != 17 || m.advance != 8.4 {
 		t.Fatalf("metrics %+v", m)
 	}
 	rec, _ := drawFrame(m, fm, twin.Frame{Seq: 1, Text: "éΩ中文😀x", W: 10, H: 1})

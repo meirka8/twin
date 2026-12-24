@@ -27,8 +27,15 @@ import (
 //     no bidi reordering crosses cells.
 //   - A cluster is fitted to its 1 or 2 cells: the cell is declared to go-glyph, which
 //     sizes ideographs to two cells and scales a colour emoji into its box, and a cluster
-//     that still measures wider than its cells is drawn smaller (fitScale). A canvas has
-//     no clip for one text, so fitting is the only bound.
+//     that still measures wider than its cells is drawn smaller (place). A canvas has
+//     no clip for one text, so fitting is the only bound. A cluster the main font lacks
+//     is drawn in the first fallback family that has it (fonts.go), at the same cell,
+//     its baseline on the row's. An ASCII character of a monospace font is its cell
+//     already and is not fitted; in a font whose letters differ in width ([gui] font
+//     may name one) it is fitted like any other cluster.
+//   - A cell with no colour of its own is drawn in the window's own colours, which are
+//     the frame's (twin.Look: the theme's text and background), so a frame is never
+//     drawn in another frame's colours.
 //   - Order: pictures, then backgrounds, then the marks (box drawing, block elements,
 //     underlines, strikethroughs), then text. Rectangles of one colour are given to the
 //     canvas together, so that it makes one batch of them: the order within a layer is
@@ -101,7 +108,18 @@ type fitKey struct {
 	cells    uint8
 }
 
-// fitCacheMax bounds the clusters whose fit is remembered.
+// placing is how a cluster is drawn in its cells: the family, "" for the main font's;
+// how much smaller than the font's size, 1 for most; and how far below its row's top,
+// which keeps its baseline on the row's. text is the cluster, in memory of its own.
+type placing struct {
+	text   string
+	family string
+	k, dy  float32
+}
+
+// fitCacheMax bounds the clusters whose placing is remembered: past it, the ones the
+// frames drawn since did not use are forgotten, between two frames and never inside one
+// (renderer.draw). What is kept is at most it and a frame's cells, twice.
 const fitCacheMax = 4096
 
 // renderer draws frames. It belongs to the window's thread.
@@ -110,6 +128,8 @@ type renderer struct {
 	grid      cellgrid.Grid
 	seq       uint64 // The frame the grid holds
 	parsed    bool
+	fg, bg    rgb    // The window's own colours under that frame: the theme's (palette.go)
+	faces     *faces // Chooses the family of a cluster the main font lacks; nil leaves it to go-glyph
 	fills     []fill // Backgrounds, then (reused) the marks
 	arcs      []arc
 	pics      *pictures          // The pictures Twin sent; nil draws none
@@ -117,7 +137,8 @@ type renderer struct {
 	lastID    uint32             // The image looked up last while drawing, 0 for none
 	lastPic   picture            // Its picture
 	lastHeld  bool               // It is held
-	fit       map[fitKey]float32 // How much smaller a cluster is drawn, 1 for most
+	fit       map[fitKey]placing // How each cluster seen is drawn
+	fitOld    map[fitKey]placing // Those of before fit was last emptied: a cluster found here is not measured again
 	parses    int                // Frames parsed
 	draws     int                // Frames drawn
 	skipped   int                // Grid.Skipped of the last frame parsed: what it held that is not drawn
@@ -131,14 +152,24 @@ func (r *renderer) setMetrics(m metrics) bool {
 	}
 	r.m = m
 	clear(r.fit)
+	clear(r.fitOld)
 	return true
 }
 
-// setFrame makes f the frame drawn, parsing it unless it is the one already parsed.
+// setFaces makes f what chooses the family of a cluster the main font lacks.
+func (r *renderer) setFaces(f *faces) {
+	r.faces = f
+	clear(r.fit)
+	clear(r.fitOld)
+}
+
+// setFrame makes f the frame drawn, parsing it unless it is the one already parsed. The
+// window's own colours are the frame's: what its cells were rendered for.
 func (r *renderer) setFrame(f twin.Frame) {
 	if r.parsed && f.Seq == r.seq {
 		return
 	}
+	r.fg, r.bg = windowColors(f.Look)
 	cellgrid.ParseInto(&r.grid, f.Text, f.W, f.H)
 	r.seq, r.parsed, r.skipped, r.truncated = f.Seq, true, r.grid.Skipped, r.grid.Truncated
 	r.parses++
@@ -148,16 +179,27 @@ func (r *renderer) setFrame(f twin.Frame) {
 func (r *renderer) draw(c canvas) {
 	r.draws++
 	g := &r.grid
+	// The placings are thinned here, between frames, and never while one is drawn: a
+	// frame with more clusters than the bound would otherwise measure them all again at
+	// every draw, and measuring is what costs. Those of before become the old ones, which
+	// place takes back as the frame asks for them; the ones before that are gone.
+	if len(r.fit) >= fitCacheMax {
+		r.fit, r.fitOld = r.fitOld, r.fit
+		clear(r.fit)
+	}
 	// Backgrounds, and the pictures, which go-gui draws under them. The window's own
-	// background is under everything already.
+	// background is under everything already: the window is cleared with it (app.onDraw).
 	r.fills, r.arcs, r.tiles, r.lastID = r.fills[:0], r.arcs[:0], r.tiles[:0], 0
+	if !r.parsed { // No frame was ever set: the colours of a window without one
+		r.fg, r.bg = windowColors(nil)
+	}
 	for y := range g.Height() {
 		for run := range g.Runs(y) {
-			_, bg := resolve(run.Style)
+			_, bg := r.resolve(run.Style)
 			switch {
 			case run.Placeholder && !run.Style.Attrs.Has(cellgrid.Conceal):
 				r.placeholders(run, y, bg)
-			case bg != defaultBG:
+			case bg != r.bg:
 				r.mark(run.X*r.m.cellW, y*r.m.cellH, (run.X+len(run.Cells))*r.m.cellW, (y+1)*r.m.cellH, bg)
 			}
 		}
@@ -217,7 +259,7 @@ func (r *renderer) placeholders(run cellgrid.Run, y int, bg rgb) {
 		switch {
 		case ok:
 			r.tile(tile{pic: pic, id: id, ox: x0 - col, oy: y - row, x0: x0, y0: y, x1: x1, y1: y + 1, bg: bg})
-		case bg != defaultBG:
+		case bg != r.bg:
 			r.mark(x0*r.m.cellW, y*r.m.cellH, x1*r.m.cellW, (y+1)*r.m.cellH, bg)
 		}
 		i = j
@@ -283,7 +325,7 @@ func (r *renderer) pictures(c canvas) {
 		px0, py0 := t.ox*m.cellW+(bw-w)/2, t.oy*m.cellH+(bh-h)/2
 		px1, py1 := px0+w, py0+h
 		x0, y0, x1, y1 := t.x0*m.cellW, t.y0*m.cellH, t.x1*m.cellW, t.y1*m.cellH
-		if t.bg != defaultBG {
+		if t.bg != r.bg {
 			r.mark(x0, y0, x1, min(y1, py0), t.bg)                     // Above the picture
 			r.mark(x0, max(y0, py1), x1, y1, t.bg)                     // Below it
 			r.mark(x0, max(y0, py0), min(x1, px0), min(y1, py1), t.bg) // Left of it
@@ -339,7 +381,7 @@ func (r *renderer) marks(run cellgrid.Run, y int) {
 	if run.Placeholder || run.Style.Attrs.Has(cellgrid.Conceal) {
 		return
 	}
-	fg, bg := resolve(run.Style)
+	fg, bg := r.resolve(run.Style)
 	top := y * r.m.cellH
 	for i := range run.Cells {
 		if ch, ok := drawnAsBox(&run.Cells[i]); ok {
@@ -415,25 +457,25 @@ func (r *renderer) text(c canvas, run cellgrid.Run, y int) {
 			text = "\uFFFD"
 		}
 		x := r.m.px((run.X + i) * r.m.cellW)
-		if len(text) == 1 { // ASCII: one glyph of the font, as wide as the cell
+		if len(text) == 1 && r.m.mono { // ASCII in a monospace font: one glyph of it, as wide as the cell
 			c.Text(x, top, text, st)
 			continue
 		}
 		cs := st
 		cs.EmojiBoxWidth = r.m.px(int(cell.Width) * r.m.cellW)
-		dy := float32(0)
-		if k := r.fitScale(c, text, cs, cell.Width); k < 1 {
-			cs.Size *= k
-			dy = r.m.ascent * (1 - k) // The baseline stays where it is
+		p := r.place(c, text, cs, cell.Width)
+		if p.family != "" {
+			cs.Family = p.family
 		}
-		c.Text(x, top+dy, text, cs)
+		cs.Size *= p.k
+		c.Text(x, top+p.dy, text, cs)
 	}
 }
 
 // textStyle is the style of a run's text.
 func (r *renderer) textStyle(s cellgrid.Style) gui.TextStyle {
-	fg, _ := resolve(s)
-	st := baseStyle()
+	fg, _ := r.resolve(s)
+	st := r.m.font.style()
 	st.Color = guiColor(fg)
 	// The cell, for go-glyph: its own box-drawing glyphs (the ones not drawn here) fill
 	// it, and a font of ideographs is sized to two cells.
@@ -450,24 +492,44 @@ func (r *renderer) textStyle(s cellgrid.Style) gui.TextStyle {
 	return st
 }
 
-// fitScale is how much smaller than the font's size text is drawn to fit its cells: 1
-// when it fits. A cluster fits when it is no wider than its cells, or than they are in
-// the font's own advance: the cell is that advance rounded to whole pixels, so a glyph
-// of the font itself must never count as too wide.
-func (r *renderer) fitScale(c canvas, text string, st gui.TextStyle, cells uint8) float32 {
+// resolve gives the colours a style is drawn with in this window (palette.go).
+func (r *renderer) resolve(s cellgrid.Style) (fg, bg rgb) { return resolve(s, r.fg, r.bg) }
+
+// place is how text is drawn in its cells: in which family, when the main font lacks it
+// and a fallback family has it (fonts.go); how much smaller than the font's size, to fit;
+// and how far down, so that its baseline is the row's whatever the family's ascent and
+// the size. A cluster fits when it is no wider than its cells, or than they are in the
+// font's own advance: the cell is that advance rounded to whole pixels, so a glyph of
+// the font itself must never count as too wide. It is worked out once a cluster, and
+// remembered (see fitCacheMax).
+func (r *renderer) place(c canvas, text string, st gui.TextStyle, cells uint8) placing {
 	key := fitKey{text: text, typeface: st.Typeface, cells: cells}
-	if k, ok := r.fit[key]; ok {
-		return k
+	if p, ok := r.fit[key]; ok {
+		return p
 	}
-	k := float32(1)
+	if r.fit == nil {
+		r.fit = make(map[fitKey]placing)
+	}
+	if p, ok := r.fitOld[key]; ok { // Known from before the placings were thinned
+		key.text = p.text
+		r.fit[key] = p
+		return p
+	}
+	p := placing{k: 1}
+	ascent := r.m.ascent
+	if family, asc := r.faces.family(text, cells > 1); family != "" {
+		p.family, st.Family = family, family
+		if asc > 0 {
+			ascent = asc
+		}
+	}
 	room := float32(cells) * max(r.m.advance, r.m.px(r.m.cellW))
 	if w := c.TextWidth(text, st); w > room+0.5 {
-		k = room / w
+		p.k = room / w
 	}
-	if r.fit == nil || len(r.fit) >= fitCacheMax {
-		r.fit = make(map[fitKey]float32)
-	}
-	key.text = strings.Clone(text) // The frame's text must not be kept alive by its clusters
-	r.fit[key] = k
-	return k
+	p.dy = r.m.ascent - ascent*p.k // The baseline stays where the row's is
+	p.text = strings.Clone(text)   // The frame's text must not be kept alive by its clusters
+	key.text = p.text
+	r.fit[key] = p
+	return p
 }
