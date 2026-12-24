@@ -24,7 +24,18 @@ import (
 //     whole device pixels: a run's background is one rectangle on cell edges, and each
 //     cluster is drawn alone at its cell's corner. A font's advance never moves anything,
 //     so a column is straight whatever the script, and since a cluster is drawn by itself
-//     no bidi reordering crosses cells.
+//     no font engine reorders anything across cells.
+//   - Right-to-left text is put into the order it is seen in before anything is drawn,
+//     once a frame parsed, when the frame's look asks for it (twin.Look.Bidi, [gui]
+//     bidi): cellgrid.Grid.ToVisual moves the cells within the texts Twin marked in the
+//     frame, and within the words of what it did not (cellgrid's bidi.go has the rules).
+//     Nothing below knows of it: a cell is drawn at its column, with its style. A frame
+//     with no look (a test's) is drawn in the order it is written in. Arabic letters are
+//     not joined: each cluster is drawn alone, in the form it has by itself.
+//   - No cell is asked where it came from. A click's cell is given to Twin as it is: Twin
+//     marks no text across two things a click tells apart, and unmarked text moves only
+//     within a word or a phrase, so the cell under the pointer is always a part of what
+//     Twin takes it for (twin's TestBidiFieldsAreOneHit).
 //   - A cluster is fitted to its 1 or 2 cells: the cell is declared to go-glyph, which
 //     sizes ideographs to two cells and scales a colour emoji into its box, and a cluster
 //     that still measures wider than its cells is drawn smaller (place). A canvas has
@@ -126,7 +137,8 @@ const fitCacheMax = 4096
 type renderer struct {
 	m         metrics
 	grid      cellgrid.Grid
-	seq       uint64 // The frame the grid holds
+	bidi      cellgrid.Bidi // The memory right-to-left text is put into visual order in
+	seq       uint64        // The frame the grid holds
 	parsed    bool
 	fg, bg    rgb    // The window's own colours under that frame: the theme's (palette.go)
 	faces     *faces // Chooses the family of a cluster the main font lacks; nil leaves it to go-glyph
@@ -164,13 +176,17 @@ func (r *renderer) setFaces(f *faces) {
 }
 
 // setFrame makes f the frame drawn, parsing it unless it is the one already parsed. The
-// window's own colours are the frame's: what its cells were rendered for.
+// window's own colours are the frame's: what its cells were rendered for. Its
+// right-to-left text is put into visual order when its look says so.
 func (r *renderer) setFrame(f twin.Frame) {
 	if r.parsed && f.Seq == r.seq {
 		return
 	}
 	r.fg, r.bg = windowColors(f.Look)
 	cellgrid.ParseInto(&r.grid, f.Text, f.W, f.H)
+	if f.Look != nil && f.Look.Bidi {
+		r.grid.ToVisual(&r.bidi)
+	}
 	r.seq, r.parsed, r.skipped, r.truncated = f.Seq, true, r.grid.Skipped, r.grid.Truncated
 	r.parses++
 }

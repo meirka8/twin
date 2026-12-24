@@ -2600,13 +2600,14 @@ none, one started from a shell has the shell's. `eza` works.
 **Icons.** With `[view] icons = "auto"`, icons show when the installed fonts have the Nerd Font
 symbols.
 
-**Fonts.** The `[gui]` section sets them:
+**Fonts and right-to-left text.** The `[gui]` section sets them:
 
 | Setting | Default | Accepted |
 | --- | --- | --- |
 | `font` | `monospace` (DejaVu Sans Mono, Liberation Mono or Noto Sans Mono, the first installed) | A family name, up to 128 bytes |
 | `font_size` | 10.5 points | A number from 6 to 72 |
 | `fallback_fonts` | none before Twin's own list | Up to 16 family names |
+| `bidi` | `true` | `true` or `false` |
 
 A change applies as soon as the file is saved. A value outside these is a mistake of the
 [config file](#configuration), which is then ignored whole. A family that is not installed is
@@ -2614,6 +2615,21 @@ passed over, and the status bar says `[gui]: the font "NAME" is not installed` (
 `[gui]: the fonts "A", "B" are not installed`), once; it also goes to standard error. See
 [Configuration](#configuration) for how a font is chosen for a character the main one lacks.
 The packages recommend the DejaVu fonts (the `.deb` accepts Liberation instead).
+
+**Right-to-left names.** The names of the entries in the panes are read from the right when
+they are Hebrew or Arabic, in both listing modes and on the cursor's row. A name is read from the
+side of its first letter: `דוח 2024.pdf` starts at the right of its column with `דוח`, the number
+follows to its left with its digits in their order, and the extension is last, at the left. So a
+right-to-left name shows its extension at the left: `א.exe` is drawn as `exe.א`. A name that
+starts with a Latin letter is read from the left, with a Hebrew word in it turned round where it
+stands. Brackets are mirrored where the text runs from the right. A name that is cut keeps its
+start at the right, the `…` inside it, and its end and extension at the left. Names stay at the
+left of their column. A search result's path is read folder by folder, from the left. A
+folder's branch after its name, the folder an item in the trash came from and the titles of
+the key bar (a plugin's may be Hebrew) are laid out the same way, each by itself. A name of
+Arabic-Indic digits alone is a number, and is drawn as it is stored. Clicks
+and drags work on a name as on any other. `[gui] bidi = false` draws every character where it is
+stored, as before. What is not there yet is under [Limits of the window](#limits-of-the-window).
 
 ### Closing the window
 
@@ -2627,8 +2643,16 @@ is saved, within 5 seconds.
 
 ### Limits of the window
 
-- No right-to-left layout. A name in Hebrew or Arabic is drawn one letter a cell in the order it
-  is stored, from left to right, so it reads backwards, and Arabic letters are not joined.
+- Right-to-left text is laid out for the entries in the panes and the key bar only (see
+  "Right-to-left names" above). Everywhere else (a pane's header, the status line, the viewer and quick view, text
+  fields such as a prompt, the command line, the quick search and the filter, and dialogs) the
+  line still runs from the left, and only each Hebrew or Arabic word or phrase in it is turned
+  round where it stands. There a full stop that ends a Hebrew sentence is drawn at its right, a
+  Latin word after Hebrew stays at the right of it, a number after a Hebrew word is drawn at its
+  left, and a file's name can look different in the status line than in the pane: `א 2024.pdf`
+  is drawn `pdf.2024 א` in the pane and `2024 א.pdf` in the status line. In a text field the
+  arrow keys move through the text in the order it is stored.
+- Arabic letters are not joined: each is drawn in the form it has by itself.
 - Files are dragged out of the window on Wayland only: on X11 the window cannot start a drag.
   Nothing can be dropped onto the window, on either. A drag offers a copy, never a move, and
   shows no picture of the files under the pointer.
@@ -2708,6 +2732,7 @@ terminal = "kitty --"            # Where Twin's window (twin-gui) runs programs 
 font = "JetBrains Mono"          # The font of Twin's window
 font_size = 11                   # Its size, in points
 fallback_fonts = ["Noto Sans Hebrew"]   # Tried first for the characters the font lacks
+bidi = true                      # Hebrew and Arabic names read from the right; false draws them as stored
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -2846,6 +2871,11 @@ verify = false                   # Read each copied file back and compare its sh
   smaller if it is wider than that. A character two cells wide is looked for in your families
   only. A family that is not installed is said once and passed over. At most 16 families; a value
   that is not a list of names is an error.
+- `[gui] bidi` has Twin's window lay right-to-left text out in the order it is read: `true`, the
+  default, or `false`, which draws every character where it is stored, so that Hebrew and Arabic
+  read backwards. See "Right-to-left names" under [The window (twin-gui)](#the-window-twin-gui)
+  for what is laid out. Anything but `true` or `false` is an error. `twin-fm` does nothing with
+  it: there the terminal lays the text out.
 - The three font settings apply as soon as the file is saved: the cells are measured again and the
   panes laid out for the new grid, in a window of the same size. `twin-fm` draws in its terminal's
   font and uses none of them.
@@ -3306,9 +3336,9 @@ These are tracked in the [roadmap](https://github.com/meirka8/twin/blob/main/Twi
   temporary files.
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
-- Twin's window (`twin-gui`) has no right-to-left layout yet; see
-  [Limits of the window](#limits-of-the-window) for that and its other limits. In `twin-fm`
-  right-to-left text is up to the terminal.
+- Twin's window (`twin-gui`) lays right-to-left text out for the entries in the panes and the key bar only, and
+  does not join Arabic letters; see [Limits of the window](#limits-of-the-window) for that and
+  its other limits. In `twin-fm` right-to-left text is up to the terminal.
 
 ## Under the hood
 

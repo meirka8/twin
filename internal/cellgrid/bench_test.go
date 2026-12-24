@@ -96,3 +96,29 @@ func BenchmarkRuns200x60(b *testing.B) {
 		}
 	}
 }
+
+// benchFrameLTR is benchFrame with its Hebrew letters as Cyrillic ones: the same bytes
+// and columns, and no right-to-left character at all.
+func benchFrameLTR(tb testing.TB) string {
+	tb.Helper()
+	frame := strings.Map(func(r rune) rune {
+		if r >= 0x0590 && r <= 0x05ff {
+			return r - 0x05d0 + 0x0430
+		}
+		return r
+	}, benchFrame(tb))
+	if w, h := naturalSize(frame); w != 200 || h != 60 {
+		tb.Fatalf("the frame is %d×%d", w, h)
+	}
+	return frame
+}
+
+func BenchmarkParseInto200x60LTR(b *testing.B) {
+	frame := benchFrameLTR(b)
+	g := new(Grid)
+	b.SetBytes(int64(len(frame)))
+	b.ReportAllocs()
+	for b.Loop() {
+		ParseInto(g, frame, 200, 60)
+	}
+}

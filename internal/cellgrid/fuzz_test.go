@@ -1,6 +1,7 @@
 package cellgrid
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -55,6 +56,10 @@ func FuzzParse(f *testing.F) {
 		// a seed of its size would slow the fuzzing down).
 		"ok\xf0ab\nxyz", "a \xe2\nb", "a\x1b]0;x\nb", "\x1b[41mab日c\x1b[m",
 		"e" + strings.Repeat("\u0301\x00", 400), "e" + strings.Repeat("\u0301\x1b[m", 400),
+		// The marks of a field (bidi.go), whole, cut short, with other parameters, one in
+		// another, over a line feed, and with what joins the cell before a mark.
+		"a\x1b[2]אב\x1b[0]c", "\x1b[1]ab\x1b[]", "\x1b[2]\x1b[1]א\x1b[0]\x1b[0]", "\x1b[2]א\nב\x1b[0]", "\x1b[3]a\x1b[2;1]b\x1b[02]c\x1b[2 ]d",
+		"\x1b[2", "ab\x1b[2]", "e\x1b[2]\u0301\x1b[0]", "\x9b2]אב\x9b0]", "\x1b[2]日本\x1b[0]語",
 	} {
 		f.Add(s, 10, 2)
 		f.Add(s, 0, 0)
@@ -133,6 +138,141 @@ func FuzzParse(f *testing.F) {
 			if got, want := full.Plain(), strings.Join(lines, "\n"); got != want {
 				t.Fatalf("the grid's text is %q, ansi.Strip gives %q", got, want)
 			}
+		}
+	})
+}
+
+// separatesText reports whether a cell of this text ends a run of loose text, as the
+// package comment of bidi.go lists them: written again here, not asked of separates.
+func separatesText(c Cell) bool {
+	r, size := utf8.DecodeRuneInString(c.Text)
+	return c.Placeholder || size == len(c.Text) && (r == '/' || r == '|' || r >= 0x2500 && r <= 0x259f || r >= 0x2190 && r <= 0x21ff)
+}
+
+// FuzzToVisual: whatever the frame, its marks and the size, ToVisual does not panic and
+// leaves a grid of the same shape with the same fields; every row holds the cells it held,
+// each once, a mirrored character in place of the one it mirrors; no cell leaves its field,
+// and one outside every field crosses no field, no separator and no two blanks; a row with
+// no right-to-left character and no field read from the right is untouched; the cells put
+// back where they came from are the frame's again; a second call changes nothing; and a
+// grid and a memory that held another frame give the same.
+func FuzzToVisual(f *testing.F) {
+	for _, g := range goldenFrames(f) {
+		if w, h := naturalSize(g.frame); strings.ContainsFunc(g.frame, func(r rune) bool { return r >= 0x590 && r <= 0x8ff }) && len(g.frame) < 1<<14 {
+			f.Add(g.frame, w, h)
+		}
+	}
+	for i, c := range bidiCases(f) {
+		if i%40 == 0 {
+			f.Add(rtl(string(c.text))+" "+string(c.text)+" "+ltr(string(c.text)), 3*len(c.text)+2, 1)
+		}
+	}
+	for _, s := range []string{
+		"\x1b[2]", "\x1b[2", "\x1b[2]\x1b[1]\x1b[0]\x1b[0]", "\x1b[2]א\nב\x1b[0]", "\x1b[22]אב", "\x1b[2;]אב", "\x9b2]אב\x9b0]", "\x1b[2]אב\x1b[", "\x1b[2]\x1b[2]\x1b[2]אב",
+		"אב\x1b[2]", "\x1b[0]אב", "\x1b[1]אב גד\x1b[0]  הו", "אב  גד │ הו/זח | טי → כל", "\x1b[2]日本א😀\x1b[0]ב日", "א\x1b[2]\u05b8ב\x1b[0]", "\x1b[2]a(b[c)d]\x1b[0]",
+		"\x1b[2]" + strings.Repeat("(", 70) + "א" + strings.Repeat(")", 70), "\x1b[2]א\U0010EEEE\u0305\u0305ב\x1b[0]", "א\U0010EEEE\u0305\u0305ב", "\x1b[2]ab  cd\x1b[0]",
+		"\x1b[7m\x1b[2]א\x1b[27mב\x1b[0]", "\x1b[2]\u00adא\u200bב\u00ad", "\x1b[2]ا 1-2 ٣,٤ $5%\x1b[0]", "\xd7\x1b[2]\xd7\x90\xd7", "\x1b[2]א\tב\x1b[0]",
+	} {
+		f.Add(s, 12, 2)
+		f.Add(s, 3, 1)
+		f.Add(s, 0, 0)
+	}
+	used, memory := Parse("\x1b[2]שלום (עולם) 12\x1b[0] אב", 9, 3), new(Bidi)
+	f.Fuzz(func(t *testing.T, frame string, w, h int) {
+		w, h = int(int16(w))%300, int(int16(h))%120
+		g, was := Parse(frame, w, h), Parse(frame, w, h)
+		w, h = g.Width(), g.Height()
+		src := make([]int, w*h) // The column each cell came from, row after row
+		for i := range src {
+			src[i] = i % max(w, 1)
+		}
+		b := Bidi{Moved: func(y, from, to int) {
+			if y < 0 || y >= h || from < 0 || from >= w || to < 0 || to >= w || from == to || src[y*w+to] != to {
+				t.Fatalf("moved from column %d to %d of row %d, of %d×%d", from, to, y, w, h)
+			}
+			src[y*w+to] = from
+		}}
+		g.ToVisual(&b)
+		checkShape(t, g)
+		if !g.Visual() || g.Skipped != was.Skipped || g.Truncated != was.Truncated {
+			t.Fatalf("visual %v, skipped %d and %d", g.Visual(), g.Skipped, was.Skipped)
+		}
+		for y := range h {
+			row, old, from := g.Row(y), was.Row(y), src[y*w:(y+1)*w]
+			fields := slices.Clone(was.Fields(y))
+			if !slices.Equal(g.Fields(y), fields) {
+				t.Fatalf("row %d has the fields %v, had %v", y, g.Fields(y), fields)
+			}
+			fieldOf := func(x int) int {
+				for i, f := range fields {
+					if x >= f.X0 && x < f.X1 {
+						return i
+					}
+				}
+				return -1
+			}
+			for i, f := range fields {
+				if f.X0 < 0 || f.X0 >= f.X1 || f.X1 > w || i > 0 && f.X0 < fields[i-1].X1 {
+					t.Fatalf("row %d has the fields %v", y, fields)
+				}
+			}
+			taken := make([]bool, w)
+			back := make([]Cell, w)
+			quiet := !slices.ContainsFunc(fields, func(f Field) bool { return f.RTL })
+			for x, c := range row {
+				s := from[x]
+				if taken[s] {
+					t.Fatalf("row %d: column %d is seen twice", y, s)
+				}
+				taken[s] = true
+				// The cell it was, or its mirror.
+				back[s] = c
+				if o := old[s]; c != o {
+					r, size := utf8.DecodeRuneInString(o.Text)
+					m := mirrorOf(r)
+					back[s].Text = o.Text
+					if size != len(o.Text) || m == nil || m.to != c.Text || back[s] != o {
+						t.Fatalf("row %d: column %d holds %s, which is not %s of column %d", y, x, describe(c), describe(o), s)
+					}
+				}
+				if r, _ := utf8.DecodeRuneInString(old[x].Text); classOf(r) == cR || classOf(r) == cAL {
+					quiet = false
+				}
+				if s == x {
+					continue
+				}
+				// Where it may have come from.
+				lo, hi := min(s, x), max(s, x)
+				if fi := fieldOf(s); fi >= 0 {
+					if fieldOf(x) != fi {
+						t.Fatalf("row %d: the cell of column %d left its field %v for column %d", y, s, fields[fi], x)
+					}
+					continue
+				}
+				for i := lo; i <= hi; i++ {
+					if fieldOf(i) >= 0 || separatesText(old[i]) || i < hi && old[i].Text == " " && old[i+1].Text == " " {
+						t.Fatalf("row %d: the cell of column %d went to column %d, past column %d (%s)", y, s, x, i, describe(old[i]))
+					}
+				}
+			}
+			if !slices.Equal(back, old) {
+				t.Fatalf("row %d put back is not the frame's", y)
+			}
+			if quiet && !slices.Equal(row, old) {
+				t.Fatalf("row %d has no right-to-left text and changed", y)
+			}
+		}
+		// Twice is once.
+		once := slices.Clone(g.cells)
+		g.ToVisual(&b)
+		if !slices.Equal(g.cells, once) {
+			t.Fatal("a second call changed the grid")
+		}
+		// Into a grid, and with a memory, that held other frames.
+		ParseInto(used, frame, w, h)
+		used.ToVisual(memory)
+		if !used.Equal(g) {
+			t.Fatalf("a grid and a memory used before give another order: %s", firstDifference(g, used))
 		}
 	})
 }

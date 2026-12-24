@@ -361,7 +361,40 @@ only `cmd/twin-fm/main.go` is elsewhere:
   (mode, columns, `m.now` for relative ages, which tests fix), `fullRow` / `briefRow` and `fitRow`
   to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left. `nameCell`
   puts the icon in front of a name; `listing.fitColumns` leaves room for it, so columns drop
-  before the icon does; `rowFrame` is the 2 cells of space around a name.
+  before the icon does; `rowFrame` is the 2 cells of space around a name. `nameCell` and `fitName`
+  take the `bidiMarks` of the styles (`st.bidi`): in a window a name with right-to-left letters is
+  marked as one text after it is cut, the icon, a link's `@` and a wrong record's `!` outside the
+  marks, a search result's path folder by folder (`bidi.go`).
+- `bidi.go` — right-to-left text in a `Session`'s window (the header comment has the rules).
+  `bidiMarks` (a bool: `bidiOff`, the zero value and twin-fm's, and `bidiOn`) wraps a piece of
+  text in ECMA-48's SDS (ESC [ 2 ] before a text read from the right, ESC [ 1 ] from the left,
+  ESC [ 0 ] after it): `text(s)` at the direction of its first letter, `path(s)` each folder by
+  itself with the slashes outside, both `s` itself with the marks off or with no right-to-left
+  character; and `field(s)`, which marks whatever `s` holds, from the left when it has no
+  right-to-left character at all, for a text that stands right beside what a click tells apart
+  from it: the titles of the key bar (`keyBarView`), whose keys have nothing between them.
+  `m.bidi()` is on only in a session (`onScreen.on`) with `[gui] bidi` (`guiConfig.bidiOn`, nil is
+  true); `restyle` and `startSessionWith` put it in `styles.bidi`, and `m.look()` in `Look.Bidi`.
+  So twin-fm's frames are byte for byte what they were (`TestBidiLeavesTwinFM`), and a window's
+  frame without its marks is twin-fm's. Marks go on last, after truncation, never before
+  wrapping (a wrapped mark is left open over the line's end; `TestBidiMarksSurvive` holds what
+  `ansi` and lipgloss do with one). `direction(s)` finds a text's right-to-left characters and
+  whether one comes before any left-to-right letter: `rtlStrong` is the classes R and AL of
+  UAX #9 by blocks (`rtlBlock`), without the combining marks (`unicode.M`) and the characters of
+  `rtlWeak` (26 ranges: Arabic-Indic digits, their separators, ornaments: numbers and neutrals to
+  the rules, so a name of those alone is not marked and is drawn as stored); `ltrLetter` is a
+  letter outside those blocks. Twin's own programs import no table of classes;
+  `TestBidiDirectionIsTheGrids` holds the property the marks need, for every code point:
+  whatever the grid would turn round, `direction` finds. Marked so far, all in the entry's row or
+  the key bar: the entry names (`fitName`), a folder's branch after its name (`branchLabel`), a
+  column's text (the trash's origin, in `fullRow`) and the key bar's titles. The header (its
+  path, its git branch, the tab labels), the status line, the viewer, text fields and dialogs are
+  step 2 and later, reordered meanwhile by the grid's rule for unmarked text. A new place that
+  marks text must keep a marked text within one thing a click tells apart, and two such things
+  that stand side by side with no box-drawing character, `/`, `|` or two blanks between them
+  must each be a `field` (`TestBidiFieldsAreOneHit` sweeps the widths from 4 to 200 for that, every eighth of them under the race detector);
+  a file's text can make no mark (`safeText`, `sgrOnly`; `TestBidiMarksCannotBeForged`,
+  `TestHostileNamesRenderInert`).
 - `icons.go` — Nerd Font icons: `iconOf(file)` looks up kind (`..`, broken link, link, directory
   and `dirIcons`), then whole name (`nameIcons`), the name before its first dot (`stemIcons`),
   the extension (`extIcons`), then the execute bit, then a plain file. `iconModes` are the values
@@ -512,7 +545,8 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `terminalHost.setConfig` keeps only the terminal) and
   `terminalCommand`, pure: the emulator and its arguments from `[gui] terminal`, `$TERMINAL`,
   `systemTerminals`, `knownTerminals` (the table says which arguments were verified). Tests never find
-  a real one: `TestMain` replaces `terminalLook` and unsets `$TERMINAL`.
+  a real one: `TestMain` replaces `terminalLook` and unsets `$TERMINAL`. `[gui] bidi` (`Bidi
+  *bool`, `bidiOn()` in `bidi.go`: nil is true) is a field of the same section.
 - `terminal_host.go` — a session's side of a program in a terminal emulator (the header comment has
   the rules and the protocol). `terminalHost.run(cmd, hostedHooks)` stands for `cmd.Run`: it opens
   the folder, listens on a one-shot SOCK_SEQPACKET socket in a folder of the
@@ -1405,6 +1439,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
   ANSI golden per theme. `styles.syntax` and `styles.markdown` colour the previews, `styles.plain`
   says there is no colour, and `styles.imageBg` is what a picture's transparent parts lie over.
+  `styles.bidi` is how a view marks right-to-left text for a window (`bidi.go`), off outside a
+  session.
 - `trash.go` — the freedesktop trash (F8 and Delete reach it through `trashTargets` and `trashJob`, Alt+D through `trash_ask`, which always asks, since Esc then d arrives as Alt+D; Delete stays with the quick search while it has text, `searchKeys`; a batch over `trashAskAbove` asks first):
   `trashFiles(ctx, src, files, prog)` moves items into the home trash or a filesystem's
   private `.Trash-$uid` (a shared `.Trash/$uid` only when `.Trash` is root-owned and sticky),
@@ -1470,7 +1506,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `Frame.Look` is how the window is to look under the frame (`window_look.go`): `publish` makes a
   new frame when the text, the size or the look changed, and keeps the look's pointer while it is
   the same; the frame before the first size has it too. `SessionOptions.Light` is the desktop's
-  colour scheme at the start and `Session.SetLight` a change of it.
+  colour scheme at the start and `Session.SetLight` a change of it. A session's frame also
+  carries the marks of right-to-left text (`bidi.go`) while its look has `Bidi`.
   `TestTeaCallsAllowlisted` fails on a bubbletea function used outside its allowlist and on a
   direct `execProcess(` / `execPlugin(` call, so a new `tea.` helper cannot go dead in the GUI
   unnoticed. `ChildMain(roles...)` is the re-exec roles a program's `main` calls first: the Markdown
@@ -1487,7 +1524,9 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `fontSizeMax` 72, whole or not; NaN and Inf refused) and `fallback_fonts` (a list of families,
   at most `fallbackFontsMax` 16) into `guiConfig.font`, `fontSize` and `fallback`. Twin knows
   nothing of the fonts installed: the host says when a family is not there. twin-fm checks the
-  settings and uses none (`TestGUIFontLeavesTheFrame`).
+  settings and uses none (`TestGUIFontLeavesTheFrame`). `Look.Bidi` asks the host to put
+  right-to-left text into visual order (`[gui] bidi`, on unless the config says false): with it
+  the frame carries the marks of `bidi.go`, and a change of it is a new look and a new frame.
 
 Outside `internal/twin`:
 
@@ -1509,6 +1548,35 @@ Outside `internal/twin`:
   gives each cluster its `ansi.StringWidth` columns: every golden test is a test of the grid too.
   `TestParseGoldenANSI` does the same from the colour goldens' files and checks styles against
   lipgloss's canvas; `FuzzParse` holds the invariants.
+  Right-to-left text (`bidi.go`; the header comment has the rules): `ParseInto` also reads SDS
+  (ESC [ 1 ], ESC [ 2 ], ESC [ 0 ] or ESC [ ]) as the fields of a row, `Grid.Fields(y)`, which
+  take no cell and are not counted in `Skipped` (a field open at the row's end ends there, a start
+  inside one ends it, an end with no start says nothing; any other parameter is no mark, and is
+  counted, and so is the same after the 8-bit CSI byte 0x9B: a mark is `ESC [` … `]` only,
+  `TestMarkOnlyAfterESC`), and notes the rows that may hold right-to-left text (`rtlRows`, a bit a row, no memory
+  of its own) on the path of a cluster that is not ASCII. `Grid.ToVisual(*Bidi)` then moves the
+  cells of each field into visual order at the field's direction, and those of unmarked text by a
+  rule that keeps to a word or a phrase (left-to-right base; a run ends at box drawing, two blanks,
+  `/`, `|`, an arrow, a placeholder and a field: `separates`); once a parsed frame, in the `Bidi`'s
+  memory, with no allocation; a row with no right-to-left text is not looked at. Cells move only
+  within their field or run, a wide cluster as one, each with its style; a field with a
+  placeholder is left alone. `Bidi.Moved` tells a test where each cell went. The ordering is
+  UAX #9 for one run at one level (`resolve`: W1–W7, `brackets` N0, N1–N2, I1–I2, L1, L2, L4), a
+  cell's class its first character's; explicit embeddings, overrides and isolates are not followed
+  (boundary neutrals and neutrals). The tables are checked in, so that the root module needs no
+  `golang.org/x/text`: `bidi_classes.go` (`bidiRanges`, `bidiUnicode`; generated from x/text by
+  `TestBidiTables` of `gui/internal/host` with `TWIN_BIDI_TABLES=write`, which also holds it and
+  the brackets to x/text on every run) and `bidi_mirror.go` (`mirrors`: mirrored characters and
+  bracket pairs, made once by `testdata/bidi/make.py mirror` from GNU FriBidi). `TestBidiCases`
+  holds `resolve` to `testdata/bidi/cases.txt`, some 2,000 texts with FriBidi's levels and order
+  at both directions (`make.py cases`). FriBidi 1.0.18 is no oracle for a combining mark after a
+  bracket (it pairs the brackets otherwise than BD16 and N0): `make.py` leaves those texts out,
+  and `TestBidiMarkAfterBracket` and `TestBidiCanonicalBrackets` (U+2329/U+232A pair with
+  U+3008/U+3009) hold them by hand. `TestBidiAgainstXText` of `gui/internal/host` compares
+  `ToVisual`'s order with x/text's public `bidi.Paragraph` over 8,000 generated texts read from
+  the right and those read from the left that its API can tell (it gives only whether a level is
+  odd, so no digits there; and it never pairs brackets, so none in the alphabets).
+  `FuzzToVisual` holds the invariants.
 
 ### Key conventions
 
@@ -1538,6 +1606,9 @@ Outside `internal/twin`:
 - Text from the filesystem, errors or files is drawn only through `safeText` / `safePreview`
   (`utils.go`) at the drawing boundary, never changed in the model or in the paths operations
   use. `TestHostileNamesRenderInert` must cover any new draw site.
+- In a window, text of a file that is to be read as one is marked through `styles.bidi`
+  (`bidi.go`), after `safeText` and after it is cut to its cells, and never across two things a
+  click tells apart; twin-fm's frame must stay the same bytes (`TestBidiLeavesTwinFM`).
 - A target set that was a selection never silently becomes the cursor entry. When a reload
   leaves no selected file as it was, `pane.selectionLost` is set and `checkSelection` makes
   copy, move and delete refuse; only moving the cursor to another entry, Insert or showing
@@ -1620,7 +1691,16 @@ talks to a D-Bus of the machine: `TestMain` unsets `DBUS_SESSION_BUS_ADDRESS`, `
 colour scheme source (only `Main` gives it the portal's), and the portal's conversation is tested
 against a bus the test plays over a pipe (`fakeBus`, `scheme_test.go`).
 `TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` and `TestPicturesOnTheScreen` save their
-pictures there. CI's `gui` job runs
+pictures there, and `TestBidiScenes` (skipped without it) draws folders of Hebrew and Arabic
+names through real sessions at scales 1 and 1.5, for the eye. `TestBidiTables` holds the tables
+of `internal/cellgrid`'s reordering to `golang.org/x/text/unicode/bidi`, which is why `gui/go.mod`
+requires x/text directly: its tables are of the Unicode of the Go that builds it (15 with Go 1.26,
+17 with 1.27), so with an older one only the code points that version has are compared, and with a
+newer one the test fails until the file is made again. The live tests read the screen through
+`live.text()`, the frame in the order it is written in, and click where the window drew a cell
+(`live.cell`, `drawn`): the window's own grid has right-to-left text turned round. `liveHooks.frame`
+rewrites the text of every frame the window gets (`countingSession.Frame`): the scene of names all
+read from the left is the same session with its right-to-left fields marked left-to-right. CI's `gui` job runs
 all of the above ("Commands").
 
 `gui/cmd/twin-gui/main.go` calls `twin.ChildMain(twin.TerminalRole)` and then `host.Main`. Everything else is
@@ -1708,6 +1788,10 @@ all of the above ("Commands").
   `fitOld` what the frame asks for without measuring; so a frame of more clusters than the bound
   is measured once, and what no frame uses any more is gone two thinnings later.
   `parses`, `draws`, `skipped` and `truncated` are read by `app` and the tests.
+  When the frame's look asks (`twin.Look.Bidi`; a frame with no look does not), `setFrame` calls
+  `cellgrid.Grid.ToVisual` right after `ParseInto`, with the renderer's own `cellgrid.Bidi`:
+  right-to-left text is then in the order it is seen in, and nothing of the drawing knows
+  (`TestRightToLeftIsDrawnInVisualOrder`, `TestDrawingHebrewAllocatesNothing`).
   Pictures: `placeholders` takes a run of placeholder cells apart into stretches that go on from
   one another (`placed`: `Cell.Placement`, then the picture held under that id, the cell inside
   its grid), `tile` joins stretches of the same columns in rows that follow into a `tile`, and
@@ -1967,9 +2051,13 @@ terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Gree
 
 Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
 rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
-selection; right-to-left text (a cluster is drawn at its own cell in the frame's order, as kitty
-and alacritty do, so a Hebrew or Arabic name reads from left to right, and Arabic letters are
-not joined);
+selection; right-to-left text outside the entries' rows and the key bar (the header with its
+path, its branch and its tab labels, the status line, the
+viewer and quick view, text fields and dialogs are not marked by Twin yet, so `cellgrid`'s rule
+for unmarked text turns each Hebrew or Arabic word or phrase round where it stands, at a
+left-to-right base: a sentence's full stop is at its right, and a name reads otherwise in the
+status line than in its pane), the joining of Arabic letters (each cluster is drawn alone), and
+the arrow keys of a text field following the visual order;
 changing the font's size from the keyboard (Ctrl+plus, Ctrl+minus and Ctrl+0 can be bound in
 `[keys]`, so the window does not take them); the 16 colours of `indexed` are fixed, not a
 setting; the window opens at the same pixels whatever the font (the config is read after it is

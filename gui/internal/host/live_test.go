@@ -23,6 +23,53 @@ type live struct {
 	a      *app
 	cs     *countingSession
 	events int // How many events send has sent
+	read   liveText
+}
+
+// liveText is a frame as its text is read: see live.text.
+type liveText struct {
+	ok   bool
+	seq  uint64
+	grid cellgrid.Grid // The frame's cells in the frame's order
+	at   []int         // The column the window draws each of them at, row after row
+}
+
+// text is the frame the window drew, as its text is read. The grid the window draws from
+// has right-to-left text in the order it is seen in (renderer.setFrame), a Hebrew name
+// turned round; what a test looks for, it writes as the name is, so it is looked for in
+// the frame's own order, here, and a cell found is clicked where the window drew it
+// (drawn). The window's grid is held to this one: the same cells, moved as cellgrid moves
+// them.
+func (l *live) text() *cellgrid.Grid {
+	f := l.a.seen
+	if l.read.ok && l.read.seq == f.Seq {
+		return &l.read.grid
+	}
+	cellgrid.ParseInto(&l.read.grid, f.Text, f.W, f.H)
+	g := &l.read.grid
+	w := g.Width()
+	l.read.at = l.read.at[:0]
+	for i := range w * g.Height() {
+		l.read.at = append(l.read.at, i%w)
+	}
+	if f.Look != nil && f.Look.Bidi {
+		seen := cellgrid.Parse(f.Text, f.W, f.H)
+		seen.ToVisual(&cellgrid.Bidi{Moved: func(y, from, to int) { l.read.at[y*w+from] = to }})
+		if l.a.r.seq == f.Seq && !seen.Equal(&l.a.r.grid) {
+			l.t.Errorf("the window's grid of frame %d is not the frame in visual order:\n%s\nwant\n%s", f.Seq, l.a.r.grid.Plain(), seen.Plain())
+		}
+	} else if l.a.r.seq == f.Seq && !g.Equal(&l.a.r.grid) {
+		l.t.Errorf("the window's grid of frame %d is not the frame's:\n%s\nwant\n%s", f.Seq, l.a.r.grid.Plain(), g.Plain())
+	}
+	l.read.ok, l.read.seq = true, f.Seq
+	return g
+}
+
+// drawn is where the window draws the cell that is at column col of row in the frame's
+// order: its own place, but in right-to-left text.
+func (l *live) drawn(col, row int) (int, int) {
+	g := l.text()
+	return l.read.at[row*g.Width()+col], row
 }
 
 // A step of a live test: once the screen drawn shows what when asks for, do runs, on the
@@ -55,11 +102,15 @@ func runLiveSaying(t *testing.T, w, h int, steps []step, said func(stderr string
 // liveHooks are what a live test adds to the run: prepare is given the app before its
 // window is made (OnInit runs as it is made), shown every picture of the window as the
 // backend would put it on the screen, and said what was said on stderr, where a run with
-// no said wants nothing said.
+// no said wants nothing said. frame, when set, is given the text of every frame of the
+// session and returns the text the window gets in its place, and scale is the display's,
+// 1 when it is 0.
 type liveHooks struct {
 	prepare func(a *app)
 	shown   func(l *live, img *image.RGBA)
 	said    func(stderr string)
+	frame   func(text string) string
+	scale   float32
 }
 
 // runLiveWith is runLive with hooks.
@@ -81,7 +132,7 @@ func runLiveWith(t *testing.T, w, h int, hooks liveHooks, steps []step) *live {
 		if err != nil {
 			return nil, err
 		}
-		l.cs = &countingSession{Session: s}
+		l.cs = &countingSession{Session: s, rewrite: hooks.frame}
 		return l.cs, nil
 	}
 	cfg := a.windowCfg()
@@ -96,7 +147,7 @@ func runLiveWith(t *testing.T, w, h int, hooks liveHooks, steps []step) *live {
 	}
 	next, since, asked := 0, time.Now(), false
 	code := a.run(func(win *gui.Window) {
-		loopShowing(t, win, 2*time.Minute, func() {
+		loopShowingAt(t, win, max(hooks.scale, 1), 2*time.Minute, func() {
 			if asked {
 				return
 			}
@@ -135,19 +186,19 @@ func runLiveWith(t *testing.T, w, h int, hooks liveHooks, steps []step) *live {
 	return l
 }
 
-// screen is the frame drawn, as plain text.
-func (l *live) screen() string { return l.a.r.grid.Plain() }
+// screen is the frame drawn, as plain text, in the order it is read in (text).
+func (l *live) screen() string { return l.text().Plain() }
 
 // shows reports whether the screen has text.
 func (l *live) shows(text string) bool {
-	_, _, ok := find(&l.a.r.grid, text)
+	_, _, ok := find(l.text(), text)
 	return ok
 }
 
 // inBoth reports whether both halves of the screen show text: both panes have listed a
 // folder with that entry, so a key or a click meant for either finds it.
 func (l *live) inBoth(text string) bool {
-	g := &l.a.r.grid
+	g := l.text()
 	half := g.Width() / 2
 	var left, right bool
 	for y := range g.Height() {
@@ -157,14 +208,15 @@ func (l *live) inBoth(text string) bool {
 	return left && right
 }
 
-// cell is where text starts on the screen; it fails the test without it.
+// cell is where the window draws the first character of text; it fails the test when the
+// screen does not show text.
 func (l *live) cell(text string) (col, row int) {
 	l.t.Helper()
-	col, row, ok := find(&l.a.r.grid, text)
+	col, row, ok := find(l.text(), text)
 	if !ok {
 		l.t.Fatalf("the screen does not show %q:\n%s", text, l.screen())
 	}
-	return col, row
+	return l.drawn(col, row)
 }
 
 // find is the cell where text starts in g, looking from the top row.
@@ -192,10 +244,11 @@ func find(g *cellgrid.Grid, text string) (col, row int, ok bool) {
 	return 0, 0, false
 }
 
-// rowText is row y of the screen from column from to column to (not included).
+// rowText is row y of the screen from column from to column to (not included), in the
+// order it is read in (text).
 func (l *live) rowText(y, from, to int) string {
 	var b strings.Builder
-	for x, c := range l.a.r.grid.Row(y) {
+	for x, c := range l.text().Row(y) {
 		if x >= from && x < to && !c.Continuation() {
 			if c.Text == "" {
 				b.WriteByte(' ')

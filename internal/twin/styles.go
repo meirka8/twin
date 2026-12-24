@@ -119,6 +119,10 @@ type styles struct {
 	// eza gives names the styles of eza's theme.yml (filenames, extensions), under
 	// LS_COLORS' own; nil without colour or on 16 colours (see restyle, eza_theme.go).
 	eza *ezaNames
+
+	// bidi marks right-to-left text for a session's window (bidi.go): off, the zero value,
+	// outside a session and with [gui] bidi = false (see restyle).
+	bidi bidiMarks
 }
 
 // entryKind is what an entry is, as far as its colour goes.

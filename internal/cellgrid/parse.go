@@ -48,18 +48,19 @@ func ParseInto(g *Grid, frame string, w, h int) {
 	}
 	g.cells = g.cells[:n]
 	g.w, g.h, g.Skipped, g.Truncated = w, h, 0, false
+	g.fields, g.rtl, g.visual = g.fields[:0], rtlRows{}, false
 	if n == 0 {
 		return
 	}
 	limit := bytesPerCell*n + bytesSlack
-	p := reader{frame: frame[:min(len(frame), limit)], cells: g.cells, w: w, h: h, last: -1, lastEnd: -1}
+	p := reader{frame: frame[:min(len(frame), limit)], cells: g.cells, w: w, h: h, last: -1, lastEnd: -1, fields: g.fields}
 	if !p.read() && len(frame) > limit {
 		// The limit came before the end of the last row: what the grid would have shown of
 		// the rest is not known. A frame that is only taller than the grid is not cut short.
 		g.Truncated = true
 		p.skipped++
 	}
-	g.Skipped = p.skipped
+	g.Skipped, g.fields, g.rtl = p.skipped, p.fields, p.rtl
 }
 
 // clampSize is the size of the grid made for a w×h asked for.
@@ -84,6 +85,10 @@ type reader struct {
 	lastEnd int   // Where that cell's Text ends in frame, -1 when it is not a part of it
 	style   Style // What the SGR sequences so far have set
 	skipped int
+
+	fields []field // The fields marked so far (bidi.go)
+	open   bool    // The last of them has no end yet
+	rtl    rtlRows // The rows that may hold right-to-left text
 }
 
 // read fills the cells from the frame, line by line: a line feed byte ends a line wherever
@@ -113,7 +118,9 @@ func (p *reader) read() bool {
 // makes of each byte (parser.Table.Transition):
 //
 //   - Print, or a UTF-8 lead byte in any state but an OSC or DCS string: a cluster starts.
-//   - Dispatch: a sequence ends. A CSI ending in "m" is an SGR; any other is skipped.
+//   - Dispatch: a sequence ends. A CSI ending in "m" is an SGR, one that ESC [ began and
+//     "]" ends an SDS (sds: never one begun by the single byte 0x9B, which no program
+//     that marks its text writes); any other is skipped.
 //   - Execute: a control character, left out; CAN, SUB and the C1 controls also end a
 //     sequence under way.
 //   - Clear and Start: a sequence begins or goes on (ESC then "["); Param, Collect, Prefix
@@ -152,6 +159,9 @@ func (p *reader) line(i, end int) {
 				i++
 				continue
 			}
+			if mayBeRTL(cluster) {
+				p.rtl.add(p.row)
+			}
 			p.put(cluster, width, i)
 			i += len(cluster)
 			continue
@@ -160,7 +170,10 @@ func (p *reader) line(i, end int) {
 		case parser.DispatchAction:
 			switch state {
 			case parser.CsiEntryState, parser.CsiParamState, parser.CsiIntermediateState:
-				if c != 'm' || !p.sgr(frame[paramStart:i]) {
+				switch {
+				case c == 'm' && p.sgr(frame[paramStart:i]):
+				case c == ']' && paramStart >= 2 && frame[paramStart-2:paramStart] == "\x1b[" && p.sds(frame[paramStart:i]):
+				default:
 					p.skipped++
 				}
 			case parser.EscapeState, parser.EscapeIntermediateState:
@@ -245,8 +258,42 @@ func (p *reader) put(text string, width, off int) {
 	p.x += width
 }
 
+// sds takes the parameters of an SDS sequence, the bytes between "ESC [" and "]": 1 starts
+// a field that is read left to right, 2 one read right to left, 0 or nothing ends the
+// field under way. False for any other, which is no mark of a field.
+func (p *reader) sds(s string) bool {
+	switch s {
+	case "", "0":
+		p.endField()
+	case "1", "2":
+		p.endField() // Fields do not nest: a start ends the one under way
+		p.fields = append(p.fields, field{row: int32(p.row), x0: int32(p.x), rtl: s == "2"})
+		p.open = true
+	default:
+		return false
+	}
+	return true
+}
+
+// endField ends the field under way, if there is one, before the column the next cluster
+// goes to. A field of no cell is dropped.
+func (p *reader) endField() {
+	if !p.open {
+		return
+	}
+	p.open = false
+	f := &p.fields[len(p.fields)-1]
+	switch f.x1 = int32(p.x); {
+	case f.x1 == f.x0:
+		p.fields = p.fields[:len(p.fields)-1]
+	case f.rtl:
+		p.rtl.add(p.row) // Whatever it holds, it is read from the right
+	}
+}
+
 // newline ends the row: blank cells to its end. It reports whether another row follows.
 func (p *reader) newline() bool {
+	p.endField()
 	row := p.cells[p.row*p.w+p.x : (p.row+1)*p.w]
 	for i := range row {
 		row[i] = blank
@@ -258,6 +305,7 @@ func (p *reader) newline() bool {
 
 // finish ends the last row of the frame and makes the rows after it blank.
 func (p *reader) finish() {
+	p.endField()
 	rest := p.cells[p.row*p.w+p.x:]
 	for i := range rest {
 		rest[i] = blank

@@ -2197,7 +2197,7 @@ func TestBranchLabel(t *testing.T) {
 		{"日本語ブランチ", 8, false, " [日…チ]"},
 		{"x\x1b[2J\u202e", 20, false, " [x?[2J?]"},
 	} {
-		got := branchLabel(folderHead{ref: c.ref}, c.room, c.icons)
+		got := branchLabel(folderHead{ref: c.ref}, c.room, c.icons, bidiOff)
 		if got != c.want {
 			t.Errorf("branchLabel(%q, %d, %v) = %q, want %q", c.ref, c.room, c.icons, got, c.want)
 		}

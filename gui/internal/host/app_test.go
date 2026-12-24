@@ -486,7 +486,14 @@ func loopUntil(t *testing.T, w *gui.Window, timeout time.Duration, each func()) 
 // window, as it would put it on the screen: valid until the next one.
 func loopShowing(t *testing.T, w *gui.Window, timeout time.Duration, each func(), shown func(*image.RGBA)) {
 	t.Helper()
-	lr, err := soft.NewRenderer(w, 1)
+	loopShowingAt(t, w, 1, timeout, each, shown)
+}
+
+// loopShowingAt is loopShowing on a display of the scale given: the window keeps its size
+// in logical pixels, and its picture has scale times as many pixels each way.
+func loopShowingAt(t *testing.T, w *gui.Window, scale float32, timeout time.Duration, each func(), shown func(*image.RGBA)) {
+	t.Helper()
+	lr, err := soft.NewRenderer(w, scale)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -501,6 +508,7 @@ func loopShowing(t *testing.T, w *gui.Window, timeout time.Duration, each func()
 	defer w.SetWakeMainFn(nil)
 	deadline := time.After(timeout)
 	width, height := w.WindowSize()
+	width, height = int(math.Round(float64(float32(width)*scale))), int(math.Round(float64(float32(height)*scale)))
 	for !w.CloseRequested() {
 		if w.FrameFn() {
 			w.Lock()
@@ -549,8 +557,9 @@ func isolate(t *testing.T) (stateDir string) {
 // are on the screen, and what it is asked and told of drags (drag_test.go).
 type countingSession struct {
 	*twin.Session
-	closes  int      // Read after run returned
-	painted []uint64 // Written on the window's thread, which is the test's
+	closes  int                      // Read after run returned
+	painted []uint64                 // Written on the window's thread, which is the test's
+	rewrite func(text string) string // When set, what the window gets in place of a frame's text
 
 	mu      sync.Mutex
 	answers []dragAnswer // DragPaths' answers
@@ -565,6 +574,15 @@ type dragAnswer struct {
 	paths    []string
 	note     string
 	err      error
+}
+
+// Frame is the session's frame, its text as rewrite makes it.
+func (s *countingSession) Frame() twin.Frame {
+	f := s.Session.Frame()
+	if s.rewrite != nil {
+		f.Text = s.rewrite(f.Text)
+	}
+	return f
 }
 
 func (s *countingSession) Painted(seq uint64) {

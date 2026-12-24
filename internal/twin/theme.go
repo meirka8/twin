@@ -394,6 +394,7 @@ func (m *model) restyle() {
 	if th := m.cfg.Theme.eza.theme; th != nil && m.cfg.Theme.ownColors(m.profile) {
 		m.styles.eza = th.names
 	}
+	m.styles.bidi = m.bidi()
 	if dropped && !m.colorsDropped {
 		m.colorsDropped = true
 		used := "ansi"

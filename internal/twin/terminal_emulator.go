@@ -42,6 +42,10 @@ type guiConfig struct {
 	Font          any `toml:"font"`
 	FontSize      any `toml:"font_size"`
 	FallbackFonts any `toml:"fallback_fonts"`
+	// Bidi has the window put right-to-left text into the order it is read in: false draws
+	// every character where the frame has it, Hebrew and Arabic from the left. nil is
+	// true. See bidi.go.
+	Bidi *bool `toml:"bidi"`
 
 	font     string   // Font, "" for none
 	fontSize float64  // FontSize in points, 0 for none

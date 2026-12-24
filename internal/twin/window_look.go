@@ -27,6 +27,9 @@ import (
 //   - The font is the config's: [gui] font, font_size and fallback_fonts, checked here
 //     (guiConfig.checkFont) by both programs. Twin knows nothing of the fonts installed:
 //     the host says when a family is not there. twin-fm uses none of it.
+//   - Right-to-left text is put into its visual order by the window when Look.Bidi says
+//     so ([gui] bidi, on unless the config says false), from the marks the frame then
+//     carries (bidi.go).
 
 // The bounds of the [gui] font settings: a size in points, the bytes of a family's name,
 // and the families of fallback_fonts.
@@ -50,6 +53,10 @@ type Look struct {
 	Font          string
 	FontSize      float64
 	FallbackFonts []string
+	// Bidi: the window is to put right-to-left text into the order it is seen in
+	// (cellgrid.Grid.ToVisual), and the frame marks what is one text for it (bidi.go);
+	// [gui] bidi. Without it the frame has no marks, and its cells are drawn as they are.
+	Bidi bool
 }
 
 // LookColor is a colour of a Look: one of a terminal's 256 colours by its number
@@ -64,7 +71,7 @@ type LookColor struct {
 // equal reports whether l and o are the same look.
 func (l Look) equal(o Look) bool {
 	return l.Light == o.Light && l.FG == o.FG && l.BG == o.BG && l.Font == o.Font &&
-		l.FontSize == o.FontSize && slices.Equal(l.FallbackFonts, o.FallbackFonts)
+		l.FontSize == o.FontSize && slices.Equal(l.FallbackFonts, o.FallbackFonts) && l.Bidi == o.Bidi
 }
 
 // The window's colours with a theme that has none (mono, or no colour at all): text and
@@ -95,6 +102,7 @@ func (m *model) look() Look {
 		Font:          m.cfg.GUI.font,
 		FontSize:      m.cfg.GUI.fontSize,
 		FallbackFonts: m.cfg.GUI.fallback,
+		Bidi:          bool(m.bidi()),
 	}
 	p, plain, _ := t.pick(m.profile, m.lightBG)
 	switch {

@@ -115,7 +115,7 @@ func TestSessionLookIsTheThemes(t *testing.T) {
 					}
 					s := mustStart(t, themed(t, text), SessionOptions{Light: light})
 					isLight := mode == "light" || (mode != "dark" && light)
-					want := Look{Light: isLight}
+					want := Look{Light: isLight, Bidi: true} // A window puts right-to-left text in order unless the config says no
 					switch {
 					case name == monoTheme && isLight:
 						want.FG, want.BG = monoLight[0], monoLight[1]
@@ -241,7 +241,7 @@ func TestSessionLookChanges(t *testing.T) {
 	reread("[theme]\nmode = \"dark\"\n[gui]\nfont = \"Liberation Mono\"\nfont_size = 12.5\nfallback_fonts = [\"Noto Sans Hebrew\"]\n")
 	got := lookOf(t, s)
 	want := Look{FG: lookColor(themes[defaultTheme].dark.Fg), BG: lookColor(themes[defaultTheme].dark.Bg),
-		Font: "Liberation Mono", FontSize: 12.5, FallbackFonts: []string{"Noto Sans Hebrew"}}
+		Font: "Liberation Mono", FontSize: 12.5, FallbackFonts: []string{"Noto Sans Hebrew"}, Bidi: true}
 	if !got.equal(want) {
 		t.Errorf("after the config changed: %+v, want %+v", got, want)
 	}

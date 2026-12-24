@@ -15,6 +15,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/meirka8/twin/internal/cellgrid"
 )
 
 func TestSafeText(t *testing.T) {
@@ -78,11 +80,38 @@ func assertInert(t *testing.T, where, screen string) {
 	}
 }
 
-// Every place that draws a name, a path, an error or a file's text draws it inert.
+// assertInertInWindow is assertInert for the frame of a window (a Session's), which also
+// holds the marks of right-to-left text (bidi.go): they are Twin's own, a start and its
+// end on one line, and without them the frame is as inert as twin-fm's. It returns how
+// many texts are marked.
+func assertInertInWindow(t *testing.T, where, screen string) int {
+	t.Helper()
+	pairs := 0
+	for _, line := range strings.Split(screen, "\n") {
+		open := false
+		for _, mark := range sdsMark.FindAllString(line, -1) {
+			if start := mark != sdsEnd; start == open {
+				t.Errorf("%s: the marks of %q are not a start and its end, one after the other", where, line)
+				break
+			} else if open = start; !open {
+				pairs++
+			}
+		}
+		if open {
+			t.Errorf("%s: a mark is left open in %q", where, line)
+		}
+	}
+	assertInert(t, where, unmarked(screen))
+	return pairs
+}
+
+// Every place that draws a name, a path, an error or a file's text draws it inert, in
+// twin-fm and in a window.
 func TestHostileNamesRenderInert(t *testing.T) {
 	screen := func(where string, m model) {
 		t.Helper()
 		assertInert(t, where, m.render())
+		assertInertInWindow(t, where+", in a window", inWindow(m).render())
 	}
 	base := filepath.Join(t.TempDir(), "dir\x1b[2J\u202e")
 	src, dst := filepath.Join(base, "src"), filepath.Join(base, "dst")
@@ -372,6 +401,70 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	for _, name := range hostileNames {
 		screen("find result "+name, resultTo(t, found, name))
 	}
+	// In a window a name with right-to-left letters is marked for the grid (bidi.go): the
+	// marks are Twin's, around the name as safeText left it, and a name that carries marks
+	// of its own, or the controls that turn text round, forges none. In the rows of both
+	// modes, with icons, on the cursor, and as the paths of search results.
+	hebrew := filepath.Join(base, "עברית")
+	mkdirs(t, base, "עברית")
+	rtlNames := []string{"שלום\x1b[2]x\x1b[0].txt", "\x1b[0]א\u202eב\x1b[1].txt", "א\x1b]0;pwned\x07\x1b[2J.txt", "bad\xff\xfeש.txt", "c1\u009b2]ש\u009b0].txt", "tab\tש\nnewline.txt", "ש\u200f\u2067\u2069.txt"}
+	for _, name := range rtlNames {
+		if err := os.WriteFile(filepath.Join(hebrew, name), []byte("\x1b[2]שלום\x1b[0]\u202e text"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rtl := newTestModel(t, hebrew, dst)
+	if len(rtl.leftPane.files) != len(rtlNames)+1 {
+		t.Fatalf("listed %d entries, want %d", len(rtl.leftPane.files), len(rtlNames)+1)
+	}
+	window := func(where string, m model, want int) {
+		t.Helper()
+		screen(where, m)
+		w := inWindow(m)
+		raw := w.render()
+		// Besides the names, every title of the key bar is a field, whatever it holds.
+		keys := len(w.keyBarHints())
+		if last := raw[strings.LastIndex(raw, "\n")+1:]; keys == 0 || strings.Count(last, sdsLTR) != keys || strings.Count(last, sdsEnd) != keys {
+			t.Errorf("%s: the key bar has %d keys, and its line is %q", where, keys, last)
+		}
+		if got := assertInertInWindow(t, where+", in a window", raw); got != want+keys {
+			t.Errorf("%s: %d texts are marked in a window, want %d and the key bar's %d:\n%q", where, got, want, keys, raw)
+		}
+		g := cellgrid.Parse(raw, m.width, m.height)
+		fields := 0
+		for y := range g.Height() {
+			fields += len(g.Fields(y))
+		}
+		if g.Skipped != 0 || fields != want+keys {
+			t.Errorf("%s: the grid reads %d fields and leaves %d things out, want %d, the key bar's %d, and 0", where, fields, g.Skipped, want, keys)
+		}
+	}
+	window("right-to-left names", rtl, len(rtlNames))
+	window("right-to-left names, brief", send(t, rtl, alt('t')), len(rtlNames))
+	window("right-to-left names with icons", withIcons(t, rtl), len(rtlNames))
+	for _, name := range rtlNames {
+		on := cursorTo(t, rtl, name)
+		window("the cursor on "+name, on, len(rtlNames))
+		// The file's text has marks of its own, and Hebrew: the panel and the viewer, which
+		// mark nothing yet, show them as text, and the names beside the panel stay marked.
+		window("quick view of "+name, send(t, on, ctrlQ), len(rtlNames))
+		window("viewer on "+name, send(t, on, press(tea.KeyF3)), 0)
+		window("info of "+name, send(t, on, ctrlL), len(rtlNames))
+	}
+	results := send(t, findFor(t, newTestModel(t, base, dst), ""), tea.WindowSizeMsg{Width: 240, Height: 80})
+	marked := 0 // The folders and names with a right-to-left letter: each a text of its own
+	for _, shown := range shownNames(results) {
+		for _, part := range strings.Split(shown, "/") {
+			if rtl, _ := direction(safeText(part)); rtl { // As it is drawn: a name's own right-to-left mark is a "?"
+				marked++
+			}
+		}
+	}
+	if marked < 2*len(rtlNames) || len(results.leftPane.files) > results.leftPane.listRows() {
+		t.Fatalf("found %q, of which %d are in view", shownNames(results), results.leftPane.listRows())
+	}
+	window("right-to-left search results", results, marked)
+
 	odd := send(t, m, findKey)
 	odd = send(t, odd, tea.PasteMsg{Content: "\x1b]0;x\x07\u202e"})
 	screen("find dialog, typed", odd)

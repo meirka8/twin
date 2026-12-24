@@ -182,10 +182,10 @@ func TestIconsInRows(t *testing.T) {
 	}
 
 	// Too narrow for an icon and a cell of the name: the name alone.
-	if got := nameCell(file{Name: "main.go"}, 2, true); got != "m…" {
+	if got := nameCell(file{Name: "main.go"}, 2, true, bidiOff); got != "m…" {
 		t.Errorf("nameCell in 2 cells = %q, want the name alone", got)
 	}
-	if got := nameCell(file{Name: "main.go"}, 4, true); got != iconGo+" m…" {
+	if got := nameCell(file{Name: "main.go"}, 4, true, bidiOff); got != iconGo+" m…" {
 		t.Errorf("nameCell in 4 cells = %q", got)
 	}
 }

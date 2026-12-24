@@ -56,6 +56,7 @@ terminal = "kitty --"            # Where Twin's window (twin-gui) runs programs 
 font = "JetBrains Mono"          # The font of Twin's window
 font_size = 11                   # Its size, in points
 fallback_fonts = ["Noto Sans Hebrew"]   # Tried first for the characters the font lacks
+bidi = true                      # Hebrew and Arabic names read from the right; false draws them as stored
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -194,6 +195,11 @@ verify = false                   # Read each copied file back and compare its sh
   smaller if it is wider than that. A character two cells wide is looked for in your families
   only. A family that is not installed is said once and passed over. At most 16 families; a value
   that is not a list of names is an error.
+- `[gui] bidi` has Twin's window lay right-to-left text out in the order it is read: `true`, the
+  default, or `false`, which draws every character where it is stored, so that Hebrew and Arabic
+  read backwards. See "Right-to-left names" under [The window (twin-gui)](manual.html#the-window-twin-gui)
+  for what is laid out. Anything but `true` or `false` is an error. `twin-fm` does nothing with
+  it: there the terminal lays the text out.
 - The three font settings apply as soon as the file is saved: the cells are measured again and the
   panes laid out for the new grid, in a window of the same size. `twin-fm` draws in its terminal's
   font and uses none of them.

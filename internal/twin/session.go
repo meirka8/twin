@@ -109,8 +109,9 @@ type SessionOptions struct {
 	Light bool
 }
 
-// Frame is a frame Twin rendered: Text is lines of ANSI-styled text (SGR sequences, and
-// the Kitty protocol's placeholders when Kitty is set) for a window of W×H cells, and Look
+// Frame is a frame Twin rendered: Text is lines of ANSI-styled text (SGR sequences, the
+// Kitty protocol's placeholders when Kitty is set, and with Look.Bidi the marks of
+// right-to-left text, bidi.go: cellgrid reads all three) for a window of W×H cells, and Look
 // how the window itself is to look under it: the theme's colours Text was rendered for,
 // and the config's font (window_look.go). Seq numbers the frames; it grows only when Text,
 // W, H or the look changes. Look is never nil in a session's frame, the one before the
@@ -338,7 +339,8 @@ func startSession(m model, opts SessionOptions) (*Session, error) {
 func startSessionWith(m model, opts SessionOptions, terminal func(tea.ExecCommand) error) (*Session, error) {
 	h := &sessionHost{clipboard: opts.Clipboard, cellSize: opts.CellSize, terminal: terminal}
 	m.onScreen.on = true
-	m.setActions(m.actions) // Those of a window
+	m.setActions(m.actions)  // Those of a window
+	m.styles.bidi = m.bidi() // And its marks, which restyle gave a model not yet in a session
 	if opts.Light {
 		m.lightBG = true // The desktop's colour scheme, as SetLight says it later
 		m.restyle()

@@ -10,6 +10,7 @@ require (
 	github.com/go-gui-org/go-gui v0.102.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/meirka8/twin v0.0.0
+	golang.org/x/text v0.45.0
 )
 
 require (
@@ -58,7 +59,6 @@ require (
 	golang.org/x/net v0.56.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.45.0 // indirect
 )
 
 replace github.com/meirka8/twin => ../

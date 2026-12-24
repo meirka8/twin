@@ -268,8 +268,8 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing
 	f := p.files[i]
 	_, selected := p.selected[f.Path]
 	cursor := i == p.cursor
-	name := " " + nameCell(f, nameWidth, l.icons)
-	branch := p.branchOf(f, 1+nameWidth-ansi.StringWidth(name), l.icons) // In the cells the name leaves
+	name := " " + nameCell(f, nameWidth, l.icons, st.bidi)
+	branch := p.branchOf(f, 1+nameWidth-ansi.StringWidth(name), l.icons, st.bidi) // In the cells the name leaves
 	pad := strings.Repeat(" ", max(1+nameWidth-ansi.StringWidth(name)-ansi.StringWidth(branch), 0))
 
 	var cells []string // Each with the space before it
@@ -280,7 +280,8 @@ func (p pane) fullRow(i int, cols []column, nameWidth int, st *styles, l listing
 			ds, sized := p.sizing.sizes[f.Path]
 			text, style = c.cell(f, rowContext{now: l.now, git: p.gitMarks[f.Name], home: l.home, dirSize: ds, sized: sized, ascii: l.ascii}, st)
 		}
-		cells = append(cells, " "+padLeft(ansi.Truncate(text, c.width, ""), c.width))
+		// A column's text is marked like a name: the folder an item was trashed from is a path.
+		cells = append(cells, " "+padLeft(st.bidi.path(ansi.Truncate(text, c.width, "")), c.width))
 		cellStyles = append(cellStyles, style)
 	}
 
@@ -342,8 +343,8 @@ func (p pane) briefRow(r int, st *styles, l listing) string {
 		}
 		f := p.files[i]
 		_, selected := p.selected[f.Path]
-		name := " " + nameCell(f, width-rowFrame, l.icons)
-		branch := p.branchOf(f, width-1-ansi.StringWidth(name), l.icons) // In the cells the name leaves
+		name := " " + nameCell(f, width-rowFrame, l.icons, st.bidi)
+		branch := p.branchOf(f, width-1-ansi.StringWidth(name), l.icons, st.bidi) // In the cells the name leaves
 		pad := strings.Repeat(" ", max(width-ansi.StringWidth(name)-ansi.StringWidth(branch), 0))
 		if i == p.cursor { // The bar spans the column
 			row.WriteString(branchOnCursor(st.entry(f, selected, true, p.active), name, branch, pad, st.onCursor[activeIndex(p.active)][kindFile]))
@@ -380,28 +381,46 @@ func activeIndex(active bool) int {
 }
 
 // nameCell is f's name as a row shows it in width cells or fewer: fitName, after f's icon
-// when icons is set and there is room for the icon and a cell of the name.
-func nameCell(f file, width int, icons bool) string {
+// when icons is set and there is room for the icon and a cell of the name. The icon is
+// outside the name's marks (bidi.go).
+func nameCell(f file, width int, icons bool, marks bidiMarks) string {
 	if !icons || width < iconWidth+1 {
-		return fitName(f, width)
+		return fitName(f, width, marks)
 	}
-	return iconOf(f) + " " + fitName(f, width-iconWidth)
+	return iconOf(f) + " " + fitName(f, width-iconWidth, marks)
 }
 
 // fitName is f's name as a pane shows it (see safeText), cut in the middle to width cells:
-// a symlink's ends in "@", as in ls -F, which is never cut off.
-func fitName(f file, width int) string {
+// a symlink's ends in "@", as in ls -F, which is never cut off. In a window the name is
+// marked as one text when it has right-to-left letters (bidi.go), after it is cut, a
+// search result's path folder by folder; the "!" and the "@" stay outside the marks.
+func fitName(f file, width int, marks bidiMarks) string {
 	name := safeText(f.shownName())
+	wrong := ""
 	if f.Trash != nil && f.Trash.err != nil {
-		name = "!" + name // Its record is wrong: the status line says how
+		wrong = "!" // Its record is wrong: the status line says how
 	}
-	if !f.IsSymlink {
-		return truncateMiddle(name, width)
+	link := ""
+	switch {
+	case !f.IsSymlink:
+		name = truncateMiddle(wrong+name, width)
+	case width <= 1:
+		name = truncateMiddle(wrong+name+"@", width)
+	default:
+		name, link = truncateMiddle(wrong+name, width-1), "@"
 	}
-	if width <= 1 {
-		return truncateMiddle(name+"@", width)
+	if !marks {
+		return name + link
 	}
-	return truncateMiddle(name, width-1) + "@"
+	// The "!" is the first cell of what is left of the name, or cut away with it.
+	text, cut := strings.CutPrefix(name, wrong)
+	if !cut {
+		wrong = ""
+	}
+	if f.Shown != "" {
+		return wrong + marks.path(text) + link
+	}
+	return wrong + marks.text(text) + link
 }
 
 // padRight pads s with spaces to width cells.

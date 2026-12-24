@@ -28,6 +28,12 @@ The versions before 1.0 are one per phase of the roadmap, so each entry is a sum
   DOCUMENTATION.md.
 - `twin-gui` packages of its own: release archives, `.deb`, `.rpm` and the Nix flake's `twin-gui`,
   with a desktop entry.
+- `twin-gui` reads Hebrew and Arabic names in the panes from the right: a name is laid out from
+  the side of its first letter, with its digits, Latin words and brackets in their places, so a
+  right-to-left name shows its extension at the left (`א.exe` is drawn as `exe.א`). `[gui] bidi =
+  false` turns it off. Elsewhere (the header, the status line, the viewer, text fields, dialogs)
+  only each Hebrew or Arabic word is turned round where it stands, and Arabic letters are not
+  joined yet. `twin-fm` is unchanged: there the terminal lays the text out.
 
 ### Changed
 

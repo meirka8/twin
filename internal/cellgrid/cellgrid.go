@@ -24,9 +24,12 @@
 //     short frame leaves; what is past the width or the height is cut, a wide cluster
 //     that does not fit whole included, and with it the rest of its line: the column it
 //     leaves is a space in its style.
-//   - Only SGR changes anything. Every other escape sequence, a control character other
-//     than the line feed, a byte that is no text and an SGR parameter the grid has no
-//     field for are left out and counted in Grid.Skipped: a frame that is all drawn has 0.
+//   - Only SGR changes anything a cell shows. Every other escape sequence, a control
+//     character other than the line feed, a byte that is no text and an SGR parameter the
+//     grid has no field for are left out and counted in Grid.Skipped: a frame that is all
+//     drawn has 0. The one other sequence read is SDS, which marks a piece of a row as a
+//     text of one direction (Grid.Fields): it changes no cell and is not counted, and the
+//     cells stay in the frame's order until ToVisual is asked for (bidi.go).
 //   - Colours are kept as written: Default, one of the 256 indexed colours, or RGB. The
 //     host decides what Default is. Reverse and Faint are attributes, never worked into the
 //     colours: with a default colour swapped, only the host knows the result
@@ -292,6 +295,14 @@ type Grid struct {
 
 	w, h  int
 	cells []Cell // w*h, row after row
+
+	// What ToVisual works by (bidi.go): the fields the frame marked, row after row and
+	// left to right, the rows that may hold right-to-left text, and whether the cells
+	// are in visual order already.
+	fields []field
+	shown  []Field // What Fields hands out
+	rtl    rtlRows
+	visual bool
 }
 
 // Width is the columns of the grid.

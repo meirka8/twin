@@ -360,12 +360,15 @@ func (m *model) keyBarHints() []fKeyHint {
 }
 
 // keyBarView is the key bar (see keyBarHints): each key by its number and its action's
-// title, dimmed while the action is disabled; "" when no key fits.
+// title, dimmed while the action is disabled; "" when no key fits. The keys stand side by
+// side with nothing between them, so in a window every title is a field of its own
+// (bidi.go), whatever its letters: the number of the next key is then between two fields,
+// and no right-to-left title can draw it, or its neighbour's letters, into its own cells.
 func (m model) keyBarView() string {
 	var bar strings.Builder
 	for _, h := range m.keyBarHints() {
 		labelWidth := h.width - len(h.number)
-		label := ansi.Truncate(safeText(h.action.title), labelWidth, "") // A plugin's comes from the config
+		label := m.styles.bidi.field(ansi.Truncate(safeText(h.action.title), labelWidth, "")) // A plugin's comes from the config
 		label += strings.Repeat(" ", max(labelWidth-ansi.StringWidth(label), 0))
 		key, labelStyle := m.styles.hintKey, m.styles.hintLabel
 		if !h.action.available(&m) {

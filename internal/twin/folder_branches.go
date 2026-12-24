@@ -149,8 +149,9 @@ const minBranchRef = 2
 // branchLabel is the label of head after a folder's name, in room cells or fewer: " " and
 // the branch glyph and a space before the ref with icons, " [ref]" without. The ref is
 // drawn through safeText and cut in the middle, keeping at least minBranchRef cells of it;
-// with less room the label is "".
-func branchLabel(h folderHead, room int, icons bool) string {
+// with less room the label is "". In a window the ref, as it is cut, is marked as one text
+// (bidi.go), the glyph and the brackets outside it.
+func branchLabel(h folderHead, room int, icons bool, marks bidiMarks) string {
 	if h.ref == "" {
 		return ""
 	}
@@ -165,11 +166,11 @@ func branchLabel(h folderHead, room int, icons bool) string {
 	if w := ansi.StringWidth(ref); room < 1 || (w > room && room < minBranchRef+1) {
 		return ""
 	}
-	return before + truncateMiddle(ref, room) + after
+	return before + marks.text(truncateMiddle(ref, room)) + after
 }
 
 // branchOf is the label of f's branch in room cells, "" if it has none to show.
-func (p pane) branchOf(f file, room int, icons bool) string {
+func (p pane) branchOf(f file, room int, icons bool, marks bidiMarks) string {
 	if f.IsParent || !f.IsDir || p.heads == nil {
 		return ""
 	}
@@ -177,5 +178,5 @@ func (p pane) branchOf(f file, room int, icons bool) string {
 	if !ok {
 		return ""
 	}
-	return branchLabel(h, room, icons)
+	return branchLabel(h, room, icons, marks)
 }
