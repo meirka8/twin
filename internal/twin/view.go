@@ -147,7 +147,9 @@ func (m model) render() string {
 		parts = append(parts, m.keyBarView())
 	}
 	screen := lipgloss.JoinVertical(lipgloss.Left, parts...)
-	return lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(screen)
+	// In a window no row leaves with a mark that is not whole (bidi.go): the boxes of the
+	// panes are held to that one by one, and here the bars and the cut to the terminal.
+	return m.styles.bidi.whole(lipgloss.NewStyle().MaxWidth(m.width).MaxHeight(m.height).Render(screen))
 }
 
 // panesView renders the two panes side by side. The topmost modal with a pane view takes
@@ -162,7 +164,7 @@ func (m model) panesView() string {
 			lw, _ := m.leftPane.boxSize()
 			rw, _ := m.rightPane.boxSize()
 			if s := md.paneView(&m, lw+rw, height); s != "" {
-				return lipgloss.NewStyle().MaxWidth(lw + rw).MaxHeight(height).Render(s)
+				return m.styles.bidi.whole(lipgloss.NewStyle().MaxWidth(lw + rw).MaxHeight(height).Render(s))
 			}
 			continue
 		}
@@ -194,7 +196,9 @@ func (m model) panesView() string {
 			right = over
 		}
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	// Each box by itself: a row a box wrapped loses its marks there, and the rows of the
+	// box beside it keep theirs (bidiMarks.whole).
+	return lipgloss.JoinHorizontal(lipgloss.Top, m.styles.bidi.whole(left), m.styles.bidi.whole(right))
 }
 
 // A hinter is a modal whose status-bar line is only a hint of its keys: unlike a

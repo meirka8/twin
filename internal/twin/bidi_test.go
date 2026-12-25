@@ -232,6 +232,26 @@ func joinerModel(t *testing.T, odd string, width, height int) model {
 	return send(t, send(t, send(t, m, press(tea.KeyTab)), alt('t')), press(tea.KeyTab))
 }
 
+// splitScenes are the places a row with wrappedName goes into a box, of splitModel.
+func splitScenes() map[string]func(t *testing.T, m model) model {
+	return map[string]func(t *testing.T, m model) model{
+		"full":  func(_ *testing.T, m model) model { return m },
+		"brief": func(t *testing.T, m model) model { return send(t, m, alt('t')) },
+		"both panes brief": func(t *testing.T, m model) model {
+			return send(t, send(t, send(t, m, alt('t')), press(tea.KeyTab)), alt('t'))
+		},
+		"icons, tabs and a branch": func(t *testing.T, m model) model {
+			m = runAction(t, withIcons(t, m), "new_tab")
+			m.leftPane.git = &gitStatus{Head: wrappedName, Dirty: 3}
+			return send(t, m, press(tea.KeyDown))
+		},
+		"info":                   func(t *testing.T, m model) model { return send(t, send(t, m, press(tea.KeyDown)), ctrlL) },
+		"quick view of a file":   func(t *testing.T, m model) model { return send(t, send(t, m, press(tea.KeyDown)), ctrlQ) },
+		"quick view of a folder": func(t *testing.T, m model) model { return send(t, cursorTo(t, m, wrappedName), ctrlQ) },
+		"the viewer":             func(t *testing.T, m model) model { return send(t, send(t, m, press(tea.KeyDown)), press(tea.KeyF3)) },
+	}
+}
+
 // joinerScenes are the places a name is drawn, each with odd in it.
 func joinerScenes(odd string) map[string]func(t *testing.T, m model) model {
 	return map[string]func(t *testing.T, m model) model{
@@ -299,6 +319,38 @@ func TestBidiMarksAtClusterEdges(t *testing.T) {
 			return "  " + strings.Join(lines, "  │  ") + "  │ " + marks.name(he+c)
 		}},
 	}
+	// The lines of a document in the viewer's box and in quick view's (bidi_doc.go): a
+	// line read from the right with the blanks that fill its area, one as wide as its
+	// area, one read from the left, a diff's, a table's row, and the names of a tree.
+	fromRight, table := docLayout{reads: readText, bases: []lineBase{baseRTL}}, docLayout{reads: readMarkdown, bases: []lineBase{baseCells | 16<<baseShift}}
+	contexts = append(contexts, []struct {
+		name string
+		draw func(marks bidiMarks, c string) string
+	}{
+		{"a document's line from the right, in the viewer", func(marks bidiMarks, c string) string {
+			return "║  " + padRight(fromRight.line(marks, 0, c+he+c, nil, true, 9), 9) + "  ║"
+		}},
+		{"a document's line from the right, as wide as quick view", func(marks bidiMarks, c string) string {
+			line := c + he + " " + he + c
+			return "│ " + fromRight.line(marks, 0, line, nil, true, ansi.StringWidth(line)) + " │"
+		}},
+		{"a document's line from the left", func(marks bidiMarks, c string) string {
+			return "│ " + padRight(docLayout{reads: readText}.line(marks, 0, c+"x "+he+c, nil, true, 9), 9) + " │ " + docLayout{reads: readCode}.line(marks, 0, c+he, nil, true, 9)
+		}},
+		{"a diff's line", func(marks bidiMarks, c string) string {
+			d := docLayout{reads: readDiff}
+			return "║  " + d.line(marks, 0, "+"+c+he+c, nil, true, 9) + "  ║  " + d.line(marks, 0, "\x1b[31m-"+c+he+"\x1b[m", nil, true, 9) + "  ║"
+		}},
+		{"a table's row", func(marks bidiMarks, c string) string {
+			return "║  " + padRight(table.line(marks, 0, " "+c+he+c+" | "+he+c+" |"+c+he, nil, true, 30), 30) + "  ║"
+		}},
+		{"a name in a tree", func(marks bidiMarks, c string) string {
+			line := "├── " + c + he + c + "/"
+			link := "└── " + he + c + " → " + c + he + "/" + he + c
+			return marks.namesIn(line, line, []docName{nameAt(0, len("├── "), c+he+c, false)}) + " │ " +
+				marks.namesIn(link+"  ", link, []docName{nameAt(0, len("└── "), he+c, false), nameAt(0, len("└── "+he+c+" → "), c+he+"/"+he+c, true)})
+		}},
+	}...)
 	strip := strings.NewReplacer(sdsRTL, "", sdsLTR, "", sdsEnd, "")
 	// same says how marked is not plain with marks that change no cell: "" when it is.
 	same := func(with, without *cellgrid.Grid, plain, marked string, width int) string {
@@ -323,7 +375,8 @@ func TestBidiMarksAtClusterEdges(t *testing.T) {
 	short := func(marks bidiMarks, c string) string {
 		p := c + he + c
 		return marks.name(p) + " " + marks.name(p) + ":" + pathCut + marks.name(p) + "]@[" + marks.name(p) + "@5" +
-			marks.field(p) + "F6" + marks.path("/"+p+"/"+p) + " " + marks.name(c) + " " + marks.name(p)
+			marks.field(p) + "F6" + marks.path("/"+p+"/"+p) + " " + marks.name(c) + " ║ " +
+			padRight(fromRight.line(marks, 0, p, nil, true, 7), 7) + " ║ " + marks.name(p)
 	}
 	// And every place above, wrapping included, takes each character that is of one
 	// cluster with a letter beside it or takes no cell, as the width library has it: the
@@ -369,7 +422,7 @@ func TestBidiMarksAtClusterEdges(t *testing.T) {
 				}
 				c := string(r)
 				before := t.Failed()
-				if why := same(&with, &without, short(bidiOff, c), short(bidiOn, c), 80); why != "" {
+				if why := same(&with, &without, short(bidiOff, c), short(bidiOn, c), 96); why != "" {
 					t.Errorf("%U: %q %s %q", r, short(bidiOn, c), why, short(bidiOff, c))
 				}
 				if joins(c) {
@@ -1126,6 +1179,19 @@ func TestBidiLeavesTwinFM(t *testing.T) {
 			}
 		}
 	}
+	// The documents of the viewer and of quick view, with their toggles (bidi_doc_test.go).
+	for _, sc := range docScenes() {
+		scenes = append(scenes, scene{sc.name, sc.make})
+	}
+	// Names a box wraps its rows for (wrappedName), where a pane's rows, a panel's and the
+	// viewer's are drawn: no mark is left open on a row.
+	for _, width := range widths {
+		for name, make := range splitScenes() {
+			scenes = append(scenes, scene{fmt.Sprintf("names a box wraps a row for, %s, %d wide", name, width), func(t *testing.T) model {
+				return make(t, splitModel(t, width, 16))
+			}})
+		}
+	}
 	for _, v := range scenes {
 		t.Run(v.name, func(t *testing.T) {
 			m := v.make(t)
@@ -1141,7 +1207,8 @@ func TestBidiLeavesTwinFM(t *testing.T) {
 			}
 			w := inWindow(m)
 			marked := w.render()
-			if n := len(sdsMark.FindAllString(marked, -1)); n < 8 && v.name != "tiny" || n%2 != 0 {
+			wholeMarks(t, v.name, marked)
+			if n := len(sdsMark.FindAllString(marked, -1)); n < 8 && v.name != "tiny" && !strings.HasPrefix(v.name, "names a box wraps") || n%2 != 0 {
 				t.Errorf("the window's frame has %d marks", n)
 			}
 			if unmarked(marked) != fm {
@@ -1275,6 +1342,101 @@ func hitsOf(m *model) func(x, y int) cellHit {
 	}
 }
 
+// wholeMarks fails the test for a row of frame whose marks are not a start and its end, in
+// turn, with none open at the row's end: a field left open runs to the end of the screen's
+// row, over a box's border and the box beside it.
+func wholeMarks(t *testing.T, where, frame string) {
+	t.Helper()
+	for y, row := range strings.Split(frame, "\n") {
+		if !balanced(row) {
+			t.Fatalf("%s: the marks of row %d are not whole: %q", where, y, row)
+		}
+	}
+}
+
+// wrappedName is a name with spacing marks after blanks: a blank and its mark are one cell
+// to the widths Twin lays out by and two to a Lip Gloss box, which so takes a row with
+// the name in it for too wide, and wraps it.
+const wrappedName = "שלום \u093eעולם \u093eועוד \u093eשם"
+
+// splitModel is twin-fm's model on a folder of such names, the folder's own among them.
+func splitModel(t *testing.T, width, height int) model {
+	t.Helper()
+	dir := hebrewDir + "/" + wrappedName
+	files := map[string]string{dir + "/" + wrappedName + "/x \u093ey": "x", dir + "/a \u093eb/c": "x"}
+	for i := range 14 {
+		files[fmt.Sprintf("%s/%s %02d \u093eסוף.txt", dir, wrappedName, i)] = "text " + wrappedName
+	}
+	return goldenModel(t, width, height, newFixtureFS(files), dir, dir)
+}
+
+// The marks of a row are whole or gone (bidiMarks.whole): what a box made of a row it
+// wrapped is drawn without marks, and the other rows are left as they are.
+func TestBidiWholeRows(t *testing.T) {
+	r := func(s string) string { return sdsRTL + s + sdsEnd }
+	for _, tc := range []struct{ in, want string }{
+		{"", ""},
+		{"plain\nrows", "plain\nrows"},
+		{"│ " + r("שלום") + " │ " + sdsLTR + "a ב" + sdsEnd + " │", "│ " + r("שלום") + " │ " + sdsLTR + "a ב" + sdsEnd + " │"},
+		{"│ " + sdsRTL + "שלום │\n│ עולם" + sdsEnd + " │\n│ " + r("סוף") + " │", "│ שלום │\n│ עולם │\n│ " + r("סוף") + " │"}, // Wrapped by its box
+		{r("א") + " " + sdsRTL + "ב", "א ב"},  // Open at the row's end: the whole row, its good field too
+		{sdsEnd + " " + r("א"), " א"},         // An end with no start
+		{sdsRTL + sdsLTR + "א" + sdsEnd, "א"}, // A start inside a text
+		{r("א") + "\n", r("א") + "\n"},
+		{"\n" + sdsRTL + "א\n", "\nא\n"},
+		{"\x1b[1mא\x1b[m \x1b[38;2;1;2;3m" + r("ב") + "\x1b[m\x1b[", "\x1b[1mא\x1b[m \x1b[38;2;1;2;3m" + r("ב") + "\x1b[m\x1b["}, // SGR is no mark
+		{sdsRTL + "א\x1b[", "א\x1b["},
+		// Taking a mark out must not make one of the bytes around it.
+		{"2]2]\x1b\x1b[1]\x1b[1][2]│", "2]2]│"},
+		{"\x1b[2\x1b[0]]…", "…"},
+	} {
+		if got := bidiOn.whole(tc.in); got != tc.want {
+			t.Errorf("whole(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if got := bidiOff.whole(tc.in); got != tc.in {
+			t.Errorf("with the marks off, whole(%q) = %q", tc.in, got)
+		}
+		for _, row := range strings.Split(bidiOn.whole(tc.in), "\n") {
+			if !balanced(row) || marksWhole(row) != balanced(row) {
+				t.Errorf("whole(%q) leaves the row %q", tc.in, row)
+			}
+		}
+		for _, row := range strings.Split(tc.in, "\n") {
+			if marksWhole(row) != balanced(row) {
+				t.Errorf("marksWhole(%q) = %v", row, marksWhole(row))
+			}
+		}
+	}
+}
+
+// openMarkModal is a dialog whose line in the status bar leaves a mark open, as no dialog
+// of Twin's does: it stands for a draw site that is not a pane's box and gets a mark wrong.
+type openMarkModal struct{}
+
+func (openMarkModal) update(*model, tea.Msg) (modal, tea.Cmd) { return openMarkModal{}, nil }
+func (openMarkModal) paneView(*model, int, int) string        { return "" }
+func (openMarkModal) statusView(*model) string                { return sdsRTL + "שלום" }
+
+// render holds the whole frame to whole marks, the bars too, which panesView's calls for
+// the boxes do not reach: a bar's row with a mark left open is drawn without its marks,
+// and the rows of the panes keep theirs.
+func TestBidiWholeFrame(t *testing.T) {
+	m := inWindow(bidiModel(t, 100, 20))
+	if strings.Count(m.render(), sdsRTL) == 0 {
+		t.Fatal("the window's frame has no field to keep")
+	}
+	fields := strings.Count(m.render(), sdsRTL)
+	m.openModal(openMarkModal{})
+	raw := m.render()
+	if !strings.Contains(ansi.Strip(raw), "שלום") {
+		t.Fatalf("the dialog's line is not in the frame:\n%s", ansi.Strip(raw))
+	}
+	wholeMarks(t, "a status line with a mark left open", raw)
+	if got := strings.Count(raw, sdsRTL); got != fields {
+		t.Errorf("the frame has %d fields read from the right, and had %d before the dialog", got, fields)
+	}
+}
+
 // oneHit checks m, a window's model, at its size: every cell of every field, and every
 // cell that ToVisual moves, is to the mouse what the cell it came from is. It returns how
 // many fields the frame has and how many cells moved.
@@ -1282,6 +1444,7 @@ func oneHit(t *testing.T, name string, m model) (fields, moved int) {
 	t.Helper()
 	m.syncScreen()
 	raw := m.render()
+	wholeMarks(t, fmt.Sprintf("%s, %d×%d", name, m.width, m.height), raw)
 	g := cellgrid.Parse(raw, m.width, m.height)
 	if g.Skipped != 0 {
 		t.Fatalf("%s: the grid leaves %d things of the frame out", name, g.Skipped)
@@ -1369,82 +1532,84 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 		return runAction(t, m, "new_tab")
 	}
 	dialogs := []string{"the favorites", "the history", "the palette", "the user menu", "the viewer"}
-	scenes := []struct {
+	type scene struct {
 		name   string
 		height int
 		make   func(t *testing.T, m model) model
-	}{
-		{"full", 24, func(t *testing.T, m model) model { return m }},
-		{"icons", 24, func(t *testing.T, m model) model { return withIcons(t, m) }},
-		{"brief", 9, func(t *testing.T, m model) model {
+		step   int // Between the widths tried; 0 for the scene's kind's
+	}
+	scenes := []scene{
+		{name: "full", height: 24, make: func(t *testing.T, m model) model { return m }},
+		{name: "icons", height: 24, make: func(t *testing.T, m model) model { return withIcons(t, m) }},
+		{name: "brief", height: 9, make: func(t *testing.T, m model) model {
 			m = send(t, m, alt('t'))
 			return send(t, send(t, send(t, m, press(tea.KeyTab)), alt('t')), press(tea.KeyTab))
 		}},
-		{"brief, one pane", 8, func(t *testing.T, m model) model { return send(t, m, alt('t')) }},
-		{"tabs", 20, withTabs},
-		{"tabs and branches", 20, func(t *testing.T, m model) model {
+		{name: "brief, one pane", height: 8, make: func(t *testing.T, m model) model { return send(t, m, alt('t')) }},
+		{name: "tabs", height: 20, make: withTabs},
+		{name: "tabs and branches", height: 20, make: func(t *testing.T, m model) model {
 			m = withTabs(t, m)
 			m.leftPane.git = &gitStatus{Head: "ענף ראשי", Dirty: 3}
 			m.rightPane.git = &gitStatus{Head: "פיתוח 2", HasAB: true, Ahead: 2}
 			return m
 		}},
-		{"a branch", 20, func(t *testing.T, m model) model {
+		{name: "a branch", height: 20, make: func(t *testing.T, m model) model {
 			m.leftPane.git = &gitStatus{Head: "ענף ראשי", HasAB: true, Ahead: 1, Behind: 2, Dirty: 3}
 			m.rightPane.git = &gitStatus{Head: "פיתוח"}
 			return m
 		}},
-		{"folder branches", 20, func(t *testing.T, m model) model {
+		{name: "folder branches", height: 20, make: func(t *testing.T, m model) model {
 			m.leftPane.heads = map[string]folderHead{hebrewDir + "/" + nameFolder: {ref: "ענף-ארוך-מאוד-מאוד-מאוד-מאוד-מאוד-מאוד-מאוד-מאוד-מאוד"}}
 			m.rightPane.heads = map[string]folderHead{hebrewDir + "/" + nameFolder: {ref: "פיתוח 2"}}
 			m.leftPane.sizing.sizes = map[string]dirSize{hebrewDir + "/" + nameFolder: {bytes: 512 << 20, state: sizeDone}}
 			return send(t, withIcons(t, m), alt('t'))
 		}},
-		{"a filter and a search", 20, func(t *testing.T, m model) model {
+		{name: "a filter and a search", height: 20, make: func(t *testing.T, m model) model {
 			m = send(t, send(t, runAction(t, m, "filter"), key('ו')), press(tea.KeyEnter))
 			return send(t, send(t, m, key('ש')), key('ל'))
 		}},
-		{"a selection", 20, func(t *testing.T, m model) model {
+		{name: "a selection", height: 20, make: func(t *testing.T, m model) model {
 			return send(t, send(t, cursorTo(t, m, nameBracket), press(tea.KeyInsert)), press(tea.KeyInsert))
 		}},
-		{"the key bar: two Hebrew titles side by side", 12, func(t *testing.T, m model) model {
+		{name: "the key bar: two Hebrew titles side by side", height: 12, make: func(t *testing.T, m model) model {
 			return pluginTitles(t, m, map[string]string{"f11": long, "f12": other})
 		}},
-		{"the key bar: a Hebrew title among Latin ones", 12, func(t *testing.T, m model) model {
+		{name: "the key bar: a Hebrew title among Latin ones", height: 12, make: func(t *testing.T, m model) model {
 			return pluginTitles(t, m, map[string]string{"f5": long})
 		}},
-		{"the key bar: a short Hebrew title", 12, func(t *testing.T, m model) model {
+		{name: "the key bar: a short Hebrew title", height: 12, make: func(t *testing.T, m model) model {
 			return pluginTitles(t, m, map[string]string{"f5": "גיבוי", "f6": "ملف"})
 		}},
-		{"the key bar: right-to-left characters that are no letters", 12, func(t *testing.T, m model) model {
+		{name: "the key bar: right-to-left characters that are no letters", height: 12, make: func(t *testing.T, m model) model {
 			return pluginTitles(t, m, map[string]string{"f3": marks, "f4": "\u07c1\u07c2\u07c3\u07c4\u07c5\u07c6\u07c7\u07c8\u07c9\u07c1\u07c2\u07c3", "f11": "٣٤٥٦٧٨٩٠١٢٣٤٥٦٧٨٩", "f12": long})
 		}},
-		{"the key bar: every title Hebrew", 12, func(t *testing.T, m model) model {
+		{name: "the key bar: every title Hebrew", height: 12, make: func(t *testing.T, m model) model {
 			titles := map[string]string{}
 			for i := 1; i <= 12; i++ {
 				titles[fmt.Sprintf("f%d", i)] = long
 			}
 			return pluginTitles(t, m, titles)
 		}},
-		{"quick view", 20, func(t *testing.T, m model) model { return send(t, cursorTo(t, m, nameWords), ctrlQ) }},
-		{"info", 20, func(t *testing.T, m model) model { return send(t, cursorTo(t, m, nameLink), ctrlL) }},
-		{"the favorites", 20, func(t *testing.T, m model) model {
+		{name: "quick view", height: 20, make: func(t *testing.T, m model) model { return send(t, cursorTo(t, m, nameWords), ctrlQ) }},
+		{name: "info", height: 20, make: func(t *testing.T, m model) model { return send(t, cursorTo(t, m, nameLink), ctrlL) }},
+		{name: "the favorites", height: 20, make: func(t *testing.T, m model) model {
 			m.favorites = []string{hebrewDir, hebrewDir + "/" + nameFolder, "/home/user/other"}
 			return runAction(t, m, "favorites")
 		}},
-		{"the history", 20, func(t *testing.T, _ model) model { // Of local folders only
+		{name: "the history", height: 20, make: func(t *testing.T, _ model) model { // Of local folders only
 			m := send(t, cursorTo(t, localHebrew(t), nameFolder), press(tea.KeyEnter))
 			return runAction(t, send(t, cursorTo(t, m, "פנימית"), press(tea.KeyEnter)), "history")
 		}},
-		{"the palette", 20, func(t *testing.T, m model) model {
+		{name: "the palette", height: 20, make: func(t *testing.T, m model) model {
 			return send(t, pluginTitles(t, m, map[string]string{"f11": long, "f12": other}), press(tea.KeyF9))
 		}},
-		{"the user menu", 20, func(t *testing.T, _ model) model { // On local files only
+		{name: "the user menu", height: 20, make: func(t *testing.T, _ model) model { // On local files only
 			m := cursorTo(t, localHebrew(t), nameWords)
 			m.cfg.Menu = []menuEntry{{Title: long, Key: "a", Command: "true"}, {Title: other + " 2", Key: "b", Command: "true %f"}}
 			return send(t, m, menuKey)
 		}},
-		{"the viewer", 20, func(t *testing.T, m model) model { return send(t, cursorTo(t, m, nameWords), press(tea.KeyF3)) }},
-		{"names with no letter", 12, func(t *testing.T, _ model) model {
+		{name: "the viewer", height: 20, make: func(t *testing.T, m model) model { return send(t, cursorTo(t, m, nameWords), press(tea.KeyF3)) }},
+		{name: "names with no letter", height: 12, make: func(t *testing.T, _ model) model {
 			files := map[string]string{}
 			for _, n := range []string{strings.Repeat("\u05be", 60), strings.Repeat("\u061f", 60), strings.Repeat("\u07c1", 60), "\u05f3\u05f4 2024", "abc ؟", "٣٤ ٥٦"} {
 				files["/home/user/odd/"+n] = "text text text"
@@ -1454,12 +1619,12 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 		}},
 		// The borders and the status line: a deep Hebrew path, an archive's name before its
 		// path, what a search looked for after its folder, a link's target, and jobs.
-		{"a deep path", 12, func(t *testing.T, m model) model {
+		{name: "a deep path", height: 12, make: func(t *testing.T, m model) model {
 			m = send(t, cursorTo(t, m, nameFolder), press(tea.KeyEnter))
 			m.leftPane.git = &gitStatus{Head: "ענף ראשי", HasAB: true, Ahead: 1, Behind: 2, Dirty: 3}
 			return send(t, m, press(tea.KeyDown))
 		}},
-		{"an archive", 12, func(t *testing.T, _ model) model {
+		{name: "an archive", height: 12, make: func(t *testing.T, _ model) model {
 			top := realDir(t, t.TempDir())
 			mkdirs(t, top, "עברית")
 			dir := filepath.Join(top, "עברית")
@@ -1473,7 +1638,7 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 		}},
 		// With ASCII glyphs the tab strip ends in "-", which ends no run of unmarked text: a
 		// Hebrew tab label and an archive's Hebrew name after it are each a text all the same.
-		{"ASCII tabs before an archive's name", 12, func(t *testing.T, _ model) model {
+		{name: "ASCII tabs before an archive's name", height: 12, make: func(t *testing.T, _ model) model {
 			top := realDir(t, t.TempDir())
 			mkdirs(t, top, "עברית")
 			dir := filepath.Join(top, "עברית")
@@ -1487,12 +1652,12 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 			}
 			return m
 		}},
-		{"search results", 12, func(t *testing.T, _ model) model {
+		{name: "search results", height: 12, make: func(t *testing.T, _ model) model {
 			m := findFor(t, localHebrew(t), "*")
 			return send(t, m, press(tea.KeyDown))
 		}},
-		{"a link under the cursor", 12, func(t *testing.T, m model) model { return cursorTo(t, m, nameLink) }},
-		{"jobs", 14, func(t *testing.T, m model) model {
+		{name: "a link under the cursor", height: 12, make: func(t *testing.T, m model) model { return cursorTo(t, m, nameLink) }},
+		{name: "jobs", height: 14, make: func(t *testing.T, m model) model {
 			m.jobList = []jobInfo{
 				{id: 1, kind: jobCopy, dest: hebrewDir + "/גיבוי ישן", state: jobRunning, bytes: 5 << 20, totalBytes: 10 << 20, files: 3, totalFiles: 10, throughput: 1 << 20, startedAt: goldenNow().Add(-time.Minute)},
 				{id: 2, kind: jobSync, from: "/home/user/מקור", dest: "/mnt/יעד 2", state: jobRunning, startedAt: goldenNow()},
@@ -1505,7 +1670,7 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 		// Names that start or end with what joins the character beside them: a folder named
 		// with a spacing mark after the slash, the pane beside it in Brief mode (a header
 		// a cell too long moves every row of it away from where a click finds it).
-		{"a folder that starts with a spacing mark", 10, func(t *testing.T, _ model) model {
+		{name: "a folder that starts with a spacing mark", height: 10, make: func(t *testing.T, _ model) model {
 			return joinerModel(t, joiners[0], 80, 10)
 		}},
 		// (Two things here are twin-fm's own and no mark's, so the scenes keep off them:
@@ -1513,14 +1678,14 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 		// cells, so with two such folders in a path a click is a cell off; and the label of
 		// the tab shown is underlined, which Lip Gloss draws a blank apart from the rest, so
 		// a blank and a mark on it are two cells there and one in the header's layout.)
-		{"joining names in a tab, the branch and the status line", 10, func(t *testing.T, _ model) model {
+		{name: "joining names in a tab, the branch and the status line", height: 10, make: func(t *testing.T, _ model) model {
 			m := joinerScenes(joiners[0])["a tab that is not shown"](t, joinerModel(t, joiners[0], 80, 10))
 			return send(t, m, press(tea.KeyDown))
 		}},
-		{"a name that ends with a prepended mark, in info", 12, func(t *testing.T, _ model) model {
+		{name: "a name that ends with a prepended mark, in info", height: 12, make: func(t *testing.T, _ model) model {
 			return joinerScenes("שלום\u0d4e")["info"](t, joinerModel(t, "שלום\u0d4e", 80, 12))
 		}},
-		{"the trash", 12, func(t *testing.T, m model) model {
+		{name: "the trash", height: 12, make: func(t *testing.T, m model) model {
 			m.leftPane.source, m.leftPane.path = trashSource{}, trashRoot
 			when := goldenNow().Add(-400 * 24 * time.Hour)
 			m.leftPane.files = []file{
@@ -1532,21 +1697,41 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 			return m
 		}},
 	}
+	// The documents of the viewer and of quick view (bidi_doc_test.go) are one target
+	// each, and a click on a dialog is costly to try: a few of them go through the widths
+	// here, coarsely, and TestBidiDocFields runs this same check on every one of them at
+	// five sizes, and holds their fields to the text area.
+	for _, sc := range docScenes() {
+		step := 9
+		switch sc.name {
+		case "the viewer on " + docText:
+			step = 28
+		case "quick view of " + docText, "quick view of " + docMark, "quick view of " + docZip, "quick view of a diff":
+		default:
+			continue
+		}
+		scenes = append(scenes, scene{name: sc.name, height: 20, step: step, make: func(t *testing.T, _ model) model { return sc.make(t) }})
+	}
 	for _, sc := range scenes {
 		t.Run(sc.name, func(t *testing.T) {
 			m := inWindow(sc.make(t, bidiModel(t, 120, sc.height)))
 			fields, moved := 0, 0
 			step := 2
 			switch {
+			case sc.step > 0:
+				step = sc.step
 			case strings.HasPrefix(sc.name, "the key bar"):
 				step = 1
 			case slices.Contains(dialogs, sc.name):
 				step = 4
 			}
-			if (len(m.modals) > 0) != (step == 4) {
+			if sc.step == 0 && (len(m.modals) > 0) != (step == 4) {
 				t.Fatalf("the scene has %d dialogs open", len(m.modals))
 			}
-			if raceEnabled {
+			switch {
+			case raceEnabled && sc.step > 0:
+				step *= 3 // Few widths already: enough of them left for a field to be seen
+			case raceEnabled:
 				// The sweep is one goroutine's arithmetic and takes minutes under the race
 				// detector, which has nothing to find in it: there it tries every eighth of
 				// its widths. CI's gui job runs these tests without the detector, at all.

@@ -208,7 +208,9 @@ only `cmd/twin-fm/main.go` is elsewhere:
   never cached; a source that is not local needs `exactSource`) and a hit is checked with
   `stillListed` in the command. Results are `previewDoneMsg` (with `kept` when a previewer
   failed and text/binary stands in) and `previewPageMsg`; both name slot and `seq`, and a stale
-  one is dropped. `viewerLines` and `quickLines` word a document for each consumer. A rich
+  one is dropped. `viewerLines` and `quickLines` word a document for each consumer.
+  `previewDoc.reads` and `names` say how a window reads the lines and where their names are
+  (`bidi_doc.go`): no text, so a document stays the same bytes in both programs. A rich
   previewer (chroma, glamour) gives the file's text to `stripControls` first and its output
   to `sgrOnly`; the runner passes every line through `sgrLines` (`sgrOnly` plus a reset when an
   SGR is left open). Which file does what: `preview_text.go`, `preview_markdown.go`,
@@ -406,6 +408,15 @@ only `cmd/twin-fm/main.go` is elsewhere:
   `crumb(s, label, tail)` marks a breadcrumb: its folders, the `…` of one cut at its start
   outside and at its left, `label` bytes a name of their own (an archive's, a host's), `tail`
   bytes left as they are (what a search looked for), the spaces at its end outside.
+  `whole(s)` is what keeps a field from running over a box's border: a Lip Gloss box wraps a
+  row it measures wider than itself, and to it (as to `ansi.Truncate` and `ansi.Wrap`) an
+  ASCII character with a spacing mark on it, a blank most of all, is two cells where
+  `ansi.StringWidth` and the grid have one, so the start of a marked text can stay on one row
+  and its end go to the next. `whole` takes the marks out of every row that has them not
+  whole (`marksWhole`: a start, then its end, in turn, none open at the row's end);
+  `panesView` runs it on each box (a pane, the panel, a dialog's pane view) and `render` on
+  the frame, so no site has to foretell what its box will do (`TestBidiWholeRows`,
+  `TestBidiBoxWrapsARow`, and `wholeMarks` in every sweep of frames).
   `lines(lines)` mends what wrapping does to a marked text: every line gets its marks whole,
   and the pieces of a wrapped text the direction of the whole; at a line's ends the marks keep
   to the clusters as `marked` does (a line stands between an indent and padding), and no field
@@ -421,14 +432,52 @@ only `cmd/twin-fm/main.go` is elsewhere:
   and the folders of a job's line (`stripLabel`, each of a sync's two by itself). A border's
   span keeps its text unmarked for the widths, the fitting and the clicks (`span.text`); the
   marked form is `span.drawn`, which only `renderSpans` reads. Twin's own English is never
-  marked. Left to the grid's rule for unmarked text: the viewer's and quick view's content
-  (step 3), text fields and dialogs, and every message that holds a name in a sentence
-  (notices, errors, the log, a dialog's question, the jobs panel). A new place that
+  marked. The documents of the viewer and quick view are marked line by line where they are
+  drawn (`bidi_doc.go`). Left to the grid's rule for unmarked text: text fields and dialogs,
+  and every message that holds a name in a sentence (notices, errors, the log, a dialog's
+  question, the jobs panel). A new place that
   marks text must keep a marked text within one thing a click tells apart, and two such things
   that stand side by side with no box-drawing character, `/`, `|` or two blanks between them
   must each be a `field` (`TestBidiFieldsAreOneHit` sweeps the widths from 4 to 200 for that, every eighth of them under the race detector);
   a file's text can make no mark (`safeText`, `sgrOnly`; `TestBidiMarksCannotBeForged`,
   `TestHostileNamesRenderInert`).
+- `bidi_doc.go` — right-to-left text in the documents of the viewer and quick view, in a
+  window (the header comment has the rules). No mark is ever in a `previewDoc`: the cache is
+  not keyed by `[gui] bidi` and twin-fm draws the same document. The consumers mark the lines
+  they show when they draw them (`previewModal.marked` in `paneView`, `sidePanel.marked` in
+  `panelView`), each through `docLayout.line`. A document says how it reads in
+  `previewDoc.reads` (a `docReading`: `readText` paragraphs, `readCode`, `readDiff`,
+  `readDiffText`, `readMarkdown`, `readNames`, `readNothing`; `reading()` falls back on the
+  kind; the syntax previewer sets `readCode` at every stage, the Markdown one `readText` for
+  its source and `readMarkdown` once rendered, the diff previewer `readDiffText` unless the
+  file's extension is a syntax one) and where its names are in `previewDoc.names` (`docName`:
+  line, bytes from and to, `path`; from `treeName` / `treeAt`, the size rows, `archiveEntry.row`
+  and `innerFile.doc`; `capDoc` and `finish`, through `keptNames`, drop those of a line cut or
+  changed by `sgrLines`). `docLayout` (`previewModal.layout`, `sidePanel.layout`; made by
+  `layoutOf(doc, extra)`) holds both with `bases`, a `lineBase` per line shown, which `laidOut`
+  makes inside `wrapped(width, marks)`, for a window only (`laid`): twin-fm's wrapping is the
+  code it was. `textBases` gives every line a paragraph was wrapped into the paragraph's base
+  (`fromRight`: its first letter, by `lineDirection`, which skips SGR), by counting each
+  paragraph's lines off the one wrapping there is (`wrapCounts`: a paragraph's lines are those
+  that hold its bytes that are neither blanks nor of a style's sequences, `inked`; nothing is
+  wrapped a second time, but one paragraph where lines with no such byte could be its own or
+  the next one's; if the counts do not come out even, each line is read by itself;
+  `TestBidiWrapCounts`); `basePiece` is a line after its
+  paragraph's first. `markdownBases` reads Twin's own Markdown layout (`markdownStyle`) block
+  by block (`markdownBlock`: a paragraph, an item with the lines it was wrapped into, a quote,
+  a code block, a table: `baseCells` with the table's width, its rule `baseAsIs`). `line`
+  makes the field: `baseRTL` the line `filled` with the blanks up to the area's width, so it
+  is flush right (only where those blanks come to the width); `baseLTR` a field only if the
+  line holds a right-to-left character; `cellFields` a table's cells; a diff's first column
+  and the blanks past the area's width outside; a line whose text is wider than its area (a
+  document made for another width) is not marked. Names go through `namesIn`, only while the
+  line still starts with the document's bytes up to the name's end (`of` maps the lines of a
+  listing that was wrapped). Tests: `bidi_doc_test.go` (`docScenes`, used by
+  `TestBidiLeavesTwinFM` and `TestBidiFieldsAreOneHit` too; `TestBidiDocFields`,
+  `TestBidiDocsRead`, `TestBidiParagraphs`, `TestBidiDocLine`, `TestBidiMarkdownBases`,
+  `TestBidiDocNames`, `TestBidiDiffReading`) and the documents' places in
+  `TestBidiMarksAtClusterEdges`. A new previewer whose kind `reading()` does not know sets
+  `reads`, and one that writes names says where they are.
 - `icons.go` — Nerd Font icons: `iconOf(file)` looks up kind (`..`, broken link, link, directory
   and `dirIcons`), then whole name (`nameIcons`), the name before its first dot (`stemIcons`),
   the extension (`extIcons`), then the execute bit, then a plain file. `iconModes` are the values
@@ -1643,7 +1692,9 @@ Outside `internal/twin`:
   use. `TestHostileNamesRenderInert` must cover any new draw site.
 - In a window, text of a file that is to be read as one is marked through `styles.bidi`
   (`bidi.go`), after `safeText` and after it is cut to its cells, and never across two things a
-  click tells apart; twin-fm's frame must stay the same bytes (`TestBidiLeavesTwinFM`).
+  click tells apart; twin-fm's frame must stay the same bytes (`TestBidiLeavesTwinFM`). A row
+  with marks that goes into a Lip Gloss box may be wrapped by it: draw it through `panesView`
+  (or run `styles.bidi.whole` on the box), so that a row whose marks are not whole loses them.
 - A target set that was a selection never silently becomes the cursor entry. When a reload
   leaves no selected file as it was, `pane.selectionLost` is set and `checkSelection` makes
   copy, move and delete refuse; only moving the cursor to another entry, Insert or showing
@@ -2086,7 +2137,7 @@ terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Gree
 
 Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
 rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
-selection; right-to-left text in the viewer's and quick view's content, in text fields, in
+selection; right-to-left text in text fields, in
 dialogs and in messages that hold a name in a sentence (they are not marked by Twin yet, so
 `cellgrid`'s rule for unmarked text turns each Hebrew or Arabic word or phrase round where it
 stands, at a left-to-right base: a sentence's full stop is at its right, and a name reads

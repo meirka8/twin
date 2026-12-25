@@ -28,6 +28,9 @@ import (
 //     does not: it leaves a mark open over a line's end. So a text that is wrapped is
 //     either marked after it, or marked before it and its lines mended (lines), which
 //     gives every line of a wrapped text the direction of the whole.
+//   - A row keeps its marks only if they are whole on it (whole): a box that wraps a row
+//     of its own accord, because it measures the row wider than Twin laid it out, would
+//     leave a field open over its border. Such a row is drawn without marks.
 //   - Marks go on last, around text that is cut to its cells already, and around the
 //     text alone: an icon, a link's "@" and a wrong record's "!" stay outside, where they
 //     are in any script. A path is marked a folder at a time, the slashes outside.
@@ -45,12 +48,12 @@ import (
 //   - Marked: the names in a pane's rows with a folder's branch and the columns after
 //     them, the key bar's titles, a pane's header (its path, its branch, its tabs), the
 //     status line's name, owner and link target, the side panel's borders and the values
-//     of info, the viewer's title and the folders of a job's line. Twin's own English is
-//     never marked.
-//   - Text that is not marked yet (the viewer's and quick view's content, text fields,
-//     dialogs, and the messages that hold a name in a sentence: notices, errors, the log,
-//     a dialog's question) is reordered by cellgrid's rule for loose text, which keeps to
-//     the words of a phrase.
+//     of info, the viewer's title and the folders of a job's line; and the documents
+//     the viewer and quick view show, line by line, by what each is (bidi_doc.go). Twin's
+//     own English is never marked.
+//   - Text that is not marked yet (text fields, dialogs, and the messages that hold a
+//     name in a sentence: notices, errors, the log, a dialog's question) is reordered by
+//     cellgrid's rule for loose text, which keeps to the words of a phrase.
 //
 // Which characters are right-to-left is asked of the unicode package and a short list,
 // by blocks (rtlBlock, rtlWeak): Twin's own programs must not come to depend on a table of
@@ -128,18 +131,24 @@ func ltrLetter(r rune) bool {
 // direction looks through s for the characters that have a direction: rtl says it has one
 // read from the right, and first that no letter read from the left comes before it.
 func direction(s string) (rtl, first bool) {
-	found := false // A letter read from the left came first
+	rtl, first, _ = directionAfter(s, false)
+	return rtl, first
+}
+
+// directionAfter is direction for s, a part of a text that goes on: found says a letter
+// read from the left came before s, and after says one has by its end.
+func directionAfter(s string, found bool) (rtl, first, after bool) {
 	for _, r := range s {
 		switch {
 		case r < 0x0590:
 			found = found || ltrLetter(r)
 		case rtlStrong(r):
-			return true, !found
+			return true, !found, found
 		case !found && ltrLetter(r):
 			found = true
 		}
 	}
-	return false, false
+	return false, false, found
 }
 
 // marked is s between start and the end mark, the one place a text gets its marks. A mark
@@ -348,6 +357,96 @@ func (b bidiMarks) lines(lines []string) []string {
 		lines[i], open = line[:lead]+body+line[len(line)-trail:], next
 	}
 	return lines
+}
+
+// whole is s, rows of a frame as a box drew them, with every row whose marks are not
+// whole drawn without them: a start, then its end, in turn, and none open at the row's end.
+// A Lip Gloss box wraps a row it measures wider than itself, and it measures a blank or
+// another ASCII character with a spacing mark on it as two cells where the widths Twin
+// lays out by (ansi.StringWidth) count one: the start of a text then stays on one row and
+// its end goes to the next, and a field open at a row's end runs over the box's border
+// and whatever is drawn beside it. So what a box made of its rows is looked at, not
+// foretold: marks are kept only on a row that has them whole, and a row that has not is
+// left to the rule for unmarked text, which stops at a border. It is twin-fm's row either
+// way. panesView does this for each box, and render for the frame.
+func (b bidiMarks) whole(s string) string {
+	if !b {
+		return s
+	}
+	var out strings.Builder // Written only from the first row that is changed
+	changed := false
+	for start := 0; ; {
+		end := len(s)
+		if i := strings.IndexByte(s[start:], '\n'); i >= 0 {
+			end = start + i
+		}
+		row := s[start:end]
+		switch {
+		case !marksWhole(row):
+			if !changed {
+				out.Grow(len(s))
+				out.WriteString(s[:start])
+				changed = true
+			}
+			out.WriteString(withoutMarks(row))
+		case changed:
+			out.WriteString(row)
+		}
+		if end == len(s) {
+			break
+		}
+		if changed {
+			out.WriteByte('\n')
+		}
+		start = end + 1
+	}
+	if !changed {
+		return s
+	}
+	return out.String()
+}
+
+// unmark takes the marks out of a text, in one pass.
+var unmark = strings.NewReplacer(sdsRTL, "", sdsLTR, "", sdsEnd, "")
+
+// withoutMarks is row with no mark left in it. Taking a mark out can bring the bytes on its
+// two sides together into another one (a start cut short just before a mark), so it is
+// done until nothing changes; every pass that changes the row shortens it.
+func withoutMarks(row string) string {
+	for {
+		clean := unmark.Replace(row)
+		if clean == row {
+			return row
+		}
+		row = clean
+	}
+}
+
+// marksWhole reports whether the marks of row are a start and its end, in turn, with
+// none open at its end.
+func marksWhole(row string) bool {
+	open := false
+	for i := 0; ; i += 2 {
+		j := strings.Index(row[i:], sdsEnd[:2])
+		if j < 0 {
+			return !open
+		}
+		if i += j; i+3 >= len(row) || row[i+3] != ']' {
+			continue
+		}
+		switch row[i+2] {
+		case sdsLTR[2], sdsRTL[2]:
+			if open {
+				return false
+			}
+			open = true
+		case sdsEnd[2]:
+			if !open {
+				return false
+			}
+			open = false
+		}
+	}
 }
 
 // bidiOn reports whether the window is to put right-to-left text into its visual order:

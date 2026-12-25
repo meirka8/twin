@@ -33,7 +33,7 @@ func (m *model) panelLines(width int) []string {
 		return []string{"Nothing under the cursor"}
 	}
 	if pn.mode == panelQuick {
-		return pn.wrapped(width).lines // Wrapped already, unless the width changed since
+		return pn.wrapped(width, m.styles.bidi).lines // Wrapped already, unless the width changed since
 	}
 	fields := infoFields(pn.file, pn.info, m.activePane(), m.keyOf("folder_size"), m.env.asciiOnly)
 	labelWidth := 0
@@ -87,8 +87,14 @@ func (m model) panelView(width, height int) string {
 	if rows == 0 {
 		return top + "\n" + bottom
 	}
+	// In a window quick view's lines get the marks of their right-to-left text here, where
+	// they are drawn: the document is the same in both programs (bidi_doc.go).
+	shown := lines[start:end]
+	if marks := m.styles.bidi; marks {
+		shown = pn.wrapped(textWidth, marks).marked(marks, shown, start, textWidth)
+	}
 	var body strings.Builder
-	for _, l := range lines[start:end] {
+	for _, l := range shown {
 		body.WriteString(fitRow(padRight(" "+l, inner), inner) + "\n")
 	}
 	content := style.BorderTop(false).BorderBottom(false).Width(width).Height(rows).Render(strings.TrimSuffix(body.String(), "\n"))

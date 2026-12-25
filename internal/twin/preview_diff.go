@@ -57,6 +57,9 @@ func (diffPreviewer) preview(req previewRequest) (previewStage, error) {
 		return previewStage{}, err
 	}
 	doc := previewDoc{kind: diffKind, partial: cut}
+	if kindsByExt[strings.ToLower(filepath.Ext(req.file.Name))] != syntaxKind {
+		doc.reads = readDiffText // Of a text: its lines are paragraphs, as the file's are
+	}
 	if len(out) == 0 {
 		doc.lines = []string{"(no differences: git sees none now)"}
 	} else {

@@ -33,9 +33,14 @@ The versions before 1.0 are one per phase of the roadmap, so each entry is a sum
   right-to-left name shows its extension at the left (`א.exe` is drawn as `exe.א`). It looks the
   same in its pane, in the status line, in a pane's header (each folder of the path, the branch
   and the tab labels by themselves), in quick view's and info's borders, in info's values and
-  in the viewer's title. `[gui] bidi = false` turns it off. In the viewer's text, text fields,
-  dialogs and messages only each Hebrew or Arabic word is turned round where it stands, and
-  Arabic letters are not joined yet. `twin-fm` is unchanged: there the terminal lays the text
+  in the viewer's title. The viewer and quick view lay their documents out too: a Hebrew
+  paragraph of a text file is flush right with its full stop at its left, every line it is
+  wrapped into read from the right; source code, JSON and the diff of code read from the left
+  with the Hebrew ordered inside the line; rendered Markdown by its headings, paragraphs,
+  lists, quotes and table cells; the names of a folder's tree and of an archive's listing as
+  in a pane. `[gui] bidi = false` turns it off. In text fields, dialogs and messages only
+  each Hebrew or Arabic word is turned round where it stands, and Arabic letters are not
+  joined yet. `twin-fm` is unchanged: there the terminal lays the text
   out.
 
 ### Changed

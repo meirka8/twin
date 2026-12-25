@@ -292,6 +292,38 @@ The same goes for the lines around the panes, so a name looks the same wherever 
   is read the same way on each.
 - The viewer's title, and the folders in a job's line of the job strip.
 
+**Right-to-left text in the viewer and quick view.** What the viewer (F3) and quick view
+(Ctrl+Q) show is laid out by what it is:
+
+- A text file. Each line of the file is a paragraph, read from the side of its first letter. A
+  Hebrew or Arabic paragraph is flush right: its full stop is at its left end, a number or a
+  Latin word in it keeps its place in the sentence, brackets are mirrored, and when it is
+  wrapped, every line of it is read from the right, the one that starts with a Latin word
+  too. A paragraph that starts with a Latin letter stays flush left, with the Hebrew in it
+  ordered as one text. A line with no letter (`---`, an empty line) is as it was. With
+  wrapping off (`w`), a long line keeps its start, at the right, and is cut at the left. The
+  text of a PDF and the source of a Markdown file (`r`, or one that is not rendered) are read
+  the same way.
+- Source code and laid-out JSON. Every line reads from the left; a Hebrew comment or string
+  is ordered inside its line as an editor or a terminal that knows Hebrew orders it, by the
+  Unicode rules for a line read from the left. So two Hebrew texts on a line with nothing but
+  signs between them (a string and the comment after it, a key and its value) are read as
+  one: the second is drawn left of the first.
+- A git diff (`d`). The diff of source code reads from the left, as code. The diff of any other
+  file is of a text: each line is a paragraph as in the file, flush right when it is Hebrew.
+  Either way the column of `+` and `-` stays at the left, and the headers read from the left.
+- Rendered Markdown. A heading, a paragraph, a list's item and a quote are each read from the
+  side of their first letter, with their sign: a Hebrew heading has its `#` at the right, a
+  Hebrew list its `-` or its number at the right and its inner list indented from the right,
+  a Hebrew quote its bar at the right. A code block reads from the left. In a table every
+  cell is read by itself and stays in its column, a Hebrew one at the right of its column.
+- A folder's tree, its sizes and an archive's listing. Each name is read by itself, as in a
+  pane (a member of an archive folder by folder, and a link's target too); the tree's lines,
+  the columns and the bars stay where they are.
+- The hex view and pictures have nothing to lay out.
+
+`twin-fm` shows the same documents; there the terminal lays the text out.
+
 ### Closing the window
 
 The window's close button asks Twin to quit, as Quit does. While jobs run, Twin asks first, in
@@ -304,8 +336,8 @@ is saved, within 5 seconds.
 
 ### Limits of the window
 
-- Right-to-left text is laid out in the panes, the lines around them and the key bar (see
-  "Right-to-left names" above), not yet in the text the viewer and quick view show, in text
+- Right-to-left text is laid out in the panes, the lines around them, the key bar, the
+  viewer and quick view (see "Right-to-left names" above and what follows it), not yet in text
   fields (a prompt, the command line, the quick search, the filter), in dialogs, or in a
   message that names a file in a sentence (a notice, an error, the log, a dialog's question).
   There the line still runs from the left, and only each Hebrew or Arabic word or phrase in it
@@ -314,6 +346,26 @@ is saved, within 5 seconds.
   is drawn at its left, so a name in a message can look different than in its pane
   (`א 2024.pdf` is drawn `pdf.2024 א` in the pane and `2024 א.pdf` in a message). In a text
   field the arrow keys move through the text in the order it is stored.
+- In the viewer and quick view:
+  - A line of only signs and digits among Hebrew lines stays at the left, and a list item's
+    second paragraph in rendered Markdown is read from the left, as a code block is.
+  - In source code a Hebrew string and the Hebrew comment after it are drawn in each other's
+    place, as everywhere that follows the Unicode rules; a string or a comment is not yet a
+    text of its own. A Markdown file's source is read as text, line by line, so the rows of a
+    table in it are each turned round by themselves; rendered, the table is right.
+  - The marks that say which way a text runs (U+200E, U+200F, the embeddings and isolates) are
+    drawn as `?` in both programs and say nothing. `pdftotext` writes them around every
+    right-to-left line of a PDF, so such a line is full of `?`, and a Latin line on a
+    right-to-left page has its parts in the wrong order.
+  - A listing made for one width and shown at another (the viewer on a folder or an archive
+    after the window is resized) is wrapped, and a name that was wrapped is not laid out.
+    Rendered Markdown shown at a narrower width than it was made for has its lines that no
+    longer fit left as they are stored.
+- A line that turns out too wide for its box is not laid out, in a pane, quick view, info or
+  the viewer alike. A name or a line with a mark that takes a cell of its own after a blank
+  (some Indic vowel signs do) is measured a cell wider by the box than by Twin and wrapped,
+  in `twin-fm` too. The window then draws such a row as it is stored, with each Hebrew or
+  Arabic word turned round where it stands.
 - Arabic letters are not joined: each is drawn in the form it has by itself.
 - Files are dragged out of the window on Wayland only: on X11 the window cannot start a drag.
   Nothing can be dropped onto the window, on either. A drag offers a copy, never a move, and

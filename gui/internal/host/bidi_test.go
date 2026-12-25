@@ -1,6 +1,7 @@
 package host
 
 import (
+	"archive/zip"
 	"bytes"
 	"fmt"
 	"image"
@@ -293,14 +294,19 @@ func TestLiveHebrewNames(t *testing.T) {
 			l.press(t, "f3")
 		}},
 		{name: "the viewer", when: func(l *live) bool { return l.shows("?[2]שלום עולם?[0] abc ?[1]x") }, do: func(l *live) {
-			// The file's marks are text there too, and no row of the viewer has a field: the
-			// three that are left are the other pane's names.
+			// The file's marks are text there too, inside the one field Twin makes of the
+			// line: a paragraph read from the right, flush right in the viewer's text. The
+			// three other fields are the other pane's names.
 			y := rowOf(l, "?[2]שלום עולם?[0] abc")
-			if n := len(l.a.r.grid.Fields(y)); n != 0 || fieldCount(l) != 3 || l.a.r.skipped != 0 {
-				t.Errorf("the viewer's row has %d fields, the frame %d, and %d things are left out", n, fieldCount(l), l.a.r.skipped)
+			fields := slices.Clone(l.a.r.grid.Fields(y)) // The next call reuses what Fields returns
+			if len(fields) != 1 || !fields[0].RTL || fieldCount(l) != 4 || l.a.r.skipped != 0 {
+				t.Errorf("the viewer's row has the fields %v, the frame %d, and %d things are left out", fields, fieldCount(l), l.a.r.skipped)
 			}
-			if got := seen(l, y, 0, half(l)); !strings.Contains(got, "םלוע םולש") || !strings.Contains(got, "abc ?[1]x") {
+			if got := strings.TrimRight(seen(l, y, 0, half(l)), " ║"); !strings.HasSuffix(got, " abc ?[1]x [0]?םלוע םולש[2]?") {
 				t.Errorf("the viewer's row is drawn as %q", got)
+			}
+			if len(fields) == 1 && (seen(l, y, fields[0].X1-1, fields[0].X1) != "?" || seen(l, y, fields[0].X1, fields[0].X1+3) != "  ║" || seen(l, y, 0, fields[0].X0) != "║  ") {
+				t.Errorf("the line is not flush right in the field %v: %q", fields[0], seen(l, y, 0, half(l)))
 			}
 			l.press(t, "esc")
 		}},
@@ -345,8 +351,10 @@ func TestLiveBidiOff(t *testing.T) {
 // in below the working directory, the window's size in logical pixels, the keys pressed
 // once the listing is there, the entry the cursor is then put on by a click on its name
 // where the window draws it ("" leaves it on ".."), the keys pressed after that, the
-// text the screen must show, as it is read, before its picture is taken, and the config
-// file's text if the scene has one.
+// text the screen must show, as it is read, before its picture is taken; the keys
+// pressed once it shows that (a document's keys are taken only when the document is
+// there) and the text it must no longer show after them; and the config file's text if the
+// scene has one.
 type bidiScene struct {
 	name   string
 	files  []string
@@ -356,10 +364,96 @@ type bidiScene struct {
 	cursor string
 	then   []string
 	shows  string
+	more   []string
+	hides  string
 	config string                   // The config file's text
 	frame  func(text string) string // See liveHooks.frame
 	branch string                   // When set, the folder Twin starts in is a git repository on this branch
+	// change are files written once those of files are committed to that repository, so
+	// that git has a diff of them to show.
+	change []string
 }
+
+// write makes the files of a scene (see bidiScene): a folder for a name ending in "/", a
+// link for "name=>target", a zip of the members listed after "name=zip:", else a file
+// with the text after "=".
+func writeSceneFiles(t *testing.T, files []string) {
+	t.Helper()
+	for _, f := range files {
+		if link, target, ok := strings.Cut(f, "=>"); ok {
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		name, body, _ := strings.Cut(f, "=")
+		if dir, ok := strings.CutSuffix(name, "/"); ok {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if members, ok := strings.CutPrefix(body, "zip:"); ok {
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			for _, m := range strings.Split(members, ",") {
+				w, err := zw.Create(m)
+				if err == nil {
+					_, err = w.Write([]byte(strings.Repeat("x", 40+31*len(m))))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			body = buf.String()
+		}
+		if body == "" {
+			body = strings.Repeat("x", 100+97*len(name))
+		}
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The documents the scenes of the viewer and quick view show.
+const (
+	sceneText = "שלום עולם! זהו קובץ טקסט בעברית.\n" +
+		"שורה שנייה עם מספר 2024, מילה באנגלית (English) וסוגריים [מרובעים].\n" +
+		"\n" +
+		"פסקה ארוכה שנשברת לכמה שורות: כל חלק שלה נקרא מימין לשמאל, גם זה שמתחיל במילה word או במספר 42, והנקודה בסופה בצד שמאל.\n" +
+		"---\n" +
+		"A plain English line, with עברית in it.\n" +
+		"סוף הקובץ.\n"
+	sceneMixed = "Meeting notes: פגישת צוות, 24.12.2024\n" +
+		"The file דוח שנתי 2024.pdf is in /home/user/מסמכים/עבודה (see it).\n" +
+		"\n" +
+		"סיכום: decided to ship v2.1 on Monday; 3 items left.\n" +
+		"TODO: לבדוק את הקובץ report.docx ולשלוח.\n"
+	sceneCode = "package main\n\n" +
+		"// הערה בעברית, עם פסיק ומספר 42.\n" +
+		"func main() {\n" +
+		"\tname := \"שלום עולם\" // סוף השורה\n" +
+		"\tpath := \"/home/user/מסמכים/קובץ.txt\"\n" +
+		"\tprintln(name, path) /* הערה / עם לוכסן */\n" +
+		"\tm := map[string]int{\"אחת\": 1, \"שתיים\": 2}\n" +
+		"}\n"
+	sceneMarkdown = "# כותרת ראשית\n\n" +
+		"זוהי פסקה בעברית עם מילה English באמצע, מספר 2024 וסוגריים (כמו אלה). היא ארוכה מספיק כדי להתפרס על כמה שורות, כך שגם word בתחילת שורה נקראת מימין.\n\n" +
+		"A paragraph read from the left, with עברית inside.\n\n" +
+		"## רשימה\n\n" +
+		"- פריט ראשון\n- פריט שני עם English\n  - פריט מקונן\n- third item\n\n" +
+		"1. אחד\n2. שתיים\n\n" +
+		"> ציטוט בעברית, עם פסיק.\n\n" +
+		"| שם | ערך | Name |\n|----|-----|------|\n| אלף | 1 | one |\n| בית ארוך | 22 | two |\n\n" +
+		"```go\n// הערה בעברית\nfmt.Println(\"שלום עולם\") // סוף\n```\n"
+)
 
 // The names the scenes show.
 var (
@@ -381,9 +475,22 @@ func TestBidiScenes(t *testing.T) {
 	if out == "" {
 		t.Skip("set TWIN_GUI_SHOTS to a folder for the pictures")
 	}
-	text := "שלום עולם! זהו קובץ טקסט בעברית.\nשורה שנייה עם מספר 2024 ומילה באנגלית: hello.\n(סוגריים) ו-[מרובעים].\nplain English line.\n"
 	work := "מסמכים/עבודה"
 	project := []string{work + "/פרויקט חדש/מקורות/ראשי.go", work + "/פרויקט חדש/מקורות/עזר.go", work + "/פרויקט חדש/קרא אותי.md"}
+	docs := []string{work + "/טקסט.txt=" + sceneText, work + "/mixed.txt=" + sceneMixed, work + "/קוד.go=" + sceneCode, work + "/מסמך.md=" + sceneMarkdown,
+		work + "/ארכיון.zip=zip:תיקייה/קובץ ראשון.txt,תיקייה/report דוח.pdf,plain/readme.txt,דוח 2024.pdf",
+		work + "/תיקייה/קובץ ראשון.txt", work + "/תיקייה/notes.txt", work + "/תיקייה/תת/עמוק.txt", work + "/תיקייה/דוח 2024.pdf"}
+	// The viewer's rows as the grid's rule for unmarked text orders them, for the eye to
+	// compare: the marks of every row of its box (a double line) taken out.
+	loose := func(text string) string {
+		rows := strings.Split(text, "\n")
+		for i, r := range rows {
+			if at := strings.LastIndex(r, "║"); at >= 0 { // Up to the box's right side: the other pane's names stay
+				rows[i] = strings.NewReplacer(rtlMark, "", ltrMark, "", endMark, "").Replace(r[:at]) + r[at:]
+			}
+		}
+		return strings.Join(rows, "\n")
+	}
 	for _, sc := range []bidiScene{
 		{name: "1-full-cursor-on", files: hebrewNames, w: 1000, h: 330, cursor: "דוח שנתי 2024.pdf", shows: " דוח שנתי 2024.pdf | "},
 		{name: "1-full-cursor-off", files: hebrewNames, w: 1000, h: 330, shows: " .. | "},
@@ -416,38 +523,31 @@ func TestBidiScenes(t *testing.T) {
 		{name: "12-info", files: mixedNames, w: 1000, h: 400, cursor: "דוח 2024.pdf", then: []string{"ctrl+l"}, shows: "Name "},
 		{name: "7-header-status", files: []string{work + "/דוח שנתי 2024.pdf", work + "/שלום עולם.txt", work + "/notes.txt"}, start: work,
 			w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", shows: " דוח שנתי 2024.pdf | "},
-		{name: "7-unmarked-viewer", files: []string{work + "/טקסט.txt=" + text, work + "/notes.txt"}, start: work,
-			w: 1000, h: 250, cursor: "טקסט.txt", then: []string{"f3"}, shows: "plain English line."},
-		{name: "7-unmarked-quick-view", files: []string{work + "/טקסט.txt=" + text, work + "/notes.txt"}, start: work,
-			w: 1000, h: 250, cursor: "טקסט.txt", then: []string{"ctrl+q"}, shows: "plain English line."},
+		// Step 3: the documents of the viewer and of quick view. A Hebrew text, wrapped and
+		// cut at the edge; a text read from the left with Hebrew in it; source code, as it
+		// is marked and as the rule for unmarked text would order it; Markdown; a folder's
+		// tree; an archive's listing; a git diff.
+		{name: "13-viewer-text", files: docs, start: work, w: 1000, h: 330, cursor: "טקסט.txt", then: []string{"f3"}, shows: "A plain English line"},
+		{name: "13-viewer-text-no-wrap", files: docs, start: work, w: 1000, h: 330, cursor: "טקסט.txt", then: []string{"f3"}, shows: "סוף הקובץ.", more: []string{"w"}, hides: "בסופה בצד שמאל"}, // The end of a line that is cut
+		{name: "13-quick-view-text", files: docs, start: work, w: 1000, h: 330, cursor: "טקסט.txt", then: []string{"ctrl+q"}, shows: "A plain English line"},
+		{name: "13-quick-view-text-no-wrap", files: docs, start: work, w: 1000, h: 330, cursor: "טקסט.txt", then: []string{"ctrl+q"}, shows: "סוף הקובץ.", more: []string{"tab", "w"}, hides: "בסופה בצד שמאל"},
+		{name: "14-viewer-mixed", files: docs, start: work, w: 1000, h: 330, cursor: "mixed.txt", then: []string{"f3"}, shows: "TODO: "},
+		{name: "14-quick-view-mixed", files: docs, start: work, w: 1000, h: 330, cursor: "mixed.txt", then: []string{"ctrl+q"}, shows: "TODO: "},
+		{name: "15-viewer-code", files: docs, start: work, w: 1000, h: 330, cursor: "קוד.go", then: []string{"f3"}, shows: "println(name, path)"},
+		{name: "15-viewer-code-by-the-loose-rule", files: docs, start: work, w: 1000, h: 330, cursor: "קוד.go", then: []string{"f3"}, shows: "println(name, path)", frame: loose},
+		{name: "16-viewer-markdown", files: docs, start: work, w: 1000, h: 620, cursor: "מסמך.md", then: []string{"f3"}, shows: "| ציטוט בעברית"}, // As rendered: its source has ">"
+		{name: "16-quick-view-markdown", files: docs, start: work, w: 1000, h: 620, cursor: "מסמך.md", then: []string{"ctrl+q"}, shows: "| ציטוט בעברית"},
+		{name: "16-viewer-markdown-source", files: docs, start: work, w: 1000, h: 620, cursor: "מסמך.md", then: []string{"f3"}, shows: "ציטוט בעברית", more: []string{"r"}, hides: "| ציטוט בעברית"},
+		{name: "17-quick-view-folder", files: docs, start: work, w: 1000, h: 330, cursor: "תיקייה", then: []string{"ctrl+q"}, shows: "by entry:"},
+		{name: "17-viewer-archive", files: docs, start: work, w: 1000, h: 330, cursor: "ארכיון.zip", then: []string{"f3"}, shows: "readme.txt"},
+		{name: "18-viewer-diff", files: []string{"שיר.txt=שורה ראשונה.\nשורה ישנה, עם מספר 7.\nlast line\n", "notes.txt"}, branch: "main",
+			change: []string{"שיר.txt=שורה ראשונה.\nשורה חדשה (with English) ועוד.\nlast line\nועוד שורה בסוף\n"},
+			w:      1000, h: 330, cursor: "שיר.txt", then: []string{"f3"}, shows: "last line", more: []string{"d"}, hides: "║  שורה ישנה"},
 	} {
 		for _, scale := range []float32{1, 1.5} {
 			t.Run(fmt.Sprintf("%s-%gx", sc.name, scale), func(t *testing.T) {
 				isolate(t)
-				for _, f := range sc.files {
-					if link, target, ok := strings.Cut(f, "=>"); ok {
-						if err := os.Symlink(target, link); err != nil {
-							t.Fatal(err)
-						}
-						continue
-					}
-					name, body, _ := strings.Cut(f, "=")
-					if dir, ok := strings.CutSuffix(name, "/"); ok {
-						if err := os.MkdirAll(dir, 0o755); err != nil {
-							t.Fatal(err)
-						}
-						continue
-					}
-					if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if body == "" {
-						body = strings.Repeat("x", 100+97*len(name))
-					}
-					if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
-						t.Fatal(err)
-					}
-				}
+				writeSceneFiles(t, sc.files)
 				if sc.start != "" {
 					t.Chdir(sc.start)
 				}
@@ -455,6 +555,14 @@ func TestBidiScenes(t *testing.T) {
 					if out, err := exec.Command("git", "init", "-q", "-b", sc.branch).CombinedOutput(); err != nil {
 						t.Skipf("needs git for a repository on a branch: %v: %s", err, out)
 					}
+				}
+				if len(sc.change) > 0 {
+					for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=Scene", "-c", "user.email=scene@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "scene"}} {
+						if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+							t.Skipf("needs git for a diff: %v: %s", err, out)
+						}
+					}
+					writeSceneFiles(t, sc.change)
 				}
 				if sc.config != "" {
 					path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "twin", "config.toml")
@@ -509,7 +617,12 @@ func TestBidiScenes(t *testing.T) {
 							l.press(t, key)
 						}
 					}},
-					{name: "the scene", when: func(l *live) bool { return l.shows(sc.shows) }, do: func(l *live) {
+					{name: "what the scene shows", when: func(l *live) bool { return l.shows(sc.shows) }, do: func(l *live) {
+						for _, key := range sc.more {
+							l.press(t, key)
+						}
+					}},
+					{name: "the scene", when: func(l *live) bool { return l.shows(sc.shows) && (sc.hides == "" || !l.shows(sc.hides)) }, do: func(l *live) {
 						if picture == nil {
 							t.Fatal("no picture of the window was made")
 						}

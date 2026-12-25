@@ -231,6 +231,10 @@ type previewDoc struct {
 	sized   bool   // Made for the text area's size (a bySize previewer's); set by the runner
 	pager   previewPager
 	image   previewImage
+	// How a window reads the lines, where the kind does not say, and where the names in
+	// them are (bidi_doc.go). Neither is text: the lines are the same in both programs.
+	reads docReading
+	names []docName // By line
 }
 
 // text is the document's lines joined.
@@ -604,7 +608,9 @@ func (r *previewRunner) finish(slot previewSlot, seq int, pr produced) previewDo
 	req := pr.req
 	msg := previewDoneMsg{slot: slot, seq: seq, file: req.file, err: pr.err, kept: pr.kept}
 	msg.doc = capDoc(pr.stage.doc)
-	msg.doc.lines = sgrLines(msg.doc.lines)
+	made := msg.doc.lines
+	msg.doc.lines = sgrLines(made)
+	msg.doc.names = keptNames(msg.doc.names, made, msg.doc.lines)
 	msg.doc.sized = pr.p != nil && pr.p.traits().bySize
 	if pr.err != nil || pr.stage.next == nil {
 		if t := pr.p; pr.err == nil && t != nil && !t.traits().noCache && !pr.stage.transient && req.check.fresh() && req.ctx.Err() == nil {
@@ -642,6 +648,12 @@ func capDoc(d previewDoc) previewDoc {
 		if total += len(l) + 1; total > previewDocMax {
 			d.lines = append(d.lines[:i:i], "--- Preview cut at "+formatBytes(int64(previewDocMax))+" ---")
 			d.partial = true
+			for j, n := range d.names {
+				if int(n.line) >= i { // The lines they were of are gone
+					d.names = d.names[:j:j]
+					break
+				}
+			}
 			return d
 		}
 	}
@@ -857,7 +869,7 @@ func cacheKey(req previewRequest, width, height int) previewCacheKey {
 
 // docCost is about how many bytes d holds.
 func docCost(d previewDoc) int64 {
-	cost := int64(64 + len(d.note))
+	cost := int64(64 + len(d.note) + 16*len(d.names))
 	for _, l := range d.lines {
 		cost += int64(len(l)) + 16
 	}

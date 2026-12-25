@@ -83,8 +83,9 @@ func assertInert(t *testing.T, where, screen string) {
 // assertInertInWindow is assertInert for the frame of a window (a Session's) of m, which
 // also holds the marks of right-to-left text (bidi.go). They are Twin's own: a start and
 // its end on one line, around text that has a right-to-left character (but in the key
-// bar, whose every title is a text), and without them the frame is twin-fm's of the same
-// model, byte for byte, which is inert. So no name, path or text of a file makes a mark,
+// bar, whose every title is a text, and for a line of a paragraph read from the right,
+// which is a field read from the right whatever that line holds), and without them the
+// frame is twin-fm's of the same model, byte for byte, which is inert. So no name, path or text of a file makes a mark,
 // in any place that draws one. It returns the fields of the frame, row by row.
 func assertInertInWindow(t *testing.T, where string, m model) [][]cellgrid.Field {
 	t.Helper()
@@ -121,7 +122,7 @@ func assertInertInWindow(t *testing.T, where string, m model) [][]cellgrid.Field
 		fields[y] = slices.Clone(g.Fields(y))
 		for _, f := range fields[y] {
 			text := cellsText(g.Row(y)[f.X0:f.X1])
-			if rtl, _ := direction(text); !rtl && y != keys {
+			if rtl, _ := direction(text); !rtl && y != keys && !f.RTL {
 				t.Errorf("%s: row %d has the field %v around %q, which has no right-to-left character", where, y, f, text)
 			}
 		}
@@ -462,9 +463,16 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	// modes, with icons, on the cursor, and as the paths of search results.
 	hebrew := filepath.Join(base, "עברית")
 	mkdirs(t, base, "עברית")
+	// Their text has marks of its own, whole and cut short, in the 7-bit and the 8-bit
+	// form, the controls that turn text round, and Hebrew, which Twin marks.
+	const rtlText = "\x1b[2]שלום\x1b[0]\u202e text\n" +
+		"עברית \x1b[2] ועוד, בלי סוף\n" +
+		"\u009b2]שורה\u009b0] ועוד \u009b1]\n" +
+		"latin \x1b[1]אבג\x1b[0 פתוח \x1b[\n" +
+		"\u2067ימין\u2069 \u200fועוד\u200e (א) 12.\n"
 	rtlNames := []string{"שלום\x1b[2]x\x1b[0].txt", "\x1b[0]א\u202eב\x1b[1].txt", "א\x1b]0;pwned\x07\x1b[2J.txt", "bad\xff\xfeש.txt", "c1\u009b2]ש\u009b0].txt", "tab\tש\nnewline.txt", "ש\u200f\u2067\u2069.txt"}
 	for _, name := range rtlNames {
-		if err := os.WriteFile(filepath.Join(hebrew, name), []byte("\x1b[2]שלום\x1b[0]\u202e text"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(hebrew, name), []byte(rtlText), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -500,10 +508,28 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	for _, name := range rtlNames {
 		on := cursorTo(t, rtl, name)
 		window("the cursor on "+name, on, len(rtlNames))
-		// The file's text has marks of its own, and Hebrew: the panel and the viewer, which
-		// mark nothing yet, show them as text, and the names beside the panel stay marked.
-		window("quick view of "+name, send(t, on, ctrlQ), len(rtlNames))
-		window("viewer on "+name, send(t, on, press(tea.KeyF3)), 0)
+		// The file's text has marks of its own, and Hebrew: the panel and the viewer show
+		// them as text, inside the marks Twin puts around each of its lines (bidi_doc.go),
+		// and the names beside the panel stay marked.
+		quick := send(t, on, ctrlQ)
+		window("quick view of "+name, quick, len(rtlNames))
+		viewer := send(t, on, press(tea.KeyF3))
+		window("viewer on "+name, viewer, strings.Count(rtlText, "\n"))
+		for where, m := range map[string]model{"quick view": quick, "the viewer": viewer, "the viewer, lines cut": send(t, viewer, key('w')), "the viewer, in hex": send(t, viewer, key('h'))} {
+			w := inWindow(m)
+			frame := w.render()
+			lines := 0
+			for _, row := range strings.Split(frame, "\n") {
+				for _, part := range []string{"שלום?[0]? text", "ועוד, בלי סוף", "?2]שורה?0] ועוד ?1]", "?[1]אבג?[0 פתוח ?[", "?ימין? ?ועוד? (א) 12."} {
+					if at := strings.Index(row, part); at >= 0 && strings.Contains(row[at:], sdsEnd) && sdsMark.MatchString(row[:at]) {
+						lines++
+					}
+				}
+			}
+			if want := strings.Count(rtlText, "\n"); lines != want && where != "the viewer, in hex" || where == "the viewer, in hex" && lines != 0 {
+				t.Errorf("%s of %s: %d of its lines are inside a mark, want %d:\n%q", where, name, lines, want, frame)
+			}
+		}
 		window("info of "+name, send(t, on, ctrlL), len(rtlNames))
 	}
 	results := send(t, findFor(t, newTestModel(t, base, dst), ""), tea.WindowSizeMsg{Width: 240, Height: 80})

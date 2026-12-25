@@ -103,7 +103,7 @@ func (archivePreviewer) preview(req previewRequest) (previewStage, error) {
 		if err := guardArchive(func() error { return readZip(req, &l) }, func(p error) { l.stop = p }); err != nil {
 			return previewStage{}, err
 		}
-		return previewStage{doc: previewDoc{kind: archiveKind, lines: l.lines(req.styles, g, req.width)}}, nil
+		return previewStage{doc: l.doc(req.styles, g, req.width)}, nil
 	case sevenZipArchive:
 		return sevenZipStages(req, g), nil
 	case tarArchive:
@@ -119,7 +119,7 @@ func (archivePreviewer) preview(req previewRequest) (previewStage, error) {
 		if in.tar {
 			return tarStages(req, comp, g), nil
 		}
-		return previewStage{doc: previewDoc{kind: archiveKind, lines: in.lines(req.file, comp)}}, nil
+		return previewStage{doc: in.doc(req.file, comp)}, nil
 	}
 	return previewStage{}, errNotArchive
 }
@@ -135,7 +135,7 @@ func tarStages(req previewRequest, comp compression, g treeGlyphs) previewStage 
 		if err := guardArchive(func() error { return readTar(req, comp, &l) }, func(p error) { l.stop = p }); err != nil {
 			return previewStage{}, err
 		}
-		return previewStage{doc: previewDoc{kind: archiveKind, lines: l.lines(req.styles, g, req.width)}}, nil
+		return previewStage{doc: l.doc(req.styles, g, req.width)}, nil
 	}
 	return previewStage{doc: first, next: next}
 }
@@ -167,7 +167,7 @@ func sevenZipStages(req previewRequest, g treeGlyphs) previewStage {
 		if err != nil {
 			return previewStage{}, err
 		}
-		return previewStage{doc: previewDoc{kind: archiveKind, lines: l.lines(req.styles, g, req.width)}, transient: passing}, nil
+		return previewStage{doc: l.doc(req.styles, g, req.width), transient: passing}, nil
 	}
 	return previewStage{doc: first, next: next}
 }
@@ -399,6 +399,18 @@ func unsafeArchivePath(name string) bool {
 
 // lines draws the listing: what it is, the totals, the notes, then the entries.
 func (l archiveListing) lines(st *styles, g treeGlyphs, width int) []string {
+	lines, _ := l.listed(st, g, width)
+	return lines
+}
+
+// doc is the document of the listing: its lines, and where the members' names are in them.
+func (l archiveListing) doc(st *styles, g treeGlyphs, width int) previewDoc {
+	lines, names := l.listed(st, g, width)
+	return previewDoc{kind: archiveKind, lines: lines, names: names}
+}
+
+// listed are the lines of the listing and where the names stand in them (bidi_doc.go).
+func (l archiveListing) listed(st *styles, g treeGlyphs, width int) (out []string, names []docName) {
 	note := func(s string) string {
 		s = safeText(s)
 		if st != nil {
@@ -406,9 +418,9 @@ func (l archiveListing) lines(st *styles, g treeGlyphs, width int) []string {
 		}
 		return s
 	}
-	out := []string{l.format + " archive, " + formatBytes(l.size)}
+	out = []string{l.format + " archive, " + formatBytes(l.size)}
 	if l.unlisted != "" {
-		return append(out, note(l.unlisted))
+		return append(out, note(l.unlisted)), nil
 	}
 	complete := l.stop == nil && (l.declared < 0 || l.seen >= l.declared)
 	if l.seen > 0 || l.stop == nil {
@@ -443,7 +455,7 @@ func (l archiveListing) lines(st *styles, g treeGlyphs, width int) []string {
 		out = append(out, note(nEntries(l.unsafe)+" with an unsafe path (absolute or ..)"))
 	}
 	if len(l.entries) == 0 {
-		return out
+		return out, nil
 	}
 	out = append(out, "")
 	cols := archiveColumnsFor(width)
@@ -452,10 +464,11 @@ func (l archiveListing) lines(st *styles, g treeGlyphs, width int) []string {
 		drawn += len(line) + 1
 	}
 	for _, e := range l.entries {
-		row := e.row(st, cols, width)
+		row, at := e.row(st, cols, width)
 		if drawn += len(row) + 1; drawn > archiveDocMax {
 			break
 		}
+		names = append(names, shiftNames(at, len(out))...)
 		out = append(out, row)
 		shown++
 	}
@@ -474,7 +487,7 @@ func (l archiveListing) lines(st *styles, g treeGlyphs, width int) []string {
 	case total < 0:
 		out = append(out, g.ellipsis+" more")
 	}
-	return out
+	return out, names
 }
 
 // archiveColumns are the columns a row has besides the size and the name.
@@ -504,7 +517,9 @@ func clipDraw(s string) string {
 
 // row draws an entry, as ls -l does: its mode, size, time and name; the columns cols has.
 // With a width, the name gives way (in its middle) to the marks, and the row is cut to it.
-func (e archiveEntry) row(st *styles, cols archiveColumns, width int) string {
+// names are where the member's name and its link's target stand in the row, as paths, or
+// the two as one when they were cut to fit.
+func (e archiveEntry) row(st *styles, cols archiveColumns, width int) (_ string, names []docName) {
 	paint := func(s lipgloss.Style, text string) string {
 		if st == nil || text == "" {
 			return text
@@ -525,11 +540,16 @@ func (e archiveEntry) row(st *styles, cols archiveColumns, width int) string {
 		when = t.Format("2006-01-02 15:04")
 	}
 	name := safeText(clipDraw(e.name))
+	own, target := len(name), 0 // The bytes of the name itself, and where the link's target starts
 	switch {
 	case e.hard:
-		name += " link to " + safeText(clipDraw(e.link))
+		name += " link to "
+		target = len(name)
+		name += safeText(clipDraw(e.link))
 	case e.link != "":
-		name += " -> " + safeText(clipDraw(e.link))
+		name += " -> "
+		target = len(name)
+		name += safeText(clipDraw(e.link))
 	}
 	var marks []string
 	if e.encrypted {
@@ -553,9 +573,11 @@ func (e archiveEntry) row(st *styles, cols archiveColumns, width int) string {
 		}
 		if ansi.StringWidth(name) > room {
 			name = truncateMiddle(name, max(room, 1))
+			own, target = len(name), 0 // Cut: what is left is one text
 		}
 	}
 	f := file{IsDir: e.mode.IsDir(), IsSymlink: e.mode&fs.ModeSymlink != 0, Mode: e.mode}
+	at := -1 // Where the name starts in the line
 	var line strings.Builder
 	if st == nil {
 		if cols.perms {
@@ -565,6 +587,7 @@ func (e archiveEntry) row(st *styles, cols archiveColumns, width int) string {
 		if cols.time {
 			line.WriteString(when + "  ")
 		}
+		at = line.Len()
 		line.WriteString(name)
 	} else {
 		if cols.perms {
@@ -580,7 +603,11 @@ func (e archiveEntry) row(st *styles, cols archiveColumns, width int) string {
 		if cols.time {
 			line.WriteString(paint(st.dim, when) + "  ")
 		}
-		line.WriteString(paint(st.names[kindOf(f)], name))
+		painted := paint(st.names[kindOf(f)], name)
+		if start := styledAt(painted, name); start >= 0 {
+			at = line.Len() + start
+		}
+		line.WriteString(painted)
 	}
 	if len(marks) > 0 {
 		line.WriteString(" ")
@@ -590,11 +617,19 @@ func (e archiveEntry) row(st *styles, cols archiveColumns, width int) string {
 			line.WriteString(paint(st.secondary, strings.Join(marks, " ")))
 		}
 	}
-	out := strings.TrimRight(line.String(), " ")
+	whole := line.String()
+	out := strings.TrimRight(whole, " ")
 	if width > 0 && ansi.StringWidth(out) > width {
 		out = ansi.Truncate(out, width, "")
 	}
-	return out
+	if at >= 0 {
+		names = append(names, nameAt(0, at, name[:own], true))
+		if target > 0 {
+			names = append(names, nameAt(0, at+target, name[target:], true))
+		}
+		names = keptNames(names, []string{whole}, []string{out}) // Not one the row's cut took
+	}
+	return out, names
 }
 
 // readZip lists the zip req.file by its central directory (see the rules at the top).
@@ -752,8 +787,10 @@ func probeStream(req previewRequest, comp compression, in *innerFile) error {
 	return nil
 }
 
-// lines draws what is known of the file inside f, compressed as comp says.
-func (in innerFile) lines(f file, comp compression) []string {
+// doc is the document of the file inside f, compressed as comp says: what is known of it,
+// in lines, and where its name is in them.
+func (in innerFile) doc(f file, comp compression) previewDoc {
+	var names []docName
 	out := []string{compressionNames[comp] + "-compressed file, " + formatBytes(f.Size)}
 	name := in.name
 	if name == "" {
@@ -764,7 +801,9 @@ func (in innerFile) lines(f file, comp compression) []string {
 		}
 	}
 	if name != "" {
-		out = append(out, safeText("Inside: "+name))
+		const inside = "Inside: "
+		names = append(names, nameAt(len(out), len(inside), safeText(name), false))
+		out = append(out, inside+safeText(name))
 	} else {
 		out = append(out, "Inside: one file")
 	}
@@ -785,5 +824,5 @@ func (in innerFile) lines(f file, comp compression) []string {
 			out = append(out, safeText("It is damaged: "+oneLine(in.damage)))
 		}
 	}
-	return out
+	return previewDoc{kind: archiveKind, lines: out, names: names}
 }

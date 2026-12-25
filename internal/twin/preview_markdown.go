@@ -93,6 +93,7 @@ func (markdownPreviewer) preview(req previewRequest) (previewStage, error) {
 		text = headLines(text, highlightLimit)
 	}
 	doc := plainDoc(text, more)
+	doc.reads = readText // Its source is prose, highlighted or not: paragraphs
 	s := string(text)
 	switch {
 	case req.opts.raw:
@@ -125,7 +126,7 @@ func (markdownPreviewer) preview(req previewRequest) (previewStage, error) {
 		case ctx.Err() != nil:
 			return previewStage{}, ctx.Err()
 		case err == nil:
-			doc.kind, doc.lines = markdownKind, lines
+			doc.kind, doc.lines, doc.reads = markdownKind, lines, readMarkdown
 			return previewStage{doc: doc}, nil
 		case errors.Is(err, errOutOfTime):
 			return sourceNow(ctx, req, doc, s, "Not rendered: too slow", true)

@@ -104,6 +104,10 @@ type sidePanel struct {
 	// again; see wrapped.
 	lines     []string
 	wrapWidth int
+	// layout is how a window reads quick view's lines (bidi_doc.go), and content the
+	// document's own lines, kept only where the layout points into them (its names).
+	layout  docLayout
+	content []string
 }
 
 // panelOn reports whether the inactive side shows the panel.
@@ -158,7 +162,7 @@ func (m *model) syncPanel() tea.Cmd {
 	if pn.mode == panelOff {
 		return nil
 	}
-	*pn = pn.wrapped(m.panelTextWidth())
+	*pn = pn.wrapped(m.panelTextWidth(), m.styles.bidi)
 	// A new size or a new text may leave the scroll past the end.
 	pn.scrollY = max(min(pn.scrollY, len(m.panelLines(pn.wrapWidth))-m.inactivePane().height), 0)
 	want := m.panelWant()
@@ -190,10 +194,11 @@ func (m *model) panelTextWidth() int {
 }
 
 // wrapped returns pn with quick view's text wrapped to width, wrapping it only if it is not
-// already (see previewModal.wrapped).
-func (pn sidePanel) wrapped(width int) sidePanel {
+// already (see previewModal.wrapped), and for a window (marks) with the bases of its lines.
+func (pn sidePanel) wrapped(width int, marks bidiMarks) sidePanel {
 	switch {
-	case pn.lines != nil && pn.wrapWidth == width:
+	case pn.lines != nil && pn.wrapWidth == width && pn.layout.laid == marks:
+		return pn
 	case pn.noWrap:
 		pn.lines, pn.wrapWidth = strings.Split(pn.quick, "\n"), width
 		for i, l := range pn.lines {
@@ -202,7 +207,26 @@ func (pn sidePanel) wrapped(width int) sidePanel {
 	default:
 		pn.lines, pn.wrapWidth = calculateWrappedLines(pn.quick, width), width
 	}
+	content := pn.content
+	if r := pn.layout.reads; bool(marks) && (r == readText || r == readDiffText) { // The paragraphs the lines are of
+		content = strings.Split(pn.quick, "\n")
+	}
+	pn.layout = pn.layout.laidOut(marks, content, pn.lines, width, !pn.noWrap)
 	return pn
+}
+
+// marked are lines, quick view's lines from number start as the panel draws them width
+// cells wide, with the marks of their right-to-left text for a window: a new slice, or
+// lines itself where there are none to make.
+func (pn sidePanel) marked(marks bidiMarks, lines []string, start, width int) []string {
+	if !bool(marks) || pn.mode != panelQuick || !pn.key.ok || pn.layout.reads <= readNothing {
+		return lines
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = pn.layout.line(marks, start+i, l, pn.content, len(pn.lines) == len(pn.content), width)
+	}
+	return out
 }
 
 // panelDueMsg is the end of the delay of request seq: if the cursor is still where it was,
@@ -271,8 +295,9 @@ func (m *model) folderOptions(p *pane, req previewRequest) previewRequest {
 // showQuick shows doc, quick view's document of f, the entry the panel wants (quickLines),
 // with its picture drawn in the panel's text area under the lines (imageLines).
 func (m *model) showQuick(f file, doc previewDoc) {
-	lines, placed := m.pictureLines(quickLines(doc, f), doc.image, m.panel.placed, m.panelTextWidth(), m.inactivePane().height)
-	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(lines, "\n")})
+	shown := quickLines(doc, f)
+	lines, placed := m.pictureLines(shown, doc.image, m.panel.placed, m.panelTextWidth(), m.inactivePane().height)
+	m.showRead(panelReadMsg{key: m.panel.want, file: f, quick: strings.Join(lines, "\n"), layout: layoutOf(doc, len(shown)-len(doc.lines))})
 	m.panel.sized, m.panel.placed, m.panel.kind = doc.sized, placed, doc.kind
 }
 
@@ -308,6 +333,8 @@ type panelReadMsg struct {
 	file  file
 	quick string // Quick view: the text, safe to draw
 	info  entryInfo
+	// layout is how a window reads the text, a document's (docLayout); none for a note.
+	layout docLayout
 }
 
 // apply shows what was read, if it is still what the panel asked for last, for what the
@@ -330,7 +357,11 @@ func (m *model) showRead(msg panelReadMsg) {
 	}
 	pn.key, pn.file, pn.quick, pn.info, pn.lines, pn.sized = msg.key, msg.file, msg.quick, msg.info, nil, false
 	pn.placed, pn.kind = nil, ""
-	*pn = pn.wrapped(m.panelTextWidth())
+	pn.layout, pn.content = msg.layout, nil
+	if len(msg.layout.names) > 0 {
+		pn.content = strings.Split(msg.quick, "\n")
+	}
+	*pn = pn.wrapped(m.panelTextWidth(), m.styles.bidi)
 }
 
 // panelReadCmd reads what the panel shows of f for request seq when quick view does not

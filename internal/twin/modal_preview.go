@@ -48,6 +48,9 @@ type previewModal struct {
 	pages  map[int][]string
 	asking int
 	diff   gitDiffSpec // The git diff shown in place of the file (d; preview_diff.go); none for the file
+	// layout is how a window reads the lines (bidi_doc.go): the document's reading and
+	// names, and the bases of lines, made with them by wrapped.
+	layout docLayout
 }
 
 // viewerKey is a key of the viewer (F3) and of quick view while it has the keyboard: local
@@ -110,11 +113,14 @@ const pageLines = 512
 
 // wrapped returns p with its content wrapped to width (cut, when fixedWidth or noWrap), only
 // if it is not already. Wrapping happens where the modal's state changes (a key, the content
-// arriving, a resize), never in paneView, which cannot keep the result.
-func (p previewModal) wrapped(width int) previewModal {
+// arriving, a resize), never in paneView, which cannot keep the result. marks are the
+// model's (styles.bidi): in a window the lines also get their bases (docLayout.laidOut).
+func (p previewModal) wrapped(width int, marks bidiMarks) previewModal {
+	cut := p.fixedWidth || p.noWrap
 	switch {
-	case p.pager != nil || p.lines != nil && p.wrapWidth == width:
-	case p.fixedWidth || p.noWrap:
+	case p.pager != nil || p.lines != nil && p.wrapWidth == width && p.layout.laid == marks:
+		return p
+	case cut:
 		p.lines, p.wrapWidth = make([]string, len(p.content)), width
 		for i, l := range p.content {
 			p.lines[i] = cutLine(l, width)
@@ -122,6 +128,7 @@ func (p previewModal) wrapped(width int) previewModal {
 	default:
 		p.lines, p.wrapWidth = calculateWrappedLines(strings.Join(p.content, "\n"), width), width
 	}
+	p.layout = p.layout.laidOut(marks, p.content, p.lines, width, !cut)
 	return p
 }
 
@@ -143,6 +150,20 @@ func (p previewModal) lineCount() int {
 		return p.total
 	}
 	return len(p.lines)
+}
+
+// marked are shown, the lines from number start that the viewer draws width cells wide,
+// with the marks of their right-to-left text for a window: a new slice. Outside one, and
+// for a document that has none, they are shown itself.
+func (p previewModal) marked(marks bidiMarks, shown []string, start, width int) []string {
+	if !bool(marks) || p.pager != nil || p.picture || p.layout.reads <= readNothing {
+		return shown
+	}
+	out := make([]string, len(shown))
+	for i, l := range shown {
+		out[i] = p.layout.line(marks, start+i, l, p.content, len(p.lines) == len(p.content), width)
+	}
+	return out
 }
 
 // shown are lines start to end of the document, wrapped.
@@ -196,7 +217,7 @@ func previewArea(m *model) (int, int) {
 
 // resized wraps the content again for the active pane's new width.
 func (p previewModal) resized(m *model) modal {
-	return p.wrapped(previewTextWidth(m))
+	return p.wrapped(previewTextWidth(m), m.styles.bidi)
 }
 
 // previewTextSize is the size of the text area of a preview drawn with st in a
@@ -212,7 +233,7 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 	}
 	boxWidth, boxHeight := m.activePane().boxSize()
 	width, height := previewTextSize(&m.styles, boxWidth, boxHeight)
-	p = p.wrapped(width)
+	p = p.wrapped(width, m.styles.bidi)
 	maxScroll := max(p.lineCount()-height, 0)
 	switch key.String() {
 	case "esc", "q":
@@ -249,7 +270,7 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 				return p.reread(m)
 			}
 			p.lines = nil
-			p = p.wrapped(width) // Fitted again: the document stays
+			p = p.wrapped(width, m.styles.bidi) // Fitted again: the document stays
 			maxScroll = max(p.lineCount()-height, 0)
 		}
 	}
@@ -260,10 +281,10 @@ func (p previewModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 func (p previewModal) paneView(m *model, width, height int) string {
 	textWidth, textHeight := previewTextSize(&m.styles, width, height)
 	// Wrapped already (see resized), so this only wraps again if the frame changed.
-	p = p.wrapped(textWidth)
+	p = p.wrapped(textWidth, m.styles.bidi)
 	start := max(min(p.scrollY, p.lineCount()-textHeight), 0) // The pane may have grown since
 	end := min(start+textHeight, p.lineCount())
-	shown := p.shown(start, end)
+	shown := p.marked(m.styles.bidi, p.shown(start, end), start, textWidth)
 	if p.pager != nil { // Fetched for a width the pane may no longer have (shown makes a new slice)
 		for i, l := range shown {
 			shown[i] = ansi.Truncate(l, textWidth, "")
@@ -356,7 +377,7 @@ func (p previewModal) reread(m *model) (previewModal, tea.Cmd) {
 // file, the toggles and the scroll stay.
 func (p previewModal) reset() previewModal {
 	p.content, p.lines, p.wrapWidth, p.fixedWidth, p.kind, p.filled, p.picture = nil, nil, 0, false, "", false, false
-	p.placed = nil
+	p.placed, p.layout = nil, docLayout{}
 	p.pager, p.total, p.pages, p.asking = nil, 0, nil, -1
 	return p
 }
@@ -399,6 +420,7 @@ func (p previewModal) withDoc(m *model, doc previewDoc, f file) (previewModal, t
 	own := p.placed // Its id is free for the new picture
 	p = p.reset()
 	p.content, p.fixedWidth, p.kind = viewerLines(doc, f), doc.kind == hexKind, doc.kind
+	p.layout = layoutOf(doc, len(p.content)-len(doc.lines))
 	if doc.image != nil {
 		p.content, p.placed = m.pictureLines(p.content, doc.image, own, width, height)
 		p.fixedWidth, p.picture = true, true
@@ -406,7 +428,7 @@ func (p previewModal) withDoc(m *model, doc previewDoc, f file) (previewModal, t
 	if doc.pager != nil {
 		p.pager, p.total, p.pages = doc.pager, doc.pager.lines(), map[int][]string{}
 	}
-	p = p.wrapped(width)
+	p = p.wrapped(width, m.styles.bidi)
 	p.scrollY = max(min(p.scrollY, p.lineCount()-height), 0)
 	if p.picture && (p.docWidth != width || p.docHeight != height) {
 		return p.reread(m) // The terminal was resized while it was read: one for this box

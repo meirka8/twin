@@ -115,6 +115,7 @@ func (syntaxPreviewer) preview(req previewRequest) (previewStage, error) {
 		text = headLines(text, highlightLimit)
 	}
 	doc := plainDoc(text, more)
+	doc.reads = readCode // Highlighted or not: its lines read from the left
 	switch {
 	case !wantHighlight(req):
 		return previewStage{doc: doc}, nil

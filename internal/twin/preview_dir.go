@@ -73,15 +73,15 @@ func (dirPreviewer) traits() previewTraits { return previewTraits{noCache: true,
 
 func (dirPreviewer) preview(req previewRequest) (previewStage, error) {
 	g := treeGlyphsFor(req.opts.ascii)
-	tree, ok := folderTree(req)
+	tree, names, ok := folderTree(req)
 	if !ok || !isLocal(req.source) || req.file.IsParent {
 		// "..": the cursor lands on it after every move, and a walk of the folder above
 		// (the home, the root) is not what the user came to see.
-		return previewStage{doc: previewDoc{kind: folderKind, lines: tree}}, nil
+		return previewStage{doc: previewDoc{kind: folderKind, lines: tree, names: names}}, nil
 	}
 	if req.file.IsSymlink {
 		lines := append(slices.Clip(tree), "", "Sizes are not counted through a symlink")
-		return previewStage{doc: previewDoc{kind: folderKind, lines: lines}}, nil
+		return previewStage{doc: previewDoc{kind: folderKind, lines: lines, names: names}}, nil
 	}
 	first := append(slices.Clip(tree), "", "Counting sizes"+g.ellipsis)
 	next := func(ctx context.Context) (previewStage, error) {
@@ -89,15 +89,17 @@ func (dirPreviewer) preview(req previewRequest) (previewStage, error) {
 		if err != nil && ctx.Err() != nil {
 			return previewStage{}, ctx.Err()
 		}
-		lines := append(slices.Clip(tree), "")
+		lines, all := append(slices.Clip(tree), ""), names
 		if err != nil {
 			lines = append(lines, safeText("Sizes not counted: "+oneLine(err)))
 		} else {
-			lines = append(lines, b.lines(req.width, req.opts.ascii, req.styles)...)
+			sizes, sized := b.lines(req.width, req.opts.ascii, req.styles)
+			all = append(slices.Clip(names), shiftNames(sized, len(lines))...)
+			lines = append(lines, sizes...)
 		}
-		return previewStage{doc: previewDoc{kind: folderKind, lines: lines}}, nil
+		return previewStage{doc: previewDoc{kind: folderKind, lines: lines, names: all}}, nil
 	}
-	return previewStage{doc: previewDoc{kind: folderKind, lines: first}, next: next}, nil
+	return previewStage{doc: previewDoc{kind: folderKind, lines: first, names: names}, next: next}, nil
 }
 
 // treeGlyphs are the marks of the tree and the bars: Unicode, or ASCII for a terminal whose
@@ -119,13 +121,13 @@ func treeGlyphsFor(ascii bool) treeGlyphs {
 }
 
 // folderTree is the summary line and the tree of the folder req.file, two levels deep (see
-// the rules at the top). ok is false when the folder could not be listed at all; the lines
-// then say why.
-func folderTree(req previewRequest) (lines []string, ok bool) {
+// the rules at the top), and where the names stand in its lines (bidi_doc.go). ok is false
+// when the folder could not be listed at all; the lines then say why.
+func folderTree(req previewRequest) (lines []string, names []docName, ok bool) {
 	g := treeGlyphsFor(req.opts.ascii)
 	files, err := req.source.List(req.file.Path)
 	if len(files) == 0 && err != nil {
-		return []string{safeText("Cannot list the folder: " + oneLine(err))}, false
+		return []string{safeText("Cannot list the folder: " + oneLine(err))}, nil, false
 	}
 	files = sortFiles(files, req.opts.sort)
 	folders, bytes := 0, int64(0)
@@ -149,7 +151,7 @@ func folderTree(req previewRequest) (lines []string, ok bool) {
 		lines = append(lines, safeText("Some entries could not be read: "+oneLine(err)))
 	}
 	if len(files) == 0 {
-		return lines, true
+		return lines, nil, true
 	}
 	lines = append(lines, "")
 
@@ -169,28 +171,31 @@ func folderTree(req previewRequest) (lines []string, ok bool) {
 		if lastTop {
 			branch, under = g.last, g.space
 		}
-		lines = append(lines, branch+treeName(f, req, ansi.StringWidth(branch)))
+		text, at := treeName(f, req, ansi.StringWidth(branch))
+		names = append(names, at.names(len(lines), len(branch))...)
+		lines = append(lines, branch+text)
 		if !f.IsDir || f.IsSymlink || room <= 0 || lists <= 0 {
 			continue
 		}
-		sub, used := subTree(req, f, min(perFolder, room), under, g)
+		sub, subNames, used := subTree(req, f, min(perFolder, room), under, g)
+		names = append(names, shiftNames(subNames, len(lines))...)
 		lines, room, lists = append(lines, sub...), room-used, lists-1
 	}
 	if more := len(files) - shown; more > 0 {
 		lines = append(lines, g.last+g.ellipsis+" "+strconv.Itoa(more)+" more")
 	}
-	return lines, true
+	return lines, names, true
 }
 
 // subTree is the lines of the subfolder f's entries, at most limit of them, each after
-// prefix, and how many entries they show.
-func subTree(req previewRequest, f file, limit int, prefix string, g treeGlyphs) (lines []string, used int) {
+// prefix, where the names stand in them, and how many entries they show.
+func subTree(req previewRequest, f file, limit int, prefix string, g treeGlyphs) (lines []string, names []docName, used int) {
 	if req.ctx != nil && req.ctx.Err() != nil {
-		return nil, 0
+		return nil, nil, 0
 	}
 	files, err := req.source.List(f.Path)
 	if len(files) == 0 && err != nil {
-		return []string{prefix + g.last + safeText("(cannot list: "+oneLine(err)+")")}, 0
+		return []string{prefix + g.last + safeText("(cannot list: "+oneLine(err)+")")}, nil, 0
 	}
 	files = sortFiles(files, req.opts.sort)
 	n := min(len(files), limit)
@@ -199,7 +204,9 @@ func subTree(req previewRequest, f file, limit int, prefix string, g treeGlyphs)
 		if i == len(files)-1 && err == nil {
 			branch = g.last
 		}
-		lines = append(lines, prefix+branch+treeName(c, req, ansi.StringWidth(prefix+branch)))
+		text, at := treeName(c, req, ansi.StringWidth(prefix+branch))
+		names = append(names, at.names(len(lines), len(prefix+branch))...)
+		lines = append(lines, prefix+branch+text)
 	}
 	switch more := len(files) - n; {
 	case more > 0:
@@ -207,7 +214,7 @@ func subTree(req previewRequest, f file, limit int, prefix string, g treeGlyphs)
 	case err != nil:
 		lines = append(lines, prefix+g.last+safeText("(some entries could not be read: "+oneLine(err)+")"))
 	}
-	return lines, n
+	return lines, names, n
 }
 
 // nEntries writes n entries: "1 entry", "3 entries".
@@ -218,22 +225,42 @@ func nEntries(n int) string {
 	return fmt.Sprintf("%d entries", n)
 }
 
+// treeAt is where the name stands in what treeName wrote, and a link's target after it:
+// bytes from and to, both 0 for none.
+type treeAt struct {
+	name, target [2]int
+	path         bool // The name is a path: a search result's
+}
+
+// names are the places of t in line number line, whose text starts at byte at of it.
+func (t treeAt) names(line, at int) []docName {
+	var out []docName
+	if t.name[1] > t.name[0] {
+		out = append(out, docName{line: int32(line), from: int32(at + t.name[0]), to: int32(at + t.name[1]), path: t.path})
+	}
+	if t.target[1] > t.target[0] {
+		out = append(out, docName{line: int32(line), from: int32(at + t.target[0]), to: int32(at + t.target[1]), path: true})
+	}
+	return out
+}
+
 // treeName is how the tree writes f, after indent cells of tree marks: its icon if the pane
 // shows icons, its name made safe and cut to the text area, "/" after a folder, where a
-// symlink points.
-func treeName(f file, req previewRequest, indent int) string {
+// symlink points. at is where the name and the target stand in it.
+func treeName(f file, req previewRequest, indent int) (_ string, at treeAt) {
 	name := safeText(f.shownName())
-	suffix := ""
+	suffix, arrow := "", ""
 	switch {
 	case f.IsDir && !f.IsSymlink:
 		suffix = "/"
 	case f.IsSymlink && f.LinkTarget != "":
-		suffix = " → " + safeText(f.LinkTarget)
+		arrow = " → "
+		if req.opts.ascii {
+			arrow = " -> "
+		}
+		suffix = arrow + safeText(f.LinkTarget)
 	case f.IsSymlink:
 		suffix = "@"
-	}
-	if req.opts.ascii {
-		suffix = strings.Replace(suffix, "→", "->", 1)
 	}
 	icon := ""
 	if req.opts.icons {
@@ -248,11 +275,18 @@ func treeName(f file, req previewRequest, indent int) string {
 			name = truncateMiddle(name, max(room-ansi.StringWidth(suffix), 1))
 		}
 	}
-	text := name + suffix
+	text, styled := name+suffix, name+suffix
 	if req.styles != nil {
-		text = req.styles.names[kindOf(f)].Render(text)
+		styled = req.styles.names[kindOf(f)].Render(text)
 	}
-	return icon + text
+	if start := styledAt(styled, text); start >= 0 {
+		start += len(icon)
+		at.name, at.path = [2]int{start, start + len(name)}, f.Shown != ""
+		if arrow != "" && suffix != "" {
+			at.target = [2]int{start + len(name) + len(arrow), start + len(text)}
+		}
+	}
+	return icon + styled, at
 }
 
 // oneLine is err's text on one line.
@@ -409,7 +443,7 @@ func sameMount(dir *dirHandle, name string, st *unix.Statx_t, m mountKey) bool {
 // entry, largest first, with a bar as long as its size against the largest, its size and
 // its share of the total; past dirSizeRows the rest on one line; then the entries not
 // reached and what could not be read.
-func (b breakdown) lines(width int, ascii bool, st *styles) []string {
+func (b breakdown) lines(width int, ascii bool, st *styles) (out []string, names []docName) {
 	g := treeGlyphsFor(ascii)
 	var total int64
 	var partial, over bool
@@ -433,7 +467,7 @@ func (b breakdown) lines(width int, ascii bool, st *styles) []string {
 		}
 		return m
 	}
-	out := []string{fmt.Sprintf("Size %s%s, by entry:", mark(partial, over), formatBytes(total))}
+	out = []string{fmt.Sprintf("Size %s%s, by entry:", mark(partial, over), formatBytes(total))}
 	if b.cut {
 		out = append(out, fmt.Sprintf("Counting stopped after %s or %d entries: sizes are at least these", dirSizeBudget, dirSizeEntries))
 	}
@@ -443,6 +477,7 @@ func (b breakdown) lines(width int, ascii bool, st *styles) []string {
 		bytes          int64
 		partial, over  bool
 		mount, counted bool
+		entry          bool // The name is an entry's, not a count of the rest
 	}
 	var rows []row
 	for i, e := range reached {
@@ -460,7 +495,7 @@ func (b breakdown) lines(width int, ascii bool, st *styles) []string {
 		if e.dir {
 			name += "/"
 		}
-		rows = append(rows, row{name: name, bytes: e.bytes, partial: e.partial, over: e.over, mount: e.mount, counted: e.counted})
+		rows = append(rows, row{name: name, bytes: e.bytes, partial: e.partial, over: e.over, mount: e.mount, counted: e.counted, entry: true})
 	}
 	var largest int64
 	nameWidth := 0
@@ -476,6 +511,9 @@ func (b breakdown) lines(width int, ascii bool, st *styles) []string {
 	barWidth := width - nameWidth - sizeWidth - shareWidth - 3 // The spaces between
 	for _, r := range rows {
 		name := truncateMiddle(r.name, nameWidth)
+		if r.entry { // The name alone is a text, without a folder's "/"
+			names = append(names, nameAt(len(out), 0, strings.TrimSuffix(name, "/"), false))
+		}
 		name += strings.Repeat(" ", max(nameWidth-ansi.StringWidth(name), 0))
 		size := mark(r.partial, r.over) + formatBytes(r.bytes)
 		if r.mount {
@@ -508,7 +546,7 @@ func (b breakdown) lines(width int, ascii bool, st *styles) []string {
 	if slices.ContainsFunc(reached, func(e sizedEntry) bool { return e.mount }) {
 		out = append(out, "A mount is another filesystem: it is not counted")
 	}
-	return out
+	return out, names
 }
 
 // sizeBar is a bar of n against largest in at most width cells, by eighths of a cell.
