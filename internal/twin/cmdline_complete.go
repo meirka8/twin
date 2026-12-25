@@ -469,19 +469,39 @@ type matchLine struct {
 
 func (l matchLine) String() string { return l.before + l.current + l.after }
 
-// render draws the list with st: the current match highlighted, the rest as a note.
+// render draws the list with st: the current match highlighted, the rest as a note. In a
+// window each match is a name (matchNames).
 func (l matchLine) render(st *styles) string {
 	out := ""
 	if l.before != "" {
-		out += st.cmdNote.Render(l.before)
+		out += st.cmdNote.Render(matchNames(st.bidi, l.before))
 	}
 	if l.current != "" {
-		out += st.cmdMatch.Render(l.current)
+		out += st.cmdMatch.Render(matchNames(st.bidi, l.current))
 	}
 	if l.after != "" {
-		out += st.cmdNote.Render(l.after)
+		out += st.cmdNote.Render(matchNames(st.bidi, l.after))
 	}
 	return out
+}
+
+// matchNames is s, a piece of a list of matches (matchList: names two blanks apart, a
+// folder's with "/" after it), with each name marked as one: a text of its own, read as
+// in a pane, the "/" and the blanks outside.
+func matchNames(marks bidiMarks, s string) string {
+	if !marks {
+		return s
+	}
+	if rtl, _ := direction(s); !rtl {
+		return s
+	}
+	const apart = "  "
+	names := strings.Split(s, apart)
+	for i, n := range names {
+		name := strings.TrimSuffix(n, "/")
+		names[i] = marks.name(name) + n[len(name):]
+	}
+	return strings.Join(names, apart)
 }
 
 // matchList lists the matches in width cells, a folder with "/" after it, with match sel

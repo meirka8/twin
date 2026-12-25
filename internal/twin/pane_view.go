@@ -194,9 +194,9 @@ func (p pane) filterLine(st *styles, ascii bool) string {
 	}
 	in := p.filter
 	in.SetStyles(st.filterInput)
-	text := safeText(in.Value())
+	text := st.bidi.text(safeText(in.Value())) // In a window a text of its own, as it is while typed (bidi_input.go)
 	if in.Focused() {
-		text = in.View() // The text cursor; what is typed is one line, see oneLinePaste
+		text = st.bidi.input(in, fieldLine) // The text cursor; what is typed is one line, see oneLinePaste
 	}
 	line := " " + st.filterGlyph.Render(glyph) + " " + st.filterText.Render(text)
 	return fitRow(padRight(line, p.width), p.width)

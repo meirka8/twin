@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -349,6 +350,36 @@ func TestBidiMarksAtClusterEdges(t *testing.T) {
 			link := "└── " + he + c + " → " + c + he + "/" + he + c
 			return marks.namesIn(line, line, []docName{nameAt(0, len("├── "), c+he+c, false)}) + " │ " +
 				marks.namesIn(link+"  ", link, []docName{nameAt(0, len("└── "), he+c, false), nameAt(0, len("└── "+he+c+" → "), c+he+"/"+he+c, true)})
+		}},
+	}...)
+	// A text field's value (bidi_input.go): on a line and in a box, with the cursor past
+	// its end, on its first character and in it; shell text; a line of the command history
+	// and the matches of a completion.
+	field := func(prompt, value string, width, pos int) textinput.Model {
+		in := textinput.New()
+		in.Prompt = prompt
+		in.SetStyles(inputStyles(lipgloss.NewStyle().Foreground(lipgloss.Color("#cdd6f4"))))
+		in.SetWidth(width)
+		in.SetValue(value)
+		in.SetCursor(pos)
+		in.Focus()
+		return in
+	}
+	contexts = append(contexts, []struct {
+		name string
+		draw func(marks bidiMarks, c string) string
+	}{
+		{"a field's value on a line", func(marks bidiMarks, c string) string {
+			return marks.input(field("Name: ", c+he+c, 0, 9), fieldLine) + " | " + marks.input(field("Name: ", c+he+c, 0, 0), fieldLine) + " |"
+		}},
+		{"a field's value in a box", func(marks bidiMarks, c string) string {
+			return "│ " + marks.input(field("> ", c+he+c, 9, 9), fieldBox) + " │ " + marks.input(field("", c+he+he+c, 9, 1), fieldBox) + " │"
+		}},
+		{"a field's value read from the left, and shell text", func(marks bidiMarks, c string) string {
+			return marks.input(field("> ", "a"+c+he+c, 9, 2), fieldBox) + " │ ❯ " + marks.input(field("", c+he+" "+he+c, 12, 9), fieldShell) + " |"
+		}},
+		{"a line of the command history and the matches of a completion", func(marks bidiMarks, c string) string {
+			return "> " + marks.shell(c+he+" | "+he+c) + "  " + matchNames(marks, c+he+"/  "+he+c+"  +1 more")
 		}},
 	}...)
 	strip := strings.NewReplacer(sdsRTL, "", sdsLTR, "", sdsEnd, "")
@@ -1183,6 +1214,20 @@ func TestBidiLeavesTwinFM(t *testing.T) {
 	for _, sc := range docScenes() {
 		scenes = append(scenes, scene{sc.name, sc.make})
 	}
+	// Twin's text fields with a value in them, and the values and shell text drawn with no
+	// cursor (bidi_input_test.go).
+	values := fieldValues()[:5] // The cursor past the end, at the start and in the middle, a value read from the left, a wide one
+	if raceEnabled {
+		values = values[2:]
+	}
+	for _, sc := range fieldScenes() {
+		for _, v := range values {
+			scenes = append(scenes, scene{sc.name + ", " + v.name, func(t *testing.T) model { return pasted(t, sc.open(t), v.text, v.keys...) }})
+		}
+	}
+	for name, make := range shownScenes() {
+		scenes = append(scenes, scene{name, make})
+	}
 	// Names a box wraps its rows for (wrappedName), where a pane's rows, a panel's and the
 	// viewer's are drawn: no mark is left open on a row.
 	for _, width := range widths {
@@ -1322,17 +1367,34 @@ func TestSessionBidi(t *testing.T) {
 type cellHit struct {
 	hit   hit
 	entry string
+	// With a dialog open: whether the cell is in the dialog's box, and whether the wheel
+	// there scrolls the dialog. A click outside the box, and a wheel there, do nothing.
+	inside, wheel bool
 }
 
 // hitsOf is the cellHit of each cell of m's screen, asked once a cell: the invariant of
 // TestBidiFieldsAreOneHit is about these.
 func hitsOf(m *model) func(x, y int) cellHit {
 	known := map[[2]int]cellHit{}
+	// The dialog on top is asked what a cell is, as modalClick and modalWheel ask it: its
+	// box (inModal's, taken once: the dialog draws itself to say whether it has one), then
+	// its entry there if it takes clicks (clicker), and whether it scrolls (scroller).
+	var left, top, width, height int
+	var boxed, clicks, scrolls bool
+	if n := len(m.modals); n > 0 {
+		left, top, width, height, boxed = m.modalBox()
+		_, clicks = m.modals[n-1].(clicker)
+		_, scrolls = m.modals[n-1].(scroller)
+	}
 	return func(x, y int) cellHit {
 		c, ok := known[[2]int{x, y}]
 		if !ok {
 			if len(m.modals) > 0 { // A dialog takes the mouse before the panes
-				c.entry = m.clickTarget(tea.Mouse{X: x, Y: y})
+				c.inside = boxed && x >= left && y >= top && x < left+width && y < top+height && x < m.width && y < m.height
+				c.wheel = c.inside && scrolls
+				if c.inside && clicks {
+					c.entry = m.clickTarget(tea.Mouse{X: x, Y: y})
+				}
 			} else {
 				c.hit = m.hitTest(x, y)
 			}
@@ -1458,6 +1520,13 @@ func oneHit(t *testing.T, name string, m model) (fields, moved int) {
 		t.Fatalf("%s, %d×%d: the marks change the look of cells", name, m.width, m.height)
 	}
 	hit := hitsOf(&m)
+	if len(m.modals) > 0 { // The box asked once is the one a click is told of
+		for _, at := range [][2]int{{0, 0}, {m.width / 4, m.height / 2}, {m.width / 2, 1}, {3 * m.width / 4, m.height / 2}, {m.width - 1, m.height - 1}} {
+			if _, _, inside := m.inModal(at[0], at[1]); inside != hit(at[0], at[1]).inside {
+				t.Fatalf("%s, %d×%d: cell %v is in the dialog's box: %v, and the test has %v", name, m.width, m.height, at, inside, !inside)
+			}
+		}
+	}
 	said := map[int]bool{}
 	wrong := func(y int, format string, args ...any) {
 		if !said[y] {
@@ -1711,6 +1780,19 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 			continue
 		}
 		scenes = append(scenes, scene{name: sc.name, height: 20, step: step, make: func(t *testing.T, _ model) model { return sc.make(t) }})
+	}
+	// Twin's text fields (bidi_input_test.go), each with a value read from the right and the
+	// cursor in it, and with one wider than the field at its end; and the values and shell
+	// text drawn with no cursor. A few widths each: TestBidiFieldsRead has every state.
+	for _, sc := range fieldScenes() {
+		for _, v := range []fieldValue{fieldValues()[2], fieldValues()[4]} {
+			scenes = append(scenes, scene{name: sc.name + ", " + v.name, height: 24, step: 21, make: func(t *testing.T, _ model) model {
+				return pasted(t, sc.open(t), v.text, v.keys...)
+			}})
+		}
+	}
+	for name, make := range shownScenes() {
+		scenes = append(scenes, scene{name: name, height: 24, step: 21, make: func(t *testing.T, _ model) model { return make(t) }})
 	}
 	for _, sc := range scenes {
 		t.Run(sc.name, func(t *testing.T) {

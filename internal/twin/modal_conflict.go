@@ -714,7 +714,7 @@ func (c conflictModal) renameField(m *model, cf fileConflict, width int) []strin
 	lines := []string{
 		ansi.Truncate("New name for "+safeText(cf.Source.Name)+":", width, "…"),
 		// Cut rather than wrapped, so that the field is one line however narrow.
-		st.inputPrompt.Render(padRight(ansi.Truncate(c.input.View(), field, ""), field)),
+		st.inputPrompt.Render(padRight(ansi.Truncate(st.bidi.input(c.input, fieldBox), field, ""), field)),
 		st.secondary.Render(ansi.Truncate("Enter renames, Esc goes back", width, "…")),
 	}
 	if c.err != "" {

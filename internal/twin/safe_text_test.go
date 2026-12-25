@@ -532,6 +532,28 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		}
 		window("info of "+name, send(t, on, ctrlL), len(rtlNames))
 	}
+	// Twin's text fields (bidi_input.go): what is pasted into one makes no mark. A field
+	// keeps no ESC and no C1 control at all (textinput's sanitizing), so a mark's bytes are
+	// left as text; the directional controls are refused or drawn as "?" where the field
+	// is drawn made safe, and with them the paste is tried there. (The filter, the owner
+	// dialog, the palette and the conflict dialog's new name draw their value as it is, in
+	// twin-fm too, and so a directional control pasted there reaches the frame: not a
+	// mark, and not this test's.)
+	raw := []string{"the filter", "the owner dialog", "the palette", "the conflict dialog's new name"}
+	for _, sc := range fieldScenes() {
+		evil := "\x1b[2]שלום\x1b[0] \u009b2]עולם\u009b0] \x1b[1]x\x1b["
+		if !slices.Contains(raw, sc.name) {
+			evil += " \u202eא\u2067ב\u2069\u200f"
+		}
+		m := send(t, sc.open(t), tea.PasteMsg{Content: evil})
+		screen("a field with marks pasted into it: "+sc.name, m)
+		if v, ok := fieldValueOf(m); !ok || strings.ContainsAny(v, "\x1b\u009b") {
+			t.Errorf("%s: the field's value is %+q", sc.name, v)
+		}
+	}
+	for name, make := range shownScenes() {
+		screen("a value drawn with no cursor: "+name, make(t))
+	}
 	results := send(t, findFor(t, newTestModel(t, base, dst), ""), tea.WindowSizeMsg{Width: 240, Height: 80})
 	marked := 0 // The folders and names with a right-to-left letter: each a text of its own
 	for _, shown := range shownNames(results) {

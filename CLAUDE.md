@@ -433,14 +433,41 @@ only `cmd/twin-fm/main.go` is elsewhere:
   span keeps its text unmarked for the widths, the fitting and the clicks (`span.text`); the
   marked form is `span.drawn`, which only `renderSpans` reads. Twin's own English is never
   marked. The documents of the viewer and quick view are marked line by line where they are
-  drawn (`bidi_doc.go`). Left to the grid's rule for unmarked text: text fields and dialogs,
-  and every message that holds a name in a sentence (notices, errors, the log, a dialog's
-  question, the jobs panel). A new place that
+  drawn (`bidi_doc.go`), and so is the value of every text field (`bidi_input.go`). Left to
+  the grid's rule for unmarked text: the lists and tables of dialogs (step 4b), and every
+  message that holds a name in a sentence (notices, errors, the log, a dialog's question,
+  the jobs panel). A new place that
   marks text must keep a marked text within one thing a click tells apart, and two such things
   that stand side by side with no box-drawing character, `/`, `|` or two blanks between them
   must each be a `field` (`TestBidiFieldsAreOneHit` sweeps the widths from 4 to 200 for that, every eighth of them under the race detector);
   a file's text can make no mark (`safeText`, `sgrOnly`; `TestBidiMarksCannotBeForged`,
   `TestHostileNamesRenderInert`).
+- `bidi_input.go` — right-to-left text in Twin's text fields, in a window (the header comment
+  has the rules). Every field is a `textinput` drawn by its `View`, with a virtual cursor: a
+  cell of the value in another style, or a blank in that style after its last character.
+  Twin hands the host no cursor of its own (the host's `placeIME` is the status line's
+  start), so the cursor is drawn where its cell goes. `bidiMarks.input(in, place)` is
+  `in.View()` with the value in view and the cursor's cell as one field, read from the side
+  of the whole value's first letter (`direction(in.Value())`, not of the part in view), the
+  prompt outside; every site that drew `in.View()` calls it (`inputModal`, `cmdlineModal`,
+  `filterLine`, the find, connect, pack, multi-rename, owner and conflict dialogs, the
+  palette). `fieldPlace` says how it is laid out, and `fieldPlace.flushRight` is the one
+  place that chooses where a right-to-left value sits: `fieldLine` (a prompt of the status
+  line, a pane's filter) the value's cells after the prompt, `fieldBox` (a dialog's field)
+  the input's whole width, so the value is flush right; `inputFill` splits the blanks `View`
+  fills a field's width with from the value. `fieldShell` is shell text, read from the left
+  whatever it holds: the command line, and through `bidiMarks.shell` each line of the command
+  history; the command line's prompt marks its folder as a path, and `matchNames` each match
+  of a completion (`matchLine.render`). The quick search's chip and a filter that is set are
+  `text`. Nothing in `Update` changed: Left and Right move in the stored order. No mark is
+  ever in a value (marks are made at draw time), and a value holds no ESC: `textinput`
+  drops control characters. Only the command line, the filter and the pack dialog's name
+  scroll a value wider than the field; the other fields get their width when they are drawn
+  only, so a wider value is cut or wrapped by the dialog's box, in twin-fm too. Tests:
+  `bidi_input_test.go` (`fieldScenes`, `fieldValues`, `shownScenes`, used by
+  `TestBidiLeavesTwinFM`, `TestBidiFieldsAreOneHit` and `TestHostileNamesRenderInert` too;
+  `TestBidiFieldsRead`, `TestBidiValuesShown`, `TestBidiInput`,
+  `TestBidiFieldsKeepTheirValue`).
 - `bidi_doc.go` — right-to-left text in the documents of the viewer and quick view, in a
   window (the header comment has the rules). No mark is ever in a `previewDoc`: the cache is
   not keyed by `[gui] bidi` and twin-fm draws the same document. The consumers mark the lines
@@ -2137,7 +2164,7 @@ terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Gree
 
 Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
 rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
-selection; right-to-left text in text fields, in
+selection; right-to-left text in the lists and tables of
 dialogs and in messages that hold a name in a sentence (they are not marked by Twin yet, so
 `cellgrid`'s rule for unmarked text turns each Hebrew or Arabic word or phrase round where it
 stands, at a left-to-right base: a sentence's full stop is at its right, and a name reads

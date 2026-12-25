@@ -150,7 +150,7 @@ func (p paletteModal) paneView(m *model, width, height int) string {
 
 	p.input.SetStyles(st.input)
 	p.input.SetWidth(max(inner-st.inputPrompt.GetHorizontalFrameSize()-ansi.StringWidth(p.input.Prompt)-1, 1))
-	lines := []string{st.inputPrompt.Width(inner).MaxWidth(inner).Render(p.input.View()), ""}
+	lines := []string{st.inputPrompt.Width(inner).MaxWidth(inner).Render(st.bidi.input(p.input, fieldBox)), ""}
 
 	first := keepInView(p.top, cursor, rows, len(matches))
 	for i := first; i < min(first+rows, len(matches)); i++ {

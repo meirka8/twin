@@ -2,6 +2,7 @@ package twin
 
 import (
 	"errors"
+	"strings"
 
 	keybind "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
@@ -338,7 +339,12 @@ func (c cmdlineModal) statusView(m *model) string {
 		c.input.SetValue(safeText(v))
 		c.input.SetCursor(pos)
 	}
-	line := m.styles.cmdPrompt.Render(m.cmdPrompt()) + c.input.View()
+	// In a window the prompt's folder is a path, each folder of it a text, and the line is
+	// shell text, read from the left (bidi_input.go).
+	prompt := m.cmdPrompt()
+	glyph := " " + m.cmdGlyph() + " "
+	prompt = m.styles.bidi.path(strings.TrimSuffix(prompt, glyph)) + glyph
+	line := m.styles.cmdPrompt.Render(prompt) + m.styles.bidi.input(c.input, fieldShell)
 	if note, styled := c.shownNote(m); note != "" {
 		line += m.styles.input.Focused.Text.Render("  ") + styled
 	}

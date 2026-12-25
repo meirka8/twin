@@ -374,7 +374,7 @@ func (mr multiRenameModal) fieldLines(m *model, inner int) []string {
 		}
 		in.SetStyles(st.input)
 		in.SetWidth(max(width-1, 1)) // A cell for the cursor at the end
-		return in.View()
+		return st.bidi.input(in, fieldBox)
 	}
 	text := func(field int, name string) string {
 		return label(field, fmt.Sprintf("%-*s", mrLabel, name)) + input(field, inner-mrLabel)

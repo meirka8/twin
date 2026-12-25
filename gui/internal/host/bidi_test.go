@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -491,6 +492,50 @@ func TestBidiScenes(t *testing.T) {
 		}
 		return strings.Join(rows, "\n")
 	}
+	// The other place a value read from the right could have in its field, for the eye to
+	// compare (twin's fieldPlace.flushRight chooses): flushRight draws a prompt's value,
+	// which is laid out after its prompt, flush right in the rest of its line instead, by
+	// moving the end of its field to the line's end; afterLabel draws a boxed field's
+	// value, which is flush right in the field's width, after its label instead, by ending
+	// its field before the blanks that fill it.
+	rowWith := func(text, by string, change func(row string, start int) string) string {
+		rows := strings.Split(text, "\n")
+		for i, r := range rows {
+			if at := strings.Index(r, by); at >= 0 {
+				if start := strings.Index(r[at:], rtlMark); start >= 0 {
+					rows[i] = change(r, at+start)
+				}
+			}
+		}
+		return strings.Join(rows, "\n")
+	}
+	flushRight := func(by string) func(string) string {
+		return func(text string) string {
+			return rowWith(text, by, func(row string, start int) string {
+				end := strings.Index(row[start:], endMark)
+				if end < 0 {
+					return row
+				}
+				end += start
+				return row[:end] + row[end+len(endMark):] + endMark
+			})
+		}
+	}
+	fill := regexp.MustCompile(`(\x1b\[[0-9;]*m)* +(\x1b\[[0-9;]*m)*$`)
+	afterLabel := func(by string) func(string) string {
+		return func(text string) string {
+			return rowWith(text, by, func(row string, start int) string {
+				end := strings.Index(row[start:], endMark)
+				if end < 0 {
+					return row
+				}
+				end += start
+				field := row[start:end]
+				blanks := fill.FindString(field)
+				return row[:end-len(blanks)] + endMark + blanks + row[end+len(endMark):]
+			})
+		}
+	}
 	for _, sc := range []bidiScene{
 		{name: "1-full-cursor-on", files: hebrewNames, w: 1000, h: 330, cursor: "דוח שנתי 2024.pdf", shows: " דוח שנתי 2024.pdf | "},
 		{name: "1-full-cursor-off", files: hebrewNames, w: 1000, h: 330, shows: " .. | "},
@@ -543,6 +588,26 @@ func TestBidiScenes(t *testing.T) {
 		{name: "18-viewer-diff", files: []string{"שיר.txt=שורה ראשונה.\nשורה ישנה, עם מספר 7.\nlast line\n", "notes.txt"}, branch: "main",
 			change: []string{"שיר.txt=שורה ראשונה.\nשורה חדשה (with English) ועוד.\nlast line\nועוד שורה בסוף\n"},
 			w:      1000, h: 330, cursor: "שיר.txt", then: []string{"f3"}, shows: "last line", more: []string{"d"}, hides: "║  שורה ישנה"},
+		// Step 4a: text fields. A key of a scene that starts with "type:" types the text
+		// after it, as a Hebrew layout or an input method does. The rename prompt with the
+		// cursor where it opens (before the extension) and at the end, as it is laid out
+		// (the value after its prompt) and the other way (flush right in the line); a new
+		// folder's name typed; the command line; the quick search and the filter; the
+		// multi-rename dialog's mask; the find dialog; the pack dialog's name as it is laid
+		// out (flush right in its field) and the other way (after its label).
+		{name: "19-rename-cursor-in-the-name", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"shift+f6"}, shows: "Rename to: דוח שנתי 2024.pdf"},
+		{name: "19-rename-cursor-at-the-end", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"shift+f6", "end"}, shows: "Rename to: דוח שנתי 2024.pdf"},
+		{name: "19-rename-the-other-way-flush-right", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"shift+f6"}, shows: "Rename to: דוח שנתי 2024.pdf", frame: flushRight("Rename to: ")},
+		{name: "19-rename-at-the-end-the-other-way-flush-right", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"shift+f6", "end"}, shows: "Rename to: דוח שנתי 2024.pdf", frame: flushRight("Rename to: ")},
+		{name: "20-new-folder-typed", files: hebrewNames, w: 1000, h: 250, then: []string{"f7", "type:תיקייה חדשה 2"}, shows: "Create folder: תיקייה חדשה 2"},
+		{name: "20-new-folder-mixed", files: hebrewNames, w: 1000, h: 250, then: []string{"f7", "type:backup גיבוי 2024", "left", "left", "left"}, shows: "Create folder: backup גיבוי 2024"},
+		{name: "21-command-line", files: hebrewNames, w: 1000, h: 250, then: []string{":", "type:ls -l 'דוח שנתי 2024.pdf' | wc -l"}, shows: "| wc -l"},
+		{name: "22-quick-search", files: hebrewNames, w: 1000, h: 250, then: []string{"type:דוח"}, shows: "Search: דוח"},
+		{name: "22-filter", files: hebrewNames, w: 1000, h: 250, then: []string{"ctrl+f", "type:*מ* 2", "left"}, shows: "⌕ *מ* 2"},
+		{name: "23-multi-rename", files: hebrewNames, w: 1000, h: 420, cursor: "דוח שנתי 2024.pdf", then: []string{"insert", "insert", "ctrl+m", "type: (חדש)", "left", "left"}, shows: "[N] (חדש)"},
+		{name: "24-find", files: hebrewNames, w: 1000, h: 330, then: []string{"alt+f7", "type:*דוח* 2024"}, shows: "*דוח* 2024"},
+		{name: "25-pack-name", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"alt+f5", "home"}, shows: "Name: "},
+		{name: "25-pack-name-the-other-way-after-its-label", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"alt+f5", "home"}, shows: "Name: ", frame: afterLabel("Name: ")},
 	} {
 		for _, scale := range []float32{1, 1.5} {
 			t.Run(fmt.Sprintf("%s-%gx", sc.name, scale), func(t *testing.T) {
@@ -573,6 +638,17 @@ func TestBidiScenes(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				// press presses a key of the scene, or types the text after "type:".
+				press := func(l *live, key string) {
+					text, ok := strings.CutPrefix(key, "type:")
+					if !ok {
+						l.press(t, key)
+						return
+					}
+					for _, r := range text {
+						l.send(gui.Event{Type: gui.EventChar, CharCode: uint32(r), IMEText: string(r)})
+					}
+				}
 				var picture *image.RGBA // The window as it was last drawn
 				// The listing is there when both panes show the shortest name: one no pane cuts.
 				listed := ""
@@ -600,7 +676,7 @@ func TestBidiScenes(t *testing.T) {
 				runLiveWith(t, sc.w, sc.h, hooks, []step{
 					{name: "the listing", when: func(l *live) bool { return l.inBoth(listed) }, do: func(l *live) {
 						for _, key := range sc.keys {
-							l.press(t, key)
+							press(l, key)
 						}
 					}},
 					{name: "the keys taken", when: func(l *live) bool { return !slices.Contains(sc.keys, "alt+t") || brief(l) }, do: func(l *live) {
@@ -614,12 +690,12 @@ func TestBidiScenes(t *testing.T) {
 					}},
 					{name: "the cursor on its entry", when: onCursor, do: func(l *live) {
 						for _, key := range sc.then {
-							l.press(t, key)
+							press(l, key)
 						}
 					}},
 					{name: "what the scene shows", when: func(l *live) bool { return l.shows(sc.shows) }, do: func(l *live) {
 						for _, key := range sc.more {
-							l.press(t, key)
+							press(l, key)
 						}
 					}},
 					{name: "the scene", when: func(l *live) bool { return l.shows(sc.shows) && (sc.hides == "" || !l.shows(sc.hides)) }, do: func(l *live) {

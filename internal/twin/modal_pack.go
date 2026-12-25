@@ -197,7 +197,7 @@ func (c packModal) paneView(m *model, width, height int) string {
 	lines := []string{
 		title + crumb,
 		"",
-		mark(packFieldName) + packNameLabel + in.View(),
+		mark(packFieldName) + packNameLabel + m.styles.bidi.input(in, fieldBox),
 	}
 	// The formats go on as many lines as the box needs, under one another after the label
 	indent := strings.Repeat(" ", len("> ")+len(packFormatLabel))

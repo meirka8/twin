@@ -195,7 +195,7 @@ func (f findModal) paneView(m *model, width, height int) string {
 		label := padRight(findLabels[i], findLabelWidth)
 		row := ansi.Truncate(mark(i)+label, room, "")
 		if w := ansi.StringWidth(row); w < room {
-			row += st.inputPrompt.Render(padRight(ansi.Truncate(in.View(), room-w, ""), room-w))
+			row += st.inputPrompt.Render(padRight(ansi.Truncate(st.bidi.input(in, fieldBox), room-w, ""), room-w))
 		}
 		lines = append(lines, row)
 	}

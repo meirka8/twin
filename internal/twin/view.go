@@ -242,7 +242,7 @@ func (m model) statusBarView() string {
 	activePane := m.activePane()
 	var search string
 	if q := activePane.search.Value(); activePane.typing() {
-		search = m.styles.searchChip.Render("Search: " + safeText(q))
+		search = m.styles.searchChip.Render("Search: " + m.styles.bidi.text(safeText(q)))
 	}
 
 	f, ok := activePane.cursorFile()

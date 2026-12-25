@@ -68,5 +68,5 @@ func (in inputModal) statusView(m *model) string {
 		in.input.SetValue(safeText(v))
 		in.input.SetCursor(pos)
 	}
-	return m.styles.inputPrompt.Render(in.input.View())
+	return m.styles.inputPrompt.Render(m.styles.bidi.input(in.input, fieldLine))
 }

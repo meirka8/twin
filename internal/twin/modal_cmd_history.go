@@ -105,7 +105,7 @@ func (hm cmdHistoryModal) body(m *model, width, height int) (string, []int) {
 		lines = append(lines, -1)
 	}
 	for i := top; i < min(top+rows, len(hm.lines)); i++ {
-		text := ansi.Truncate(safeText(hm.lines[i]), max(room-2, 0), "…")
+		text := m.styles.bidi.shell(ansi.Truncate(safeText(hm.lines[i]), max(room-2, 0), "…"))
 		if i == cursor {
 			s.WriteString(m.styles.cursor.Render("> " + text))
 		} else {

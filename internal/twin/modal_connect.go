@@ -751,7 +751,7 @@ func (c connectModal) layout(m *model, width, height int) (string, []int, int) {
 	in := c.input
 	in.SetStyles(st.input)
 	in.SetWidth(max(room-st.inputPrompt.GetHorizontalFrameSize()-ansi.StringWidth(in.Prompt)-1, 1))
-	add(st.inputPrompt.Width(room).MaxWidth(room).Render(in.View()), -1)
+	add(st.inputPrompt.Width(room).MaxWidth(room).Render(st.bidi.input(in, fieldBox)), -1)
 	for _, l := range p.status {
 		add(l, -1)
 	}

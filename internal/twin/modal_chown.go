@@ -124,7 +124,7 @@ func (c chownModal) paneView(m *model, width, height int) string {
 	row := func(i int, label string, in textinput.Model) {
 		in.SetWidth(max(room-9, 1))
 		in.SetStyles(m.styles.input)
-		line := label + in.View()
+		line := label + m.styles.bidi.input(in, fieldBox)
 		if c.focus == i {
 			line = "> " + line
 		} else {

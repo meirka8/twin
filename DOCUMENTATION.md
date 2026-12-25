@@ -2669,6 +2669,29 @@ The same goes for the lines around the panes, so a name looks the same wherever 
 
 `twin-fm` shows the same documents; there the terminal lays the text out.
 
+**Right-to-left text in text fields.** Whatever is typed into Twin reads the same way: the
+prompts of the status line (a new name, a new folder or file, a link's name, a pattern to
+select by), a pane's filter and the quick search, the palette's query, and the fields of the
+find, connect, pack, multi-rename, owner and conflict dialogs.
+
+- A value is read from the side of its first letter, all of it, as a name is: `דוח 2024.pdf`
+  typed into a prompt is drawn `pdf.2024 דוח`. A value that starts with a Latin letter is read
+  from the left, with the Hebrew in it ordered where it stands. A value wider than its field
+  keeps its side as it scrolls, whatever part of it is in view.
+- The cursor is drawn on the character it stands on. After the last character of a
+  right-to-left value it is at the value's left end, where the next character will go.
+- In a prompt the value stands right after the prompt. In a dialog's field it is flush right
+  in the field, as in other programs' entries.
+- The keys are what they are in `twin-fm`: Left and Right move through the text in the order
+  it is stored, so in right-to-left text Left moves the cursor to the right on the screen and
+  Right to the left; Home goes to the first character, at the right, and End after the last.
+- The command line and the command history are shell text, read from the left whatever they
+  start with: a Hebrew file name in a command is ordered where it stands, as a terminal that
+  knows Hebrew shows it. The folder in the command line's prompt is read as a path, and each
+  match of a completion as a name.
+
+What is typed is stored, run and saved as it was typed: nothing is added to it.
+
 ### Closing the window
 
 The window's close button asks Twin to quit, as Quit does. While jobs run, Twin asks first, in
@@ -2682,15 +2705,18 @@ is saved, within 5 seconds.
 ### Limits of the window
 
 - Right-to-left text is laid out in the panes, the lines around them, the key bar, the
-  viewer and quick view (see "Right-to-left names" above and what follows it), not yet in text
-  fields (a prompt, the command line, the quick search, the filter), in dialogs, or in a
+  viewer, quick view and the text fields (see "Right-to-left names" above and what follows
+  it), not yet in the lists and tables of dialogs (the conflict dialog, the multi-rename
+  table, the favorites, the history, the jobs panel, the palette's and the menu's titles), or in a
   message that names a file in a sentence (a notice, an error, the log, a dialog's question).
   There the line still runs from the left, and only each Hebrew or Arabic word or phrase in it
   is turned round where it stands: a full stop that ends a Hebrew sentence is drawn at its
   right, a Latin word after Hebrew stays at the right of it, and a number after a Hebrew word
   is drawn at its left, so a name in a message can look different than in its pane
-  (`א 2024.pdf` is drawn `pdf.2024 א` in the pane and `2024 א.pdf` in a message). In a text
-  field the arrow keys move through the text in the order it is stored.
+  (`א 2024.pdf` is drawn `pdf.2024 א` in the pane and `2024 א.pdf` in a message).
+- In a text field the arrow keys move through the text in the order it is stored, not as it
+  is seen, and a click does not place the cursor. An input method's window of candidates
+  opens at the start of the status line, not at the cursor.
 - In the viewer and quick view:
   - A line of only signs and digits among Hebrew lines stays at the left, and a list item's
     second paragraph in rendered Markdown is read from the left, as a code block is.
@@ -3396,7 +3422,7 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
 - Twin's window (`twin-gui`) lays right-to-left text out in the panes, the lines around them,
-  the key bar, the viewer and quick view, not yet in text fields and dialogs, and does not join
+  the key bar, the viewer, quick view and the text fields, not yet in dialogs' lists, and does not join
   Arabic letters; see [Limits of the window](#limits-of-the-window) for that and
   its other limits. In `twin-fm` right-to-left text is up to the terminal.
 
