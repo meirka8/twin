@@ -48,12 +48,30 @@ import (
 //   - Marked: the names in a pane's rows with a folder's branch and the columns after
 //     them, the key bar's titles, a pane's header (its path, its branch, its tabs), the
 //     status line's name, owner and link target, the side panel's borders and the values
-//     of info, the viewer's title and the folders of a job's line; and the documents
-//     the viewer and quick view show, line by line, by what each is (bidi_doc.go). Twin's
-//     own English is never marked.
-//   - Text that is not marked yet (text fields, dialogs, and the messages that hold a
-//     name in a sentence: notices, errors, the log, a dialog's question) is reordered by
-//     cellgrid's rule for loose text, which keeps to the words of a phrase.
+//     of info, the viewer's title and the folders of a job's line; the documents the
+//     viewer and quick view show, line by line, by what each is (bidi_doc.go); the value
+//     of every text field (bidi_input.go); and what a dialog draws as a value of its own:
+//     the conflict dialog's name, folders and "New name for NAME", the two names of a
+//     multi-rename row, the paths of the favorites, Recent and the history, the entry a
+//     job works on in the jobs panel, the paths of the sync plan and its two folders, the
+//     name or folder in the titles of the find, pack, owner and permissions dialogs and
+//     of the user menu, the drive picker's models, labels, types, mount points and hosts,
+//     the Connect dialog's targets and folders with the line under its field, the user
+//     menu's keys and titles, and a plugin's title and help in the palette and on the
+//     help screen. Twin's own English is never marked.
+//   - A dialog's value is marked by what it is, where it is drawn, after it is cut: a
+//     name (name), a path (path), a host as ssh writes it (target), a text of the config
+//     (text), the lines a help text wraps into (paragraph), the keys of an action (keys).
+//     Where Twin cuts a whole line that holds one value ("Owner of NAME"), the cut stays
+//     the line's and the value is found in what is left (inside). Two values on a row are
+//     two texts, with Twin's separator outside both. The "…" of a cut is inside the text
+//     it fell in, as in a pane's name, and outside at the left of a path that lost its
+//     start, as in a header.
+//   - Not marked, on purpose: a sentence that holds a name, built in the model or in an
+//     error (a notice, an error, a line of the log, a question, a prompt's label, a job's
+//     title and its errors). It is reordered by cellgrid's rule for loose text, which
+//     keeps to the words of a phrase and so keeps a path's folders in their order, where
+//     one field around the sentence would swap them.
 //
 // Which characters are right-to-left is asked of the unicode package and a short list,
 // by blocks (rtlBlock, rtlWeak): Twin's own programs must not come to depend on a table of
@@ -277,6 +295,86 @@ func (b bidiMarks) entry(f file, s string) string {
 		return b.path(s)
 	}
 	return b.name(s)
+}
+
+// inside marks the value in s, a line of Twin's that was made of the words before, a value
+// and the words after, and then cut to its cells: what stands after before, and ahead of
+// after when uncut says the cut took nothing (else the line's end is the value's, with the
+// "…" of its cut), goes through mark; Twin's words stay outside. A line that lost its
+// first words to the cut is s itself, left to the rule for unmarked text. So the cut is
+// twin-fm's, of the whole line, and the value is still a text of its own: "Owner of א.txt",
+// "New name for א.txt:".
+func (b bidiMarks) inside(s, before, after string, uncut bool, mark func(string) string) string {
+	rest, ok := strings.CutPrefix(s, before)
+	if !bool(b) || !ok {
+		return s
+	}
+	end := ""
+	if value, ok := strings.CutSuffix(rest, after); ok && uncut {
+		rest, end = value, after
+	}
+	return before + mark(rest) + end
+}
+
+// paragraph marks lines, the lines a text of its own was wrapped into (a plugin's help, as
+// the config has it), each as a piece of the whole: read from the side of the first letter
+// of whole, the text before it was wrapped, as a paragraph is. The blanks a box pads a
+// line with stay outside. It returns lines itself, changed in place.
+func (b bidiMarks) paragraph(lines []string, whole string) []string {
+	if !b {
+		return lines
+	}
+	rtl, first := direction(whole)
+	if !rtl {
+		return lines
+	}
+	start := sdsLTR
+	if first {
+		start = sdsRTL
+	}
+	for i, line := range lines {
+		body := strings.TrimRight(line, " ")
+		if has, _ := direction(body); has {
+			lines[i] = marked(start, body) + line[len(body):]
+		}
+	}
+	return lines
+}
+
+// keys marks s, the keys of an action as Twin lists them ("Alt+C F5"), as one text read
+// from the left: the list is Twin's, in Twin's order, and only a key bound to a letter of
+// a right-to-left script ([keys]) would turn the keys beside it round.
+func (b bidiMarks) keys(s string) string {
+	if !b {
+		return s
+	}
+	if rtl, _ := direction(s); !rtl {
+		return s
+	}
+	return marked(sdsLTR, s)
+}
+
+// target marks s, a host as ssh writes one, "user@host:port", or what is left of it once
+// it is cut: the user and the host are each a name of its own, and the "@" and the ":"
+// stay outside the marks, as a path's slashes do. It is read from the left in any script.
+func (b bidiMarks) target(s string) string {
+	if !b {
+		return s
+	}
+	if rtl, _ := direction(s); !rtl {
+		return s
+	}
+	var out strings.Builder
+	for s != "" {
+		i := strings.IndexAny(s, "@:")
+		if i < 0 {
+			out.WriteString(b.name(s))
+			break
+		}
+		out.WriteString(b.name(s[:i]) + s[i:i+1])
+		s = s[i+1:]
+	}
+	return out.String()
 }
 
 // pathCut is what stands for the start of a path that was cut (truncateStart).

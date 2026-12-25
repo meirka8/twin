@@ -194,8 +194,9 @@ func (c packModal) paneView(m *model, width, height int) string {
 	title := "Pack " + what + " into "
 	// The destination is local (packTargets refuses another), so "~" is the home
 	crumb, _ := breadcrumb(c.req.dest, m.home, max(room-ansi.StringWidth(title), 1))
+	// In a window the name and the folder are each a text of its own between Twin's words.
 	lines := []string{
-		title + crumb,
+		"Pack " + m.styles.bidi.name(what) + " into " + m.styles.bidi.path(crumb),
 		"",
 		mark(packFieldName) + packNameLabel + m.styles.bidi.input(in, fieldBox),
 	}

@@ -581,22 +581,36 @@ func (c connectModal) statusLines(m *model, room int) []string {
 	if m.env.asciiOnly {
 		ell = "..."
 	}
-	text, style := "", st.secondary
+	// A note is a sentence as it came. The other two are Twin's words around a target and
+	// a folder it holds apart: in a window those are texts of their own in the line (drawn;
+	// bidi.go), marked before the line wraps and mended a line at a time after.
+	text, drawn, style := "", "", st.secondary
 	switch {
 	case c.note != "":
 		text, style = c.note, st.note
 	case c.connecting:
-		text = "Connecting to " + c.label + ell + " (Esc closes; the pane still goes there)"
+		const before, after = "Connecting to ", " (Esc closes; the pane still goes there)"
+		text = before + c.label + ell + after
+		drawn = before + st.bidi.target(safeText(c.label)) + ell + after
 	default:
-		text = c.preview(m)
+		label, where, problem := c.connects(m)
+		if text = problem; label != "" {
+			text = fmt.Sprintf(connectsTo, label, where)
+			drawn = fmt.Sprintf(connectsTo, st.bidi.target(safeText(label)), st.bidi.path(safeText(where)))
+		}
 	}
 	if text == "" {
 		return nil
 	}
-	lines := calculateWrappedLines(safeText(text), room)
+	text = safeText(text)
+	if withoutMarks(drawn) == text { // Always, unless a value is not drawn as itself
+		text = drawn
+	}
+	lines := calculateWrappedLines(text, room)
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(l, " ")
 	}
+	lines = st.bidi.lines(lines)
 	if len(lines) > 2 {
 		lines = lines[:2]
 		lines[1] = ansi.Truncate(lines[1], max(room-1, 0), "") + ell
@@ -607,8 +621,12 @@ func (c connectModal) statusLines(m *model, room int) []string {
 	return lines
 }
 
-// preview says what Enter connects to, or why the typed text cannot be connected to.
-func (c connectModal) preview(m *model) string {
+// connectsTo is the line that says what Enter connects to: a target, then a folder.
+const connectsTo = "Enter connects to %s, %s"
+
+// connects is what Enter connects to, the target's label and the folder there, or with no
+// label why the typed text cannot be connected to ("" for no text).
+func (c connectModal) connects(m *model) (label, where, problem string) {
 	choices := m.connectChoices(c.input.Value())
 	var t sshTarget
 	var dir string
@@ -616,21 +634,21 @@ func (c connectModal) preview(m *model) string {
 	case c.cursor >= 0 && c.cursor < len(choices):
 		t, dir = choices[c.cursor].target()
 	case strings.TrimSpace(c.input.Value()) == "":
-		return ""
+		return "", "", ""
 	default:
 		var err error
 		if t, dir, err = parseSSHTarget(c.input.Value()); err != nil {
-			return err.Error()
+			return "", "", err.Error()
 		}
 	}
-	where := "the home folder"
+	where = "the home folder"
 	switch {
 	case strings.HasPrefix(dir, "/"):
 		where = dir
 	case dir != "":
 		where = "~/" + dir
 	}
-	return fmt.Sprintf("Enter connects to %s, %s", t.label(), where)
+	return t.label(), where, ""
 }
 
 // hintLines are the dialog's key hints, wrapped to room cells.
@@ -717,7 +735,7 @@ func (c connectModal) layout(m *model, width, height int) (string, []int, int) {
 		if dir != "" {
 			where = safeText(dir)
 		}
-		list = append(list, choiceLine(m, safeText(t.label()), where, room, i == cursor))
+		list = append(list, choiceLine(m, safeText(t.label()), where, st.bidi.path, room, i == cursor))
 		at = append(at, i)
 		recents++
 	}
@@ -732,7 +750,7 @@ func (c connectModal) layout(m *model, width, height int) (string, []int, int) {
 		if i == cursor {
 			cursorLine = len(list)
 		}
-		list = append(list, choiceLine(m, safeText(choices[i].host.Name), hostDetail(choices[i].host), room, i == cursor))
+		list = append(list, choiceLine(m, safeText(choices[i].host.Name), hostDetail(choices[i].host), st.bidi.target, room, i == cursor))
 		at = append(at, i)
 	}
 
@@ -774,8 +792,11 @@ func (c connectModal) layout(m *model, width, height int) (string, []int, int) {
 }
 
 // choiceLine is an entry's line in room cells: its name and, dimmed, its detail; the
-// cursor's highlighted. Both are drawn through safeText already.
-func choiceLine(m *model, name, detail string, room int, onCursor bool) string {
+// cursor's highlighted. Both are drawn through safeText already. In a window each is a
+// text of its own once it is cut (bidi.go): the name as a host is written, user, host and
+// port, and the detail through mark, a folder as a path and what a host stands for as a
+// host.
+func choiceLine(m *model, name, detail string, mark func(string) string, room int, onCursor bool) string {
 	lead := "  "
 	if onCursor {
 		lead = "> "
@@ -785,7 +806,8 @@ func choiceLine(m *model, name, detail string, room int, onCursor bool) string {
 		nameW = min(nameW, max((room-2)*3/5, 1))
 	}
 	name = truncateMiddle(name, nameW)
-	detail = ansi.Truncate(detail, max(room-2-ansi.StringWidth(name)-2, 0), "…")
+	detail = mark(ansi.Truncate(detail, max(room-2-ansi.StringWidth(name)-2, 0), "…"))
+	name = m.styles.bidi.target(name)
 	plain, styled := name, name
 	if detail != "" {
 		plain += "  " + detail

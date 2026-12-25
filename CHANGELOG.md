@@ -41,7 +41,11 @@ The versions before 1.0 are one per phase of the roadmap, so each entry is a sum
   in a pane. Text fields read the same way: a value from the side of its first letter, the
   cursor on the character it stands on, a prompt's value after the prompt and a dialog's
   flush right in its field; the command line and its history are shell text, read from the
-  left. `[gui] bidi = false` turns it off. In dialogs' lists and in messages only each
+  left. Dialogs show a name, a path, a host or a plugin's text as a value of its own the same
+  way: the conflict dialog, the Multi-Rename table, the favorites and the history, the jobs
+  panel's current entry, the plan of Synchronize Directories, the drive picker, the Connect
+  dialog, the user menu, the palette and the help screen. `[gui] bidi = false` turns it off.
+  In a sentence that names a file (a question, a notice, an error, the log) only each
   Hebrew or Arabic word is turned round where it stands, and Arabic letters are not joined
   yet. `twin-fm` is unchanged: there the terminal lays the text
   out.

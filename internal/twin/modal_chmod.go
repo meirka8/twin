@@ -242,8 +242,10 @@ func (s bitState) box() string {
 func (c chmodModal) paneView(m *model, width, height int) string {
 	room := max(width-m.styles.popup.GetHorizontalFrameSize(), 0)
 	var s strings.Builder
-	what := "Permissions of " + countItems(c.files)
-	s.WriteString(truncateMiddle(safeText(what), room) + "\n\n")
+	// In a window the name after Twin's words is a text of its own (bidi.go).
+	const label = "Permissions of "
+	what := truncateMiddle(safeText(label+countItems(c.files)), room)
+	s.WriteString(m.styles.bidi.inside(what, label, "", false, m.styles.bidi.name) + "\n\n")
 	if c.recursive {
 		tabs := [2]string{gridFiles: " Files ", gridDirs: " Folders "}
 		tabs[c.tab] = m.styles.cursor.Render(tabs[c.tab])

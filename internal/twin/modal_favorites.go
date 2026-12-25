@@ -89,7 +89,9 @@ func (f favoritesModal) body(m *model, width int) (string, []int) {
 	s.WriteString("Favorites\n\n")
 	rows := []int{-1, -1}
 	item := func(i int, path string) {
-		path = truncateStart(safeText(path), room-2) // A mount point can be named anything
+		// A mount point can be named anything. In a window a path is marked a folder at a
+		// time (bidi.go), the "…" of its cut outside.
+		path = m.styles.bidi.path(truncateStart(safeText(path), room-2))
 		if i == cursor {
 			s.WriteString(m.styles.cursor.Render("> " + path))
 		} else {

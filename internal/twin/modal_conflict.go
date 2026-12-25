@@ -499,7 +499,8 @@ func (c conflictModal) paneView(m *model, width, height int) string {
 	title := fmt.Sprintf("%s: conflict %d of %d", transferAction(c.move), c.total-len(c.conflicts)+1, c.total)
 	head := []string{
 		st.conflictTitle.Render(ansi.Truncate(title, inner, "…")),
-		lipgloss.NewStyle().Bold(true).Render(truncateMiddle(safeText(cf.Source.Name), inner)),
+		// In a window the name is a text of its own, as a pane draws it (bidi.go).
+		lipgloss.NewStyle().Bold(true).Render(st.bidi.name(truncateMiddle(safeText(cf.Source.Name), inner))),
 	}
 	exists := "already exists in the destination"
 	if cf.kind() == dirOnDir {
@@ -603,7 +604,8 @@ func (c conflictModal) table(m *model, cf fileConflict, width int, full bool) []
 		}
 		lines := []string{row("", bold.Render("Source"), bold.Render("Destination"))}
 		if full {
-			lines = append(lines, row("In", src.dir, dst.dir))
+			// Each side's folder is a path of its own, marked a folder at a time once it is cut.
+			lines = append(lines, row("In", st.bidi.path(ansi.Truncate(src.dir, col, "…")), st.bidi.path(ansi.Truncate(dst.dir, col, "…"))))
 		}
 		lines = append(lines,
 			row("Size", mark(src.size, src.larger, "larger", col), mark(dst.size, dst.larger, "larger", col)),
@@ -625,7 +627,7 @@ func (c conflictModal) table(m *model, cf fileConflict, width int, full bool) []
 	side := func(name string, s conflictSide) []string {
 		lines := []string{bold.Render(ansi.Truncate(name, width, "…"))}
 		if full {
-			lines = append(lines, indent+ansi.Truncate(s.dir, w, "…"))
+			lines = append(lines, indent+st.bidi.path(ansi.Truncate(s.dir, w, "…")))
 		}
 		lines = append(lines, indent+mark(s.size, s.larger, "larger", w), indent+mark(s.age, s.newer, "newer", w))
 		if full {
@@ -711,8 +713,12 @@ func (c conflictModal) renameField(m *model, cf fileConflict, width int) []strin
 	c.input.SetStyles(st.input)
 	field := max(width-st.inputPrompt.GetHorizontalFrameSize(), 0)
 	c.input.SetWidth(max(field-ansi.StringWidth(c.input.Prompt)-1, 1))
+	// The line is Twin's, the name in it a text of its own.
+	const label, colon = "New name for ", ":"
+	asked := label + safeText(cf.Source.Name) + colon
+	cut := ansi.Truncate(asked, width, "…")
 	lines := []string{
-		ansi.Truncate("New name for "+safeText(cf.Source.Name)+":", width, "…"),
+		st.bidi.inside(cut, label, colon, cut == asked, st.bidi.name),
 		// Cut rather than wrapped, so that the field is one line however narrow.
 		st.inputPrompt.Render(padRight(ansi.Truncate(st.bidi.input(c.input, fieldBox), field, ""), field)),
 		st.secondary.Render(ansi.Truncate("Enter renames, Esc goes back", width, "…")),
@@ -775,7 +781,8 @@ func (c conflictModal) statusView(m *model) string {
 		return ""
 	}
 	cf := c.conflicts[0]
-	name := truncateMiddle(safeText(cf.Source.Name), 32)
+	// The name is a text of its own in Twin's line, cut before it is marked.
+	name := m.styles.bidi.name(truncateMiddle(safeText(cf.Source.Name), 32))
 	width := max(m.width-m.styles.conflict.GetHorizontalFrameSize(), 0)
 	var text string
 	if c.renaming {

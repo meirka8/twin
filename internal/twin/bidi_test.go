@@ -29,6 +29,9 @@ import (
 // holds besides the styles'.
 var sdsMark = regexp.MustCompile(`\x1b\[[012]\]`)
 
+// emptyField matches a start and its end with no cell between them, only styles.
+var emptyField = regexp.MustCompile(`\x1b\[[12]\](\x1b\[[0-9;:]*m)*\x1b\[0\]`)
+
 // unmarked is frame without its marks.
 func unmarked(frame string) string { return sdsMark.ReplaceAllString(frame, "") }
 
@@ -382,6 +385,47 @@ func TestBidiMarksAtClusterEdges(t *testing.T) {
 			return "> " + marks.shell(c+he+" | "+he+c) + "  " + matchNames(marks, c+he+"/  "+he+c+"  +1 more")
 		}},
 	}...)
+	// The values a dialog draws (bidi.go): a value in a line of Twin's, two names and an
+	// arrow, a path before what Twin writes after it, a host, a title and its keys, and the
+	// lines of a text and of a line that wrap.
+	contexts = append(contexts, []struct {
+		name string
+		draw func(marks bidiMarks, c string) string
+	}{
+		{"a value in a line of Twin's", func(marks bidiMarks, c string) string {
+			p := c + he + c
+			return marks.inside("Owner of "+p, "Owner of ", "", false, marks.name) + " | " + marks.inside("New name for "+p+":", "New name for ", ":", true, marks.name) +
+				" | " + marks.inside("on "+c+he+"…", "on ", "", false, marks.name) + " | " + marks.inside("  1/2 files  "+p+"/"+p, "  1/2 files  ", "", false, marks.path)
+		}},
+		{"two names and an arrow, a title between Twin's words", func(marks bidiMarks, c string) string {
+			p := c + he + c
+			return "! " + marks.name(p) + "   → " + marks.name(p) + " | Pack " + marks.name(p) + " into " + marks.path("/x/"+p) + " | Below " + marks.path(p+"/"+p)
+		}},
+		{"a path before Twin's dot, count and word", func(marks bidiMarks, c string) string {
+			p := c + he + c
+			return "> " + marks.path("…"+p+"/"+p) + " • | " + marks.path("/"+p) + " +2 | " + marks.path(p) + "  unmounting… | " + marks.path(p) + " ⇄ " + marks.path(p)
+		}},
+		{"a host, and a label in its column", func(marks bidiMarks, c string) string {
+			p := c + he + c
+			return "  " + marks.target(p) + "  " + marks.target(p+"@"+p+":22") + " | ⏏ " + padRight(marks.name(p), 6) + "  " + padRight(marks.text(c+he), 4) + "  " + marks.path("/"+p)
+		}},
+		{"a title, its keys and the user menu's key", func(marks bidiMarks, c string) string {
+			p := c + he + c
+			return marks.text(p) + " " + marks.keys(c+he+" F5") + " | > " + marks.text(c+he) + "  " + marks.text(p) + " | " + marks.keys(he+c) + "  x"
+		}},
+		{"the lines of a wrapped text", func(marks bidiMarks, c string) string {
+			whole := strings.Repeat(c+he+c+he+" ", 4) + "x" + c + " " + he + c
+			return strings.Join(marks.paragraph(calculateWrappedLines(whole, 7), whole), "│")
+		}},
+		{"a line of Twin's that wraps around a host and a path", func(marks bidiMarks, c string) string {
+			p := c + he + c
+			lines := calculateWrappedLines(fmt.Sprintf(connectsTo, marks.target(p+"@"+p), marks.path("/"+p+"/"+c+he+he+he+he+he+he+he+he+he+c)), 9)
+			for i, l := range lines {
+				lines[i] = strings.TrimRight(l, " ")
+			}
+			return strings.Join(marks.lines(lines), "│")
+		}},
+	}...)
 	strip := strings.NewReplacer(sdsRTL, "", sdsLTR, "", sdsEnd, "")
 	// same says how marked is not plain with marks that change no cell: "" when it is.
 	same := func(with, without *cellgrid.Grid, plain, marked string, width int) string {
@@ -417,8 +461,14 @@ func TestBidiMarksAtClusterEdges(t *testing.T) {
 		last, _ := ansi.FirstGraphemeCluster(c+"a", ansi.GraphemeWidth)
 		return len(first) > 1 || len(last) > len(c) || ansi.StringWidth(c) == 0
 	}
+	// The places that wrap a text through a Lip Gloss box cost the most: under the race
+	// detector, which has nothing to find in them, every eighth character goes through them.
+	wraps := []string{"the lines of a wrapped text", "a line of Twin's that wraps around a host and a path"}
 	places := func(with, without *cellgrid.Grid, c string) (tried bool) {
 		for _, ctx := range contexts {
+			if r, _ := utf8.DecodeRuneInString(c); raceEnabled && r%8 != 0 && slices.Contains(wraps, ctx.name) {
+				continue
+			}
 			plain, marked := ctx.draw(bidiOff, c), ctx.draw(bidiOn, c)
 			why := same(with, without, plain, marked, 200)
 			switch {
@@ -1228,6 +1278,22 @@ func TestBidiLeavesTwinFM(t *testing.T) {
 	for name, make := range shownScenes() {
 		scenes = append(scenes, scene{name, make})
 	}
+	// The dialogs that draw file text as values of their own, and the sentences that hold a
+	// name (bidi_dialog_test.go): as they open, and in a terminal too small for them.
+	for _, sc := range dialogScenes() {
+		scenes = append(scenes, scene{sc.name, sc.open})
+		if !raceEnabled {
+			scenes = append(scenes, scene{sc.name + ", narrow", func(t *testing.T) model {
+				m := sc.open(t)
+				m.resize(64, 14)
+				return m
+			}}, scene{sc.name + ", narrow and low", func(t *testing.T) model {
+				m := sc.open(t)
+				m.resize(31, 9)
+				return m
+			}})
+		}
+	}
 	// Names a box wraps its rows for (wrappedName), where a pane's rows, a panel's and the
 	// viewer's are drawn: no mark is left open on a row.
 	for _, width := range widths {
@@ -1253,7 +1319,7 @@ func TestBidiLeavesTwinFM(t *testing.T) {
 			w := inWindow(m)
 			marked := w.render()
 			wholeMarks(t, v.name, marked)
-			if n := len(sdsMark.FindAllString(marked, -1)); n < 8 && v.name != "tiny" && !strings.HasPrefix(v.name, "names a box wraps") || n%2 != 0 {
+			if n := len(sdsMark.FindAllString(marked, -1)); n < 8 && v.name != "tiny" && !strings.HasPrefix(v.name, "names a box wraps") && !strings.Contains(v.name, ", narrow") || n%2 != 0 {
 				t.Errorf("the window's frame has %d marks", n)
 			}
 			if unmarked(marked) != fm {
@@ -1271,8 +1337,12 @@ func TestBidiLeavesTwinFM(t *testing.T) {
 			for y := range g.Height() {
 				fields += len(g.Fields(y))
 			}
-			if fields != len(sdsMark.FindAllString(marked, -1))/2 {
-				t.Errorf("%d fields of %d marks", fields, len(sdsMark.FindAllString(marked, -1)))
+			// But for a text the row's own cut left nothing of: a start and its end with no
+			// cell between them, which is no field (a prompt longer than the terminal).
+			if empty := len(emptyField.FindAllString(marked, -1)); fields != len(sdsMark.FindAllString(marked, -1))/2-empty {
+				t.Errorf("%d fields of %d marks, %d of them around nothing", fields, len(sdsMark.FindAllString(marked, -1)), 2*empty)
+			} else if empty > 0 && !strings.Contains(v.name, ", narrow") {
+				t.Errorf("%d texts are marked with no cell in them", empty)
 			}
 			off := false
 			w.cfg.GUI.Bidi = &off
@@ -1793,6 +1863,15 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 	}
 	for name, make := range shownScenes() {
 		scenes = append(scenes, scene{name: name, height: 24, step: 21, make: func(t *testing.T, _ model) model { return make(t) }})
+	}
+	// The dialogs that draw file text as values of their own, and the sentences that hold a
+	// name (bidi_dialog_test.go; TestBidiDialogFields pins their fields at one size).
+	for _, sc := range dialogScenes() {
+		step := max(sc.step, 12)
+		if raceEnabled {
+			step *= 2 // Three widths of each there: a click on a dialog is costly to try
+		}
+		scenes = append(scenes, scene{name: sc.name, height: 24, step: step, make: func(t *testing.T, _ model) model { return sc.open(t) }})
 	}
 	for _, sc := range scenes {
 		t.Run(sc.name, func(t *testing.T) {

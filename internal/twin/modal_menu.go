@@ -123,7 +123,9 @@ func (mm menuModal) body(m *model, width, height int) (string, []int) {
 	var s strings.Builder
 	s.WriteString(ansi.Truncate("User menu", room, "…") + "\n")
 	if mm.on != "" {
-		s.WriteString(m.styles.secondary.Render(truncateMiddle("on "+safeText(mm.on), room)) + "\n")
+		// In a window the name after Twin's word is a text of its own (bidi.go).
+		on := m.styles.bidi.inside(truncateMiddle("on "+safeText(mm.on), room), "on ", "", false, m.styles.bidi.name)
+		s.WriteString(m.styles.secondary.Render(on) + "\n")
 	}
 	s.WriteString("\n")
 	rows := mm.rowsIn(m, width, height)
@@ -150,13 +152,16 @@ func (mm menuModal) body(m *model, width, height int) (string, []int) {
 	for i := top; i < min(top+rows, len(mm.entries)); i++ {
 		e := mm.entries[i]
 		k := safeText(e.Key)
-		k += strings.Repeat(" ", keyWidth-ansi.StringWidth(k))
+		pad := strings.Repeat(" ", keyWidth-ansi.StringWidth(k))
 		title := safeText(e.Title)
 		if keyWidth > 0 {
 			title = ansi.Truncate(title, max(room-keyWidth-4, 0), "…")
 		} else {
 			title = ansi.Truncate(title, max(room-2, 0), "…")
 		}
+		// The key and the title are the config's: in a window each is a text of its own, the
+		// column's blanks outside (bidi.go).
+		k, title = m.styles.bidi.text(k)+pad, m.styles.bidi.text(title)
 		switch {
 		case i == cursor && keyWidth > 0:
 			s.WriteString(m.styles.cursor.Render("> " + k + "  " + title))

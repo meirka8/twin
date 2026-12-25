@@ -425,13 +425,15 @@ func (mr multiRenameModal) row(m *model, i, inner int) string {
 	arrow := m.jobGlyphs().arrow
 	room := max(inner-ansi.StringWidth(mark), 0)
 	newName := safeText(c.to)
+	// In a window each name is a text of its own (bidi.go): the mark, the column's blanks
+	// and the arrow are Twin's and stay outside both.
 	if room < 24 {
-		return style.Render(mark + truncateMiddle(newName, room))
+		return style.Render(mark + st.bidi.name(truncateMiddle(newName, room)))
 	}
 	w := (room - ansi.StringWidth(arrow)) / 2
 	old := truncateMiddle(safeText(mr.files[i].Name), w)
-	old += strings.Repeat(" ", max(w-ansi.StringWidth(old), 0))
-	return style.Render(mark + old + arrow + truncateMiddle(newName, room-w-ansi.StringWidth(arrow)))
+	pad := strings.Repeat(" ", max(w-ansi.StringWidth(old), 0))
+	return style.Render(mark + st.bidi.name(old) + pad + arrow + st.bidi.name(truncateMiddle(newName, room-w-ansi.StringWidth(arrow))))
 }
 
 // statusLine says what Enter would do, or why it would not.

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-gui-org/go-gui/gui"
 
@@ -373,6 +374,13 @@ type bidiScene struct {
 	// change are files written once those of files are committed to that repository, so
 	// that git has a diff of them to show.
 	change []string
+	home   []string // Files of the home folder, as files writes them
+	bin    []string // Programs, name=script, put first in PATH: what stands in for a system's
+	state  string   // The state file's text
+	after  string   // What the screen shows once keys are taken, when the scene must wait for it
+	// pause is waited once the screen shows shows, before the keys of more: a dialog that
+	// came from a result takes no key for half a second (twin's keyGuard).
+	pause time.Duration
 }
 
 // write makes the files of a scene (see bidiScene): a folder for a name ending in "/", a
@@ -536,6 +544,20 @@ func TestBidiScenes(t *testing.T) {
 			})
 		}
 	}
+	// Two folders with a name in both, the second listed below four folders so that the
+	// first pane shows the name first; a plugin and a user menu with Hebrew text and Copy
+	// on a Hebrew letter; ssh hosts; and an lsblk that lists a stick with a Hebrew label.
+	clash := append(slices.Clone(hebrewNames), "גיבוי/אא/", "גיבוי/אב/", "גיבוי/אג/", "גיבוי/אד/", "גיבוי/דוח שנתי 2024.pdf=old", "גיבוי/שלום עולם.txt=old")
+	trees := []string{"מקור/דוח שנתי 2024.pdf", "מקור/שלום עולם.txt", "מקור/חשבונית 1042.pdf", "מקור/תמונות/חופשה 2024.jpg", "מקור/report דוח.pdf",
+		"יעד/דוח שנתי 2024.pdf=old", "יעד/שלום עולם.txt=an older text", "יעד/notes ישן.txt"}
+	plugin := "[[plugin]]\nname = \"heb\"\ntitle = \"גיבוי קבצים\"\nhelp = \"מגבה את הקבצים שנבחרו אל התיקייה השנייה (backup), ואז מציג הודעה ארוכה מאוד כדי שהשורה תישבר לשתיים\"\n" +
+		"program = [\"/bin/true\"]\n[keys]\n\"plugin.heb\" = [\"f11\"]\ncopy = [\"ש\", \"f5\", \"alt+c\"]\n"
+	menu := "[[menu]]\ntitle = \"גיבוי קבצים חשובים\"\nkey = \"ג\"\ncommand = \"true\"\n[[menu]]\ntitle = \"Archive ארכיון (zip)\"\nkey = \"b\"\ncommand = \"true %f\"\n" +
+		"[[menu]]\ntitle = \"מחיקה לצמיתות\"\nkey = \"מ\"\ncommand = \"true %f\"\n"
+	hosts := []string{".ssh/config=Host בית\n  HostName home.example.org\n  User אני\nHost web\nHost גיבוי-ענן\n  HostName backup.example.org\n  Port 2200\n"}
+	lsblk := "#!/bin/sh\ncat <<'JSON'\n" + `{"blockdevices":[{"name":"sdd","path":"/dev/sdd","type":"disk","size":32000000000,"fstype":null,"label":null,"uuid":null,"partuuid":null,"serial":"SER","mountpoints":[null],"rm":true,"hotplug":true,"ro":false,"model":"כונן נייד","tran":"usb",
+ "children":[{"name":"sdd1","path":"/dev/sdd1","type":"part","size":31000000000,"fstype":"vfat","label":"דיסק גיבוי","uuid":"u1","partuuid":"p-d1","serial":null,"mountpoints":["/run/media/me/דיסק גיבוי"],"rm":true,"hotplug":true,"ro":false,"model":null,"tran":null},
+ {"name":"sdd2","path":"/dev/sdd2","type":"part","size":900000000,"fstype":"ext4","label":"photos תמונות","uuid":"u2","partuuid":"p-d2","serial":null,"mountpoints":[null],"rm":true,"hotplug":true,"ro":false,"model":null,"tran":null}]}]}` + "\nJSON\n"
 	for _, sc := range []bidiScene{
 		{name: "1-full-cursor-on", files: hebrewNames, w: 1000, h: 330, cursor: "דוח שנתי 2024.pdf", shows: " דוח שנתי 2024.pdf | "},
 		{name: "1-full-cursor-off", files: hebrewNames, w: 1000, h: 330, shows: " .. | "},
@@ -608,6 +630,29 @@ func TestBidiScenes(t *testing.T) {
 		{name: "24-find", files: hebrewNames, w: 1000, h: 330, then: []string{"alt+f7", "type:*דוח* 2024"}, shows: "*דוח* 2024"},
 		{name: "25-pack-name", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"alt+f5", "home"}, shows: "Name: "},
 		{name: "25-pack-name-the-other-way-after-its-label", files: hebrewNames, w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", then: []string{"alt+f5", "home"}, shows: "Name: ", frame: afterLabel("Name: ")},
+		// The values dialogs draw (step 4b): each a text of its own, and a sentence with a
+		// name in it, which is left to the rule for unmarked text.
+		{name: "26-conflict", files: clash, w: 1000, h: 420, keys: []string{"tab", "down", "enter", "tab"}, cursor: "דוח שנתי 2024.pdf", then: []string{"f5"}, shows: "already exists"},
+		{name: "26-conflict-new-name", files: clash, w: 1000, h: 420, keys: []string{"tab", "down", "enter", "tab"}, cursor: "דוח שנתי 2024.pdf", then: []string{"f5"}, shows: "already exists",
+			pause: 700 * time.Millisecond, more: []string{"r"}, hides: "Overwrite if older"},
+		{name: "27-multi-rename-table", files: mixedNames, w: 1000, h: 560, cursor: "דוח 2024.pdf", then: []string{"insert", "insert", "insert", "insert", "insert", "ctrl+m"}, shows: "Rename 5 items"},
+		{name: "28-favorites", files: project, start: work + "/פרויקט חדש", w: 1000, h: 420, then: []string{"alt+a", "alt+f"}, shows: "Favorites"},
+		{name: "29-history", files: docs, start: work, w: 1000, h: 330, cursor: "תיקייה", then: []string{"enter"}, shows: " .. | ", more: []string{"alt+h"}, hides: "קובץ ראשון.txt"},
+		{name: "30-jobs-panel", files: clash, w: 1000, h: 330, keys: []string{"tab", "down", "enter", "tab"}, cursor: "מסמך חשוב.docx", then: []string{"f5"}, shows: " מסמך חשוב.docx | ",
+			more: []string{"alt+j"}, hides: "רשימת קניות.md"},
+		{name: "31-sync-plan", files: trees, w: 1300, h: 420, keys: []string{"down", "down", "enter", "tab", "down", "enter", "tab"}, after: "notes ישן.txt",
+			then: []string{"ctrl+p", "type:synchronize directories", "enter"}, shows: "choose the way"},
+		{name: "32-palette-plugin", files: hebrewNames, w: 1000, h: 330, config: plugin, then: []string{"ctrl+p", "type:גיבוי"}, shows: "מגבה את"},
+		{name: "32-palette-keys", files: hebrewNames, w: 1000, h: 330, config: plugin, then: []string{"ctrl+p", "type:copy to"}, shows: "F5 Alt+C"},
+		{name: "32-help-plugin", files: hebrewNames, w: 1000, h: 420, config: plugin, then: []string{"f1", "end"}, shows: "מגבה את"},
+		{name: "33-user-menu", files: hebrewNames, w: 1000, h: 330, config: menu, cursor: "דוח שנתי 2024.pdf", then: []string{"f2"}, shows: "User menu"},
+		{name: "34-drive-picker", files: hebrewNames, w: 1000, h: 330, home: hosts, bin: []string{"lsblk=" + lsblk}, then: []string{"alt+f1"}, shows: "SSH hosts"},
+		{name: "35-connect", files: hebrewNames, w: 1000, h: 380, home: hosts, state: `{"remotes":[{"host":"web","path":"/srv/אתר/ציבורי"},{"host":"בית","user":"אני"}]}`,
+			then: []string{"alt+s", "down"}, shows: "Enter connects to"},
+		{name: "36-question", files: mixedNames, w: 1000, h: 380, cursor: "דוח 2024.pdf", then: []string{"shift+f8"}, shows: "(y/n)"},
+		{name: "36-question-on-a-latin-start", files: mixedNames, w: 1000, h: 380, cursor: "report דוח שנתי.pdf", then: []string{"shift+f8"}, shows: "(y/n)"},
+		{name: "37-prompt-label", files: project, start: work + "/פרויקט חדש", w: 1300, h: 230, cursor: "קרא אותי.md", then: []string{"ctrl+p", "type:symlink", "enter"}, shows: "named:"},
+		{name: "38-owner", files: hebrewNames, w: 1000, h: 330, cursor: "דוח שנתי 2024.pdf", then: []string{"ctrl+p", "type:owner", "enter"}, shows: "Owner of"},
 	} {
 		for _, scale := range []float32{1, 1.5} {
 			t.Run(fmt.Sprintf("%s-%gx", sc.name, scale), func(t *testing.T) {
@@ -628,6 +673,29 @@ func TestBidiScenes(t *testing.T) {
 						}
 					}
 					writeSceneFiles(t, sc.change)
+				}
+				for _, f := range sc.home {
+					writeSceneFiles(t, []string{os.Getenv("HOME") + "/" + f}) // Not joined: the file's text comes after its name
+				}
+				if len(sc.bin) > 0 {
+					bin := filepath.Join(os.Getenv("HOME"), "bin")
+					for _, f := range sc.bin {
+						name, _, _ := strings.Cut(f, "=")
+						writeSceneFiles(t, []string{bin + "/" + f})
+						if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+				}
+				if sc.state != "" {
+					path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "twin", "state.json")
+					if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte(sc.state), 0o600); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if sc.config != "" {
 					path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "twin", "config.toml")
@@ -650,6 +718,7 @@ func TestBidiScenes(t *testing.T) {
 					}
 				}
 				var picture *image.RGBA // The window as it was last drawn
+				var shownAt time.Time   // When the screen first showed what the scene shows
 				// The listing is there when both panes show the shortest name: one no pane cuts.
 				listed := ""
 				for _, f := range sc.files {
@@ -679,7 +748,9 @@ func TestBidiScenes(t *testing.T) {
 							press(l, key)
 						}
 					}},
-					{name: "the keys taken", when: func(l *live) bool { return !slices.Contains(sc.keys, "alt+t") || brief(l) }, do: func(l *live) {
+					{name: "the keys taken", when: func(l *live) bool {
+						return (!slices.Contains(sc.keys, "alt+t") || brief(l)) && (sc.after == "" || l.shows(sc.after))
+					}, do: func(l *live) {
 						if sc.cursor != "" {
 							col, row := l.cell(sc.cursor)
 							if col >= l.a.cols/2 { // The scene is of the left pane: the name must be whole there
@@ -693,7 +764,15 @@ func TestBidiScenes(t *testing.T) {
 							press(l, key)
 						}
 					}},
-					{name: "what the scene shows", when: func(l *live) bool { return l.shows(sc.shows) }, do: func(l *live) {
+					{name: "what the scene shows", when: func(l *live) bool {
+						if !l.shows(sc.shows) {
+							return false
+						}
+						if shownAt.IsZero() {
+							shownAt = time.Now()
+						}
+						return time.Since(shownAt) >= sc.pause
+					}, do: func(l *live) {
 						for _, key := range sc.more {
 							press(l, key)
 						}

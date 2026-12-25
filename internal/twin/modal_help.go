@@ -163,13 +163,15 @@ func (m *model) helpLines(width int) []string {
 		}
 		lines = append(lines, m.styles.heading.Render(ansi.Truncate(s.title, width, "…")))
 		for _, e := range s.entries {
-			text := calculateWrappedLines(e.text, textWidth)
+			// In a window a help line that is not Twin's (a plugin's) is one paragraph, and
+			// the keys are Twin's list whatever letter is bound (bidi.go).
+			text := m.styles.bidi.paragraph(calculateWrappedLines(e.text, textWidth), e.text)
 			keys := e.keys
 			if ansi.StringWidth(keys) > keysWidth {
-				lines = append(lines, m.styles.hintKey.Render(ansi.Truncate(keys, width, "…")))
+				lines = append(lines, m.styles.hintKey.Render(m.styles.bidi.keys(ansi.Truncate(keys, width, "…"))))
 				keys = ""
 			}
-			keys += strings.Repeat(" ", max(keysWidth-ansi.StringWidth(keys), 0))
+			keys = m.styles.bidi.keys(keys) + strings.Repeat(" ", max(keysWidth-ansi.StringWidth(keys), 0))
 			for j, t := range text {
 				t = strings.TrimRight(t, " ")
 				if j == 0 {

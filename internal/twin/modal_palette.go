@@ -167,6 +167,9 @@ func (p paletteModal) paneView(m *model, width, height int) string {
 		footer = safeText(m.actions[matches[cursor]].help) // A plugin's comes from the config
 	}
 	footerLines := calculateWrappedLines(footer, inner)
+	if p.note == "" { // The help is a text of its own, read as one paragraph in a window
+		footerLines = st.bidi.paragraph(footerLines, footer)
+	}
 	if len(footerLines) > paletteFooter {
 		footerLines = footerLines[:paletteFooter]
 		footerLines[paletteFooter-1] = ansi.Truncate(footerLines[paletteFooter-1], max(inner-1, 0), "") + "…"
@@ -197,6 +200,8 @@ func paletteRow(m *model, a action, onCursor bool, width int) string {
 	}
 	title := ansi.Truncate(name, width, "…")
 	gap := strings.Repeat(" ", max(width-ansi.StringWidth(title)-ansi.StringWidth(keys), 0))
+	// In a window the title is a text of its own, and the keys are Twin's list (bidi.go).
+	title, keys = st.bidi.text(title), st.bidi.keys(keys)
 	available := a.available(m)
 	switch {
 	case onCursor && available:

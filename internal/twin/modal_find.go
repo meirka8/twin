@@ -186,7 +186,8 @@ func (f findModal) paneView(m *model, width, height int) string {
 		return "  "
 	}
 	crumb, _ := breadcrumb(f.root, m.home, max(room-len("Below "), 1))
-	lines := []string{"Find files", ansi.Truncate("Below "+crumb, room, "…"), ""}
+	// In a window the folder is a path of its own after Twin's word (bidi.go).
+	lines := []string{"Find files", ansi.Truncate("Below "+st.bidi.path(crumb), room, "…"), ""}
 	field := max(room-len(mark(0))-findLabelWidth, 1)
 	for i := range f.inputs {
 		in := f.inputs[i]

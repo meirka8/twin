@@ -316,13 +316,17 @@ func (m *model) jobEntry(in jobInfo, width int, cursor bool) []string {
 		}
 		details = append(details, formatDuration(end.Sub(in.startedAt))+" elapsed")
 	}
-	if in.current != "" && in.state.active() {
-		details = append(details, safeText(in.current))
-	}
 	line := func(parts []string) string {
 		return ansi.Truncate(indent+strings.Join(parts, "  "), width, "…")
 	}
-	return []string{first, line(progress), st.secondary.Render(line(details))}
+	last := line(details)
+	if in.current != "" && in.state.active() {
+		// The entry worked on is a path below the batch, the last thing on the line: in a
+		// window what the line's cut left of it is marked a folder at a time (bidi.go).
+		before := indent + strings.Join(append(slices.Clone(details), ""), "  ")
+		last = st.bidi.inside(line(append(details, safeText(in.current))), before, "", false, st.bidi.path)
+	}
+	return []string{first, line(progress), st.secondary.Render(last)}
 }
 
 // errorsView is the panel's title, hint line and the error lines of the job shown that

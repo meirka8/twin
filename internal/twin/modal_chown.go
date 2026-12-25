@@ -120,7 +120,9 @@ func (c chownModal) update(m *model, msg tea.Msg) (modal, tea.Cmd) {
 func (c chownModal) paneView(m *model, width, height int) string {
 	room := max(width-m.styles.popup.GetHorizontalFrameSize(), 0)
 	var s strings.Builder
-	s.WriteString(truncateMiddle(safeText("Owner of "+countItems(c.files)), room) + "\n\n")
+	// In a window the name after Twin's words is a text of its own (bidi.go).
+	const label = "Owner of "
+	s.WriteString(m.styles.bidi.inside(truncateMiddle(safeText(label+countItems(c.files)), room), label, "", false, m.styles.bidi.name) + "\n\n")
 	row := func(i int, label string, in textinput.Model) {
 		in.SetWidth(max(room-9, 1))
 		in.SetStyles(m.styles.input)

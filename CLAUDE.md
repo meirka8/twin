@@ -433,10 +433,24 @@ only `cmd/twin-fm/main.go` is elsewhere:
   span keeps its text unmarked for the widths, the fitting and the clicks (`span.text`); the
   marked form is `span.drawn`, which only `renderSpans` reads. Twin's own English is never
   marked. The documents of the viewer and quick view are marked line by line where they are
-  drawn (`bidi_doc.go`), and so is the value of every text field (`bidi_input.go`). Left to
-  the grid's rule for unmarked text: the lists and tables of dialogs (step 4b), and every
-  message that holds a name in a sentence (notices, errors, the log, a dialog's question,
-  the jobs panel). A new place that
+  drawn (`bidi_doc.go`), and so is the value of every text field (`bidi_input.go`). A dialog
+  marks what it draws as a value of its own, at its draw site, after the cut: a name through
+  `name`, a path through `path`, a host as ssh writes it through `target` (user, host and port
+  each by itself, `@` and `:` outside), a plugin's or the menu's text through `text`, a help
+  text's wrapped lines through `paragraph` (each line from the side of the whole's first
+  letter, the padding outside) and an action's keys through `keys` (Twin's list, read from the
+  left whatever letter is bound). `inside(s, before, after, uncut, mark)` marks the value in a
+  line of Twin's that was cut as a whole (`Owner of NAME`, `New name for NAME:`, `on NAME`, a
+  job's entry after its counts), so the cut stays twin-fm's; a line that wraps around its
+  values (the Connect dialog's) is marked before it wraps and mended with `lines`. Two values
+  on a row are two texts with Twin's separator outside both (the multi-rename table's arrow,
+  the columns of the drive picker). Left to the grid's rule for unmarked text, on purpose: a
+  sentence built in the model or in an error that holds a name (notices, errors, the log, a
+  question, a prompt's label, a job's title and its errors in the jobs panel); never mark
+  inside one, and never make a whole sentence a text. Tests: `bidi_dialog_test.go`
+  (`dialogScenes`, used by `TestBidiLeavesTwinFM` and `TestBidiFieldsAreOneHit`;
+  `TestBidiDialogFields` pins each row's fields, `TestBidiDialogNarrow` the narrow layouts,
+  `TestBidiDialogMarks` the four helpers). A new place that
   marks text must keep a marked text within one thing a click tells apart, and two such things
   that stand side by side with no box-drawing character, `/`, `|` or two blanks between them
   must each be a `field` (`TestBidiFieldsAreOneHit` sweeps the widths from 4 to 200 for that, every eighth of them under the race detector);
@@ -1346,7 +1360,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 - `modal_connect.go` — the Connect dialog (`sftp_connect`, Alt+S; the header comment has the
   rules): `connectModal`, a `paneView` in the active pane's place (`pickerBox`), opened by
   `m.openConnect`, which rereads the ssh hosts. A `textinput` read live by `parseSSHTarget` (the
-  line under it: `note`, "Connecting to …", else `preview`), then `connectChoices(query)`: the
+  line under it: `note`, "Connecting to …", else what `connects` gives: the target's label and the folder, or why not), then `connectChoices(query)`: the
   recent targets, then `m.sshHosts`, each narrowed by `sahilm/fuzzy` (`fuzzyChoices`); `cursor`
   -1 is the field. Enter (`connect`) and Ctrl+T (`connectInTerminal`); Tab (`complete`); Delete
   forgets a recent target. `m.dialSFTP(paneID, t, dir)` is the one connect path of the dialog and

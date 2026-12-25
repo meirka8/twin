@@ -621,15 +621,17 @@ func (d drivesModal) body(m *model, width, height int) (string, []int, int) {
 // diskLine is a disk's line: its name, model, size, transport and kind, and what the picker
 // is doing to it.
 func diskLine(m *model, d diskInfo, g driveGlyphs) string {
-	parts := []string{safeText(d.name)}
+	// What lsblk names is in a window a text of its own, each part by itself (bidi.go).
+	bd := m.styles.bidi
+	parts := []string{bd.text(safeText(d.name))}
 	if model := strings.TrimSpace(d.id.model); model != "" {
-		parts = append(parts, safeText(model))
+		parts = append(parts, bd.text(safeText(model)))
 	}
 	if d.id.size > 0 {
 		parts = append(parts, formatBytes(d.id.size))
 	}
 	if d.tran != "" {
-		parts = append(parts, safeText(d.tran))
+		parts = append(parts, bd.text(safeText(d.tran)))
 	}
 	switch {
 	case d.system:
@@ -660,6 +662,7 @@ func entryLine(m *model, e pickEntry, g driveGlyphs, cols volumeColumns, room in
 		lead = "> "
 	}
 	var plain, styled string // The line without and with its dimmed parts
+	bd := m.styles.bidi
 	switch e.kind {
 	case pickHost:
 		name := safeText(e.host.Name)
@@ -670,7 +673,9 @@ func entryLine(m *model, e pickEntry, g driveGlyphs, cols volumeColumns, room in
 		}
 		name = truncateMiddle(name, nameW)
 		restW := max(room-2-ansi.StringWidth(name)-2, 0)
-		detail = ansi.Truncate(detail, restW, "…")
+		// In a window the host is a text of its own, and what it stands for is read as
+		// ssh writes it: user, host and port (bidi.go).
+		name, detail = bd.target(name), bd.target(ansi.Truncate(detail, restW, "…"))
 		plain = name
 		styled = name
 		if detail != "" {
@@ -678,11 +683,15 @@ func entryLine(m *model, e pickEntry, g driveGlyphs, cols volumeColumns, room in
 			styled += "  " + m.styles.secondary.Render(detail)
 		}
 	case pickMount:
-		where := safeText(e.path)
-		if doing := m.driveDoing[e.path]; doing != "" {
-			where = truncateStart(where, max(room-2-ansi.StringWidth(doing)-2, 0)) + "  " + doing
+		where, doing := safeText(e.path), ""
+		if d := m.driveDoing[e.path]; d != "" {
+			where, doing = truncateStart(where, max(room-2-ansi.StringWidth(d)-2, 0)), "  "+d
 		}
-		plain = truncateStart(where, max(room-2, 0))
+		plain = truncateStart(where+doing, max(room-2, 0))
+		// The mount point is a path, marked a folder at a time; what is done to it is Twin's.
+		if rest, whole := strings.CutSuffix(plain, doing); whole {
+			plain = bd.path(rest) + doing
+		}
 		styled = plain
 	default:
 		plain, styled = volumeCells(m, e.vol, g, max(room-2, 0), cols.name, cols.fs)
@@ -711,22 +720,27 @@ func volumeCells(m *model, v driveInfo, g driveGlyphs, w, nameMax, fsW int) (pla
 	}
 	fs := safeText(v.id.fsType)
 	where, dim := "not mounted", true
+	more := "" // What Twin writes after a mount point
 	if v.mounted() {
 		where, dim = safeText(v.mounts[0]), false
 		if len(v.mounts) > 1 {
-			where += fmt.Sprintf(" +%d", len(v.mounts)-1)
+			more = fmt.Sprintf(" +%d", len(v.mounts)-1)
+			where += more
 		}
 	}
 	if doing := m.driveDoing[v.path]; doing != "" {
-		where, dim = doing, true
+		where, dim, more = doing, true, ""
 	}
+	// In a window the label, the type and the mount point are each a text of its own, cut to
+	// its column first (bidi.go): the mark, the size and the blanks between are Twin's.
+	bd := m.styles.bidi
 	// The name as wide as the widest, up to two fifths of the line (a LUKS mapping's name is
 	// long), the mount point at least as wide as "not mounted": the type goes first, then the
 	// size, then the name gives way.
 	const sizeW, mountMin = 6, 11
 	rest := w - 2 // The mark and a space
 	nameW := min(max(nameMax, 1), max(rest*2/5, 8), max(rest, 0))
-	cols := []string{fitCell(size, sizeW, true), fitCell(fs, fsW, false)}
+	cols := []string{fitCell(size, sizeW, true), padRight(bd.text(ansi.Truncate(fs, max(fsW, 0), "…")), fsW)}
 	colsW := func() int {
 		n := 0
 		for _, c := range cols {
@@ -744,7 +758,7 @@ func volumeCells(m *model, v driveInfo, g driveGlyphs, w, nameMax, fsW int) (pla
 	if mountW < mountMin-3 { // Too little to tell anything: the name has the line
 		nameW, mountW = max(rest, 0), 0
 	}
-	head := mark + " " + fitCell(truncateMiddle(name, nameW), nameW, false)
+	head := mark + " " + padRight(bd.name(ansi.Truncate(truncateMiddle(name, nameW), max(nameW, 0), "…")), nameW)
 	for _, c := range cols {
 		head += "  " + c
 	}
@@ -753,6 +767,9 @@ func volumeCells(m *model, v driveInfo, g driveGlyphs, w, nameMax, fsW int) (pla
 		return head, head
 	}
 	where = truncateStart(where, mountW)
+	if rest, whole := strings.CutSuffix(where, more); whole { // Twin's own words have nothing to mark
+		where = bd.path(rest) + more
+	}
 	plain = head + "  " + where
 	if dim {
 		return plain, head + "  " + m.styles.secondary.Render(where)

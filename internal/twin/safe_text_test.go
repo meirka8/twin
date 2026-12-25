@@ -580,7 +580,7 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		raw := inWindow(m).render()
 		for _, want := range wants {
 			if !strings.Contains(raw, want) {
-				t.Errorf("%s: no %q in the window's frame:\n%q", where, want, raw)
+				t.Errorf("%s: no %q in the window's frame:\n%q", where, want, sgr.ReplaceAllString(raw, ""))
 			}
 		}
 	}
@@ -692,6 +692,90 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		screen("palette with a plugin "+name, palette)
 		screen("palette note of a plugin "+name, send(t, palette, press(tea.KeyEnter)))
 		assertInert(t, "help with a plugin "+name, strings.Join(odd.helpLines(200), "\n"))
+	}
+
+	// The dialogs' values in a window (bidi.go): a name, a path, a host or a config's text
+	// with right-to-left letters and marks of its own, in each dialog that draws one as a
+	// value. Twin's marks are around it as safeText left it, and its own are text.
+	const shown0 = "שלום?[2]x?[0].txt" // rtlNames[0], as it is drawn
+	target := filepath.Join(base, "יעד")
+	mkdirs(t, base, "יעד", "ניווט/"+forged)
+	writeFiles(t, target, "old", rtlNames[0])
+	big := func(m model) model { return send(t, m, tea.WindowSizeMsg{Width: 200, Height: 40}) }
+	local := big(cursorTo(t, newTestModel(t, hebrew, target), rtlNames[0]))
+	local.leftPane.selected = map[string]fileID{}
+	clash := send(t, local, alt('c'))
+	if _, ok := top(clash).(conflictModal); !ok {
+		t.Fatalf("no conflict dialog: %T, log %q", top(clash), logText(clash))
+	}
+	shows("the conflict dialog on a right-to-left name", clash, "\x1b[1m"+sdsRTL+shown0+sdsEnd, sdsRTL+shown0+sdsEnd+" exists: ", "/"+sdsRTL+"עברית"+sdsEnd, "/"+sdsRTL+"יעד"+sdsEnd)
+	shows("the conflict dialog's new name for a right-to-left name", send(t, clash, key('r')), "New name for "+sdsRTL+shown0+sdsEnd+":  ", "New name for "+sdsRTL+shown0+sdsEnd+": Enter renames") // In the box, and in the status line
+	two := local
+	two.leftPane.selected = map[string]fileID{} // Its own: local's stays empty
+	for _, f := range two.leftPane.files {
+		if f.Name == rtlNames[0] || f.Name == rtlNames[2] {
+			two.leftPane.selected[f.Path] = f.ID
+		}
+	}
+	shows("multi-rename of right-to-left names", send(t, two, ctrl('m')), "  "+sdsRTL+shown0+sdsEnd+" ", "→ "+sdsRTL+shown0+sdsEnd)
+	shows("the pack dialog on a right-to-left name", runAction(t, local, "pack"), "Pack "+sdsRTL+shown0+sdsEnd+" into ", "/"+sdsRTL+"יעד"+sdsEnd)
+	shows("the owner dialog on a right-to-left name", runAction(t, local, "chown"), "Owner of "+sdsRTL+shown0+sdsEnd)
+	shows("the permissions dialog on a right-to-left name", runAction(t, local, "chmod"), "Permissions of "+sdsRTL+shown0+sdsEnd)
+	shows("the find dialog below a right-to-left folder", send(t, local, findKey), "/"+sdsRTL+"עברית"+sdsEnd)
+	faves := local
+	faves.favorites = []string{"/srv/" + forged, "/srv/" + forged + "/" + forged}
+	faves = send(t, faves, alt('f'))
+	faves.drives = []string{"/run/media/user/" + forged} // Opening read the mounts again
+	shows("favorites with right-to-left paths", faves, "> /srv/"+sdsRTL+inert+sdsEnd, "  /srv/"+sdsRTL+inert+sdsEnd+"/"+sdsRTL+inert+sdsEnd, "/run/media/user/"+sdsRTL+inert+sdsEnd)
+	walked := big(newTestModel(t, filepath.Join(base, "ניווט"), target))
+	walked = runAction(t, send(t, cursorTo(t, walked, forged), press(tea.KeyEnter)), "history")
+	shows("the history of right-to-left folders", walked, "/"+sdsRTL+"ניווט"+sdsEnd+"/"+sdsRTL+inert+sdsEnd+" •", "/"+sdsRTL+"ניווט"+sdsEnd+"\x1b")
+	panel := runAction(t, local, "jobs")
+	panel.jobList = []jobInfo{{id: 1, kind: jobCopy, title: "Copy " + forged + " to /mnt/" + forged, dest: "/mnt/" + forged, state: jobRunning, bytes: 1, totalBytes: 2, files: 1, totalFiles: 2,
+		startedAt: goldenNow(), current: forged + "/" + forged}}
+	panel.jobsAt = goldenNow()
+	panel.relayout()
+	shows("the jobs panel on a right-to-left entry", panel, "  "+sdsRTL+inert+sdsEnd+"/"+sdsRTL+inert+sdsEnd)
+	evilStick := strings.NewReplacer(`"label":"A"`, `"label":"שלום`+evil+`"`, `"model":"Stick"`, `"model":"שלום`+evil+`"`).Replace(stickJSON("u1", "/run/media/me/שלום"+evil))
+	(&fakeDrives{lsblk: []string{evilStick}}).install(t)
+	const evilShown = "שלום?]0;pwned???[2J" // "שלום" and evil, as they are drawn
+	sticks := send(t, local, altF1)
+	sticks = send(t, sticks, sshHostsMsg{seq: sticks.sshSeq, hosts: []sshHost{{Name: forged, HostName: forged, User: forged, Port: "22"}}})
+	shows("the drive picker with right-to-left labels", sticks, "⏏ "+sdsRTL+evilShown+sdsEnd, "/run/media/me/"+sdsRTL+evilShown+sdsEnd, "  "+sdsRTL+evilShown+sdsEnd+"  ",
+		"  "+sdsRTL+inert+sdsEnd+"  ", sdsRTL+inert+sdsEnd+"@"+sdsRTL+inert+sdsEnd+":22")
+	bare := local
+	bare.drives = []string{"/mnt/" + forged}
+	bare.driveList = driveListing{read: true, noLsblk: true}
+	bare = send(t, bare, altF1)
+	bare.drives, bare.driveList = []string{"/mnt/" + forged}, driveListing{read: true, noLsblk: true}
+	shows("the drive picker's mount points without lsblk", bare, "> /mnt/"+sdsRTL+inert+sdsEnd)
+	remote := send(t, local, alt('s'))
+	remote = send(t, remote, sshHostsMsg{seq: remote.sshSeq, hosts: []sshHost{{Name: forged, HostName: forged, User: forged}}})
+	remote.remotes = []savedRemote{{Host: forged, User: forged, Path: "/srv/" + forged}}
+	shows("the connect dialog with right-to-left hosts", remote, "  "+sdsRTL+inert+sdsEnd+"@"+sdsRTL+inert+sdsEnd+"  ", "/srv/"+sdsRTL+inert+sdsEnd, "  "+sdsRTL+inert+sdsEnd+"  ")
+	// The line under the field wraps around its target and its folder: each line's marks
+	// are whole, and the folder goes on from the line before.
+	shows("the connect dialog's line on a right-to-left target", send(t, remote, press(tea.KeyDown)),
+		"Enter connects to "+sdsRTL+inert+sdsEnd+"@"+sdsRTL+inert+sdsEnd+",", "/srv/"+sdsRTL+inert+sdsEnd+"\x1b[m")
+	shows("the connect dialog's line, wrapped in its texts", send(t, send(t, remote, press(tea.KeyDown)), tea.WindowSizeMsg{Width: 90, Height: 30}), sdsRTL+"שלום?[2]x?[0]??]0;p")
+	menus := local
+	menus.cfg.Menu = []menuEntry{{Title: forged, Key: "ש", Command: "true"}, {Title: "x", Key: "b", Command: "true %f"}}
+	shows("the user menu with right-to-left titles", send(t, menus, menuKey), "on "+sdsRTL+shown0+sdsEnd, "> "+sdsRTL+"ש"+sdsEnd+"  "+sdsRTL+inert+sdsEnd)
+	plugged := local
+	plugged.setActions(append([]action{{name: "plugin.x", title: forged, help: forged + " " + forged, group: groupPlugins, keys: []string{"ש", "f11"},
+		run: func(*model) tea.Cmd { return nil }}}, defaultActions()...))
+	shows("the palette with a right-to-left plugin", send(t, plugged, ctrl('p')), sdsRTL+inert+sdsEnd+" ", sdsLTR+"ש F11"+sdsEnd, sdsRTL+inert+" "+inert+sdsEnd)
+	shows("the help with a right-to-left plugin", send(t, send(t, plugged, press(tea.KeyF1)), press(tea.KeyEnd)), sdsLTR+"ש F11"+sdsEnd, sdsRTL+inert+" "+inert+sdsEnd)
+	plan := syncKeys(t, local)
+	if _, ok := top(plan).(syncModal); !ok {
+		t.Fatalf("no plan: %T, log %q", top(plan), logText(plan))
+	}
+	shows("the sync plan of right-to-left names", send(t, plan, key('1')), sdsRTL+shown0+sdsEnd+" ", "/"+sdsRTL+"עברית"+sdsEnd+" ", "/"+sdsRTL+"יעד"+sdsEnd)
+	// A sentence with such a name in it is not marked: a question, a notice, the log.
+	asked := send(t, local, delKey)
+	screen("a question about a right-to-left name", asked)
+	if raw := inWindow(asked).render(); !strings.Contains(raw, shown0+"? (y/n)") || strings.Contains(raw, shown0+sdsEnd+"? (y/n)") {
+		t.Errorf("the question is not a sentence left as it is:\n%q", raw)
 	}
 }
 

@@ -88,11 +88,15 @@ func (hm historyModal) body(m *model, width, height int) (string, []int) {
 		s.WriteString("  (none yet)\n")
 	}
 	for i := top; i < min(top+rows, len(h.entries)); i++ {
-		path := safeText(h.entries[historyRow(h, i)].path)
+		path, here := safeText(h.entries[historyRow(h, i)].path), ""
 		if historyRow(h, i) == h.pos {
-			path += " •" // Where the pane is, or was last on the local filesystem
+			here = " •" // Where the pane is, or was last on the local filesystem
 		}
-		path = truncateStart(path, room-2)
+		// In a window the path is marked a folder at a time (bidi.go), Twin's dot outside.
+		path = truncateStart(path+here, room-2)
+		if rest, whole := strings.CutSuffix(path, here); whole {
+			path = m.styles.bidi.path(rest) + here
+		}
 		if i == cursor {
 			s.WriteString(m.styles.cursor.Render("> " + path))
 		} else {

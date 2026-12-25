@@ -2692,6 +2692,34 @@ find, connect, pack, multi-rename, owner and conflict dialogs.
 
 What is typed is stored, run and saved as it was typed: nothing is added to it.
 
+**Right-to-left text in dialogs.** A name, a path or another text of a file, a drive, a host
+or the config that a dialog shows as a value of its own reads as it does in a pane:
+
+- The conflict dialog: the name in question, each side's folder, the name in "New name for
+  …", and the name in the status line under it.
+- The Multi-Rename table: the old name and the new one, each by itself, with the arrow
+  between them where it is.
+- The favorites, Recent and the history list: each path folder by folder. The jobs panel:
+  the entry a job is working on. The plan of Synchronize Directories: each path, and the two
+  folders in its title.
+- The titles of the find, pack, owner and permissions dialogs and of the user menu: the name
+  or the folder in "Below …", "Pack … into …", "Owner of …", "Permissions of …" and "on …".
+- The drive picker: a disk's model, a label, a file system's type, a mount point and the ssh
+  hosts. The Connect dialog: the recent targets with their folders, the hosts, and the target
+  and folder in the line under the field. A target is read as ssh writes it, from the left:
+  the user, the `@`, the host, the port.
+- The user menu's keys and titles, and a plugin's title and help in the palette and on the
+  help screen. A help text that takes several lines is read as one paragraph, every line from
+  the side its first letter is on; the lines stay at the left of their column. A key bound to
+  a Hebrew or Arabic letter stays where it is in the list of an action's keys.
+
+A name that is cut keeps its `…` where the cut is: inside the name when it is cut in the
+middle, at the left of a path that lost its start.
+
+A sentence of Twin's that names a file is not laid out as a whole: a question ("Delete …?"),
+a prompt's label ("Symlink in …, named:"), a notice, an error, a line of the log, a job's
+title in the jobs panel. See [Limits of the window](#limits-of-the-window).
+
 ### Closing the window
 
 The window's close button asks Twin to quit, as Quit does. While jobs run, Twin asks first, in
@@ -2705,15 +2733,15 @@ is saved, within 5 seconds.
 ### Limits of the window
 
 - Right-to-left text is laid out in the panes, the lines around them, the key bar, the
-  viewer, quick view and the text fields (see "Right-to-left names" above and what follows
-  it), not yet in the lists and tables of dialogs (the conflict dialog, the multi-rename
-  table, the favorites, the history, the jobs panel, the palette's and the menu's titles), or in a
-  message that names a file in a sentence (a notice, an error, the log, a dialog's question).
-  There the line still runs from the left, and only each Hebrew or Arabic word or phrase in it
-  is turned round where it stands: a full stop that ends a Hebrew sentence is drawn at its
-  right, a Latin word after Hebrew stays at the right of it, and a number after a Hebrew word
-  is drawn at its left, so a name in a message can look different than in its pane
-  (`א 2024.pdf` is drawn `pdf.2024 א` in the pane and `2024 א.pdf` in a message).
+  viewer, quick view, the text fields and the values dialogs show (see "Right-to-left names"
+  above and what follows it), but not in a sentence of Twin's that names a file: a question
+  ("Delete …?"), a prompt's label, a notice, an error, a line of the log, a job's title in
+  the jobs panel and the errors of a job. There the line still runs from the left, and only
+  each Hebrew or Arabic word or phrase in it is turned round where it stands: a full stop
+  that ends a Hebrew sentence is drawn at its right, a Latin word after Hebrew stays at the
+  right of it, and a number after a Hebrew word is drawn at its left, so a name in a message
+  can look different than in its pane (`א 2024.pdf` is drawn `pdf.2024 א` in the pane and
+  `2024 א.pdf` in a message). The folders of a path in a sentence stay in their order.
 - In a text field the arrow keys move through the text in the order it is stored, not as it
   is seen, and a click does not place the cursor. An input method's window of candidates
   opens at the start of the status line, not at the cursor.
@@ -3422,8 +3450,8 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
 - Twin's window (`twin-gui`) lays right-to-left text out in the panes, the lines around them,
-  the key bar, the viewer, quick view and the text fields, not yet in dialogs' lists, and does not join
-  Arabic letters; see [Limits of the window](#limits-of-the-window) for that and
+  the key bar, the viewer, quick view, the text fields and the values dialogs show, not in a
+  sentence that names a file, and does not join Arabic letters; see [Limits of the window](#limits-of-the-window) for that and
   its other limits. In `twin-fm` right-to-left text is up to the terminal.
 
 ## Under the hood

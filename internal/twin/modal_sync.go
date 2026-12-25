@@ -356,7 +356,9 @@ func (sm syncModal) row(m *model, c syncColumns, i int) string {
 	if e.left.kind == sideFolder || e.right.kind == sideFolder {
 		name += "/"
 	}
-	path := padRight(truncateMiddle(safeText(name), c.path), c.path)
+	// In a window the path is marked a folder at a time (bidi.go): the "…" of its cut is
+	// in the folder it fell in, and the columns after it are Twin's.
+	path := padRight(m.styles.bidi.path(truncateMiddle(safeText(name), c.path)), c.path)
 	return path + c.sideCells(e.left) + "  " + m.syncGlyphs().mark(e, sm.action(i)) + c.sideCells(e.right)
 }
 
@@ -498,8 +500,8 @@ func (sm syncModal) paneView(m *model, width, height int) string {
 
 	// Both tops, each cut at its start to half the room left: their ends tell them apart.
 	room := max(inner-ansi.StringWidth(syncTitle)-ansi.StringWidth(g.both)-4, 2)
-	tops := fmt.Sprintf("  %s %s %s", truncateStart(m.displayPath(sm.scan.left), room/2), g.both,
-		truncateStart(m.displayPath(sm.scan.right), room-room/2))
+	tops := fmt.Sprintf("  %s %s %s", st.bidi.path(truncateStart(m.displayPath(sm.scan.left), room/2)), g.both,
+		st.bidi.path(truncateStart(m.displayPath(sm.scan.right), room-room/2)))
 	title := st.heading.Render(cut(syncTitle)) + st.secondary.Render(tops)
 	var lines []string
 	if layout.title {
