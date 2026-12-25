@@ -41,15 +41,19 @@ func (m *model) panelLines(width int) []string {
 		labelWidth = max(labelWidth, ansi.StringWidth(f.label))
 	}
 	var lines []string
+	marks := m.styles.bidi
 	for _, f := range fields {
 		label := m.styles.secondary.Render(padRight(f.label, labelWidth))
 		avail := width - labelWidth - 1
+		// In a window a value that is a file's text is marked, before it is wrapped; then
+		// every line of it gets its marks whole (bidiMarks.lines).
+		value := f.marked(marks)
 		if avail < minInfoValue { // The value under the label, the panel's whole width
 			lines = append(lines, label)
-			lines = append(lines, strings.Split(ansi.Wrap(f.value, max(width, 1), " /-"), "\n")...)
+			lines = append(lines, marks.lines(strings.Split(ansi.Wrap(value, max(width, 1), " /-"), "\n"))...)
 			continue
 		}
-		for i, part := range strings.Split(ansi.Wrap(f.value, avail, " /-"), "\n") {
+		for i, part := range marks.lines(strings.Split(ansi.Wrap(value, avail, " /-"), "\n")) {
 			if i == 0 {
 				lines = append(lines, label+" "+part)
 			} else {
@@ -126,15 +130,16 @@ func (m model) panelHeader(inner int, position []span) borderText {
 	}
 	tries := []try{{label + ": ", true, position}, {label + ": ", true, nil}, {"", true, position}, {"", true, nil}, {label, false, position}, {label, false, nil}}
 	for _, c := range tries {
-		title := c.prefix
+		title, drawn := c.prefix, c.prefix
 		if c.named {
 			r := room(c.prefix, c.note)
 			if name == "" || r < minBorderTitle && r < ansi.StringWidth(name) {
 				continue
 			}
-			title += truncateMiddle(name, r)
+			cut := truncateMiddle(name, r)
+			title, drawn = title+cut, drawn+m.styles.bidi.entry(pn.file, cut) // The name alone is the text
 		}
-		if t := (borderText{title: []span{{text: title, style: titleStyle}}, note: c.note, sep: " "}); t.fits(inner) {
+		if t := (borderText{title: []span{span{text: title, style: titleStyle}.as(drawn)}, note: c.note, sep: " "}); t.fits(inner) {
 			return t
 		}
 	}
@@ -159,5 +164,5 @@ func (m model) panelFooter(inner int) borderText {
 		return borderText{}
 	}
 	path, _ := p.breadcrumb(home, budget) // A search's pattern stays whole
-	return borderText{title: []span{{text: arrow + path, style: m.styles.borderNote}}}
+	return borderText{title: []span{span{text: arrow + path, style: m.styles.borderNote}.as(arrow + p.crumbMarks(m.styles.bidi, path))}}
 }

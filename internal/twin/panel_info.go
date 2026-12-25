@@ -21,8 +21,9 @@ type entryInfo struct {
 	err   error // Why the local details could not be read
 	mode  fs.FileMode
 	size  int64
-	// owner and group are names with their ids: "user (1000)".
+	// owner and group are the names of uid and gid, which info shows after them: "user (1000)".
 	owner, group               string
+	uid, gid                   uint32
 	atime, mtime, ctime, btime time.Time // btime is zero when the filesystem has none
 	dev                        string    // "8:2", major and minor
 	ino                        uint64
@@ -51,8 +52,8 @@ func readInfo(src Source, f file) entryInfo {
 		return info
 	}
 	info.mode, info.size = statxMode(st.Mode), int64(st.Size)
-	info.owner = fmt.Sprintf("%s (%d)", ownerName(st.Uid), st.Uid)
-	info.group = fmt.Sprintf("%s (%d)", groupName(st.Gid), st.Gid)
+	info.owner, info.uid = ownerName(st.Uid), st.Uid
+	info.group, info.gid = groupName(st.Gid), st.Gid
 	stamp := func(t unix.StatxTimestamp) time.Time { return time.Unix(t.Sec, int64(t.Nsec)) }
 	info.atime, info.mtime, info.ctime = stamp(st.Atime), stamp(st.Mtime), stamp(st.Ctime)
 	if st.Mask&unix.STATX_BTIME != 0 {
@@ -126,9 +127,41 @@ func mountByID(id uint64) (point, kind string, ok bool) {
 	return "", "", false
 }
 
-// infoField is a line of the info panel: a label and its value, safe to draw.
+// infoField is a line of the info panel: a label and its value, safe to draw. kind says
+// what of the value is a file's text, for a window (bidi.go): all of it but lead bytes at
+// its start and tail bytes at its end, which are Twin's own words.
 type infoField struct {
 	label, value string
+	kind         infoKind
+	lead, tail   int
+}
+
+// infoKind is what an info value is, as far as marking it goes.
+type infoKind int8
+
+const (
+	infoPlain infoKind = iota // Twin's own text, numbers, times: not marked
+	infoName                  // A file's name
+	infoPath                  // A path: a folder at a time
+	infoText                  // Other text of the filesystem: an owner, a branch
+)
+
+// marked is the field's value as a window draws it: its file text marked, before it is
+// wrapped (see panelLines).
+func (f infoField) marked(marks bidiMarks) string {
+	if !marks || f.kind == infoPlain || f.lead+f.tail > len(f.value) {
+		return f.value
+	}
+	lead, body, tail := f.value[:f.lead], f.value[f.lead:len(f.value)-f.tail], f.value[len(f.value)-f.tail:]
+	switch f.kind {
+	case infoName:
+		body = marks.name(body)
+	case infoPath:
+		body = marks.path(body)
+	default:
+		body = marks.text(body)
+	}
+	return lead + body + tail
 }
 
 // infoFields are the fields the info panel shows of f, listed in pane p, with the details
@@ -138,15 +171,26 @@ func infoFields(f file, info entryInfo, p *pane, sizeKey string, ascii bool) []i
 	var out []infoField
 	add := func(label, value string) {
 		if value != "" {
-			out = append(out, infoField{label, safeText(value)})
+			out = append(out, infoField{label: label, value: safeText(value)})
 		}
 	}
-	name := f.shownName()
-	if f.IsParent {
-		name = filepath.Base(f.Path) + " (..)"
+	// file adds a value that is a file's text of the kind given, with Twin's own words
+	// before and after it.
+	file := func(kind infoKind, label, lead, value, tail string) {
+		if value != "" {
+			lead, tail = safeText(lead), safeText(tail)
+			out = append(out, infoField{label: label, value: lead + safeText(value) + tail, kind: kind, lead: len(lead), tail: len(tail)})
+		}
 	}
-	add("Name", name)
-	add("Path", f.Path)
+	switch {
+	case f.IsParent:
+		file(infoName, "Name", "", filepath.Base(f.Path), " (..)")
+	case f.Shown != "": // A search result: its path below the folder searched
+		file(infoPath, "Name", "", f.Shown, "")
+	default:
+		file(infoName, "Name", "", f.Name, "")
+	}
+	file(infoPath, "Path", "", f.Path, "")
 	mode, size, target := f.Mode, f.Size, f.LinkTarget
 	if info.local && info.err == nil {
 		mode, size, target = info.mode, info.size, info.linkTarget
@@ -155,19 +199,19 @@ func infoFields(f file, info entryInfo, p *pane, sizeKey string, ascii bool) []i
 	add("Size", sizeText(f, size, p, sizeKey, ascii))
 	add("Mode", modeText(mode))
 	if info.local && info.err == nil {
-		add("Owner", info.owner)
-		add("Group", info.group)
+		file(infoText, "Owner", "", info.owner, fmt.Sprintf(" (%d)", info.uid)) // The name alone is the text
+		file(infoText, "Group", "", info.group, fmt.Sprintf(" (%d)", info.gid))
 	} else {
-		add("Owner", f.Owner)
+		file(infoText, "Owner", "", f.Owner, "")
 	}
 	if f.IsSymlink || mode&fs.ModeSymlink != 0 {
-		add("Target", target)
+		file(infoPath, "Target", "", target, "")
 		if info.linkErr != nil {
 			add("Link", "target not read: "+strings.ReplaceAll(info.linkErr.Error(), "\n", "; "))
 		}
 	}
 	if f.Trash != nil {
-		add("From", f.Trash.originalPath)
+		file(infoPath, "From", "", f.Trash.originalPath, "")
 		if !f.Trash.deleted.IsZero() {
 			add("Trashed", infoTime(f.Trash.deleted))
 		}
@@ -183,13 +227,17 @@ func infoFields(f file, info entryInfo, p *pane, sizeKey string, ascii bool) []i
 		add("Inode", strconv.FormatUint(info.ino, 10))
 		add("Links", strconv.FormatUint(uint64(info.nlink), 10))
 		if info.mount != "" {
-			add("Mount", info.mount+" ("+info.fsType+")")
+			file(infoPath, "Mount", "", info.mount, " ("+info.fsType+")")
 		}
 	} else if !f.ModTime.IsZero() {
 		add("Modified", infoTime(f.ModTime))
 	}
 	add("MIME", info.mime)
-	add("Git", gitText(f, p))
+	if state, branch := gitText(f, p); branch != "" {
+		file(infoText, "Git", state+", on ", branch, "") // The branch alone is the text
+	} else {
+		add("Git", state)
+	}
 	switch {
 	case info.err != nil:
 		add("Error", strings.ReplaceAll(info.err.Error(), "\n", "; "))
@@ -276,16 +324,16 @@ func modeText(mode fs.FileMode) string {
 }
 
 // gitText is f's git status in pane p: its mark and the branch; "" outside a repository.
-func gitText(f file, p *pane) string {
+func gitText(f file, p *pane) (state, branch string) {
 	if p.git == nil || f.IsParent {
-		return ""
+		return "", ""
 	}
 	words := [gitMarkCount]string{gitClean: "unchanged", gitUntracked: "untracked", gitStaged: "staged", gitModified: "modified", gitConflicted: "conflicted"}
-	text := words[p.gitMarks[f.Name]]
+	state = words[p.gitMarks[f.Name]]
 	if head := p.git.Head; head != "" && !p.git.Detached {
-		text += ", on " + head
+		branch = head
 	}
-	return text
+	return state, branch
 }
 
 // groupDigits writes n with a comma between groups of three digits: "1,234,567".

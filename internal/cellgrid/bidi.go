@@ -27,7 +27,8 @@ import (
 //   - What no field covers is reordered by a rule that moves as little as it can: the
 //     base direction is left to right, and a run of it ends at a box-drawing character or
 //     block element, at two blanks or more, at "/" and "|", at an arrow, at a Kitty
-//     placeholder and at a field. So the Hebrew words of a phrase come out in their
+//     placeholder and at a field. Which of these a cell is, its first character says: a
+//     slash or a blank that a mark of the text after it joined is one all the same. So the Hebrew words of a phrase come out in their
 //     order, and nothing crosses a border, a column, a folder of a path or a part of a
 //     status line.
 //   - A field that holds a placeholder cell is left as it is: a picture's cells are data.
@@ -279,28 +280,32 @@ func (g *Grid) ToVisual(b *Bidi) {
 	}
 }
 
-// separates reports whether c ends a run of text that no field covers.
+// separates reports whether c ends a run of text that no field covers. It is the cell's
+// first character that says so: a mark that joined a slash, a variation selector after
+// an arrow, are of the same cell and change nothing of what it is.
 func separates(c *Cell) bool {
-	if c.Placeholder {
+	t := c.Text
+	switch {
+	case c.Placeholder:
 		return true
+	case t == "":
+		return false
+	case t[0] == '/' || t[0] == '|':
+		return true
+	case t[0] != 0xe2 || len(t) < 3:
+		return false
 	}
-	switch t := c.Text; len(t) {
-	case 1:
-		return t[0] == '/' || t[0] == '|'
-	case 3:
-		if t[0] != 0xe2 {
-			return false
-		}
-		r, _ := utf8.DecodeRuneInString(t)
-		return r >= 0x2500 && r <= 0x259f || r >= 0x2190 && r <= 0x21ff // Box drawing and block elements, arrows
-	}
-	return false
+	r, _ := utf8.DecodeRuneInString(t)
+	return r >= 0x2500 && r <= 0x259f || r >= 0x2190 && r <= 0x21ff // Box drawing and block elements, arrows
 }
+
+// blankCell reports whether c is a blank: a space, with whatever joined it.
+func blankCell(c *Cell) bool { return c.Text != "" && c.Text[0] == ' ' }
 
 // loose reorders the cells of row y from column x0 to x1, which no field covers: each
 // run between two separators by itself, left to right at its base.
 func (b *Bidi) loose(row []Cell, y, x0, x1 int) {
-	blank := func(i int) bool { return i >= x0 && i < x1 && row[i].Text == " " }
+	blank := func(i int) bool { return i >= x0 && i < x1 && blankCell(&row[i]) }
 	start, rtl := x0, false
 	for i := x0; i <= x1; i++ {
 		end := i == x1 || separates(&row[i]) || blank(i) && (blank(i-1) || blank(i+1))

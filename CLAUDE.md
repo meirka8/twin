@@ -141,7 +141,14 @@ only `cmd/twin-fm/main.go` is elsewhere:
   top). Pure drawing: no I/O. The path is here, not in the content, so `listRows` is the whole
   content height. A `span` carries what a click on it does in named fields, `part` (a
   `headerPart`) and `tab`; `borderText.placement(width)` is where `borderLine` puts the title
-  and the note, and `spanAt(width, x)` finds the span under a cell by it.
+  and the note, and `spanAt(width, x)` finds the span under a cell by it. `span.drawn` is the
+  span's text with the marks of its right-to-left text, for a window (`bidi.go`): only
+  `renderSpans` reads it, so the widths and `headerHit`, which slices `span.text` by cells, go by
+  the unmarked text. `span.as(drawn)` sets it, and only when it takes the cells of the text
+  (the same `ansi.StringWidth`): the second guard of a rule that should never need it (`marked`
+  in `bidi.go`). `pathSpan` and `crumbMarks` make the path's; `crumbMarks` works out which bytes
+  are an archive's name or a host's label from the pane (the name whole, or what a cut left of
+  it), never from the text, where a folder's own name may hold `:`.
 - `pane_git.go` — `m.gitCmd(p, refresh)` is the only place git is wired to a pane: it asks
   `gitCache` for the status inside a command and `gitLoadedMsg` installs it (marks, branch);
   nothing else calls git. `m.setGit` starts or stops it when `[view] git` changes. A failure is
@@ -378,18 +385,45 @@ only `cmd/twin-fm/main.go` is elsewhere:
   So twin-fm's frames are byte for byte what they were (`TestBidiLeavesTwinFM`), and a window's
   frame without its marks is twin-fm's. Marks go on last, after truncation, never before
   wrapping (a wrapped mark is left open over the line's end; `TestBidiMarksSurvive` holds what
-  `ansi` and lipgloss do with one). `direction(s)` finds a text's right-to-left characters and
+  `ansi` and lipgloss do with one). `marked(start, s)` is the one place a text gets its marks,
+  and a mark never stands inside a grapheme cluster: what `s` starts with that joins the
+  character before it (a combining or spacing mark, a joiner, a variation selector, an emoji
+  modifier) stays before the start, and what it ends with that joins the one after it (a
+  prepended mark) after the end (`joinedEnds`, `joinsLetter`, which ask the clustering
+  `ansi.StringWidth` counts by, with a letter for the neighbour; no table). So a marked text
+  takes the very cells it takes unmarked, and the layout, which is worked out without the
+  marks, holds: `TestBidiMarksAtClusterEdges` tries every character that reaches a frame.
+  Two marked texts never stand side by side with nothing between them. `direction(s)` finds a text's right-to-left characters and
   whether one comes before any left-to-right letter: `rtlStrong` is the classes R and AL of
   UAX #9 by blocks (`rtlBlock`), without the combining marks (`unicode.M`) and the characters of
   `rtlWeak` (26 ranges: Arabic-Indic digits, their separators, ornaments: numbers and neutrals to
   the rules, so a name of those alone is not marked and is drawn as stored); `ltrLetter` is a
   letter outside those blocks. Twin's own programs import no table of classes;
   `TestBidiDirectionIsTheGrids` holds the property the marks need, for every code point:
-  whatever the grid would turn round, `direction` finds. Marked so far, all in the entry's row or
-  the key bar: the entry names (`fitName`), a folder's branch after its name (`branchLabel`), a
-  column's text (the trash's origin, in `fullRow`) and the key bar's titles. The header (its
-  path, its git branch, the tab labels), the status line, the viewer, text fields and dialogs are
-  step 2 and later, reordered meanwhile by the grid's rule for unmarked text. A new place that
+  whatever the grid would turn round, `direction` finds. `name(s)` is the one place that says how
+  a name is read (from the side of its first letter): every name goes through it, a folder of a
+  path too (`path`), and `entry(f, s)` is what a pane shows for `f` (a search result's is a path).
+  `crumb(s, label, tail)` marks a breadcrumb: its folders, the `…` of one cut at its start
+  outside and at its left, `label` bytes a name of their own (an archive's, a host's), `tail`
+  bytes left as they are (what a search looked for), the spaces at its end outside.
+  `lines(lines)` mends what wrapping does to a marked text: every line gets its marks whole,
+  and the pieces of a wrapped text the direction of the whole; at a line's ends the marks keep
+  to the clusters as `marked` does (a line stands between an indent and padding), and no field
+  of nothing is made. Marked: the entry names
+  (`fitName`), a folder's branch after its name (`branchLabel`), a column's text (the trash's
+  origin, in `fullRow`), the key bar's titles; and the lines around the panes: the header's
+  path (`pane.pathSpan`, `crumbMarks`), its git branch and its tab labels (the number outside;
+  a search's tab, `tabStrip.searches`, only up to what was looked for),
+  the status line's name, owner, link target and trash origin (`entryStatus`), the panel's
+  borders (`panelHeader`, `panelFooter`), info's values that are a file's text
+  (`infoField.kind`, `marked`: before the value is wrapped, then `lines`; the id after an
+  owner's or a group's name is a `tail`, outside), the viewer's title,
+  and the folders of a job's line (`stripLabel`, each of a sync's two by itself). A border's
+  span keeps its text unmarked for the widths, the fitting and the clicks (`span.text`); the
+  marked form is `span.drawn`, which only `renderSpans` reads. Twin's own English is never
+  marked. Left to the grid's rule for unmarked text: the viewer's and quick view's content
+  (step 3), text fields and dialogs, and every message that holds a name in a sentence
+  (notices, errors, the log, a dialog's question, the jobs panel). A new place that
   marks text must keep a marked text within one thing a click tells apart, and two such things
   that stand side by side with no box-drawing character, `/`, `|` or two blanks between them
   must each be a `field` (`TestBidiFieldsAreOneHit` sweeps the widths from 4 to 200 for that, every eighth of them under the race detector);
@@ -1557,7 +1591,8 @@ Outside `internal/twin`:
   of its own) on the path of a cluster that is not ASCII. `Grid.ToVisual(*Bidi)` then moves the
   cells of each field into visual order at the field's direction, and those of unmarked text by a
   rule that keeps to a word or a phrase (left-to-right base; a run ends at box drawing, two blanks,
-  `/`, `|`, an arrow, a placeholder and a field: `separates`); once a parsed frame, in the `Bidi`'s
+  `/`, `|`, an arrow, a placeholder and a field: `separates`, which goes by a cell's first
+  character, as `blankCell` does, so one that a mark of the next text joined is still one); once a parsed frame, in the `Bidi`'s
   memory, with no allocation; a row with no right-to-left text is not looked at. Cells move only
   within their field or run, a wide cluster as one, each with its style; a field with a
   placeholder is left alone. `Bidi.Moved` tells a test where each cell went. The ordering is
@@ -2051,12 +2086,11 @@ terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Gree
 
 Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
 rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
-selection; right-to-left text outside the entries' rows and the key bar (the header with its
-path, its branch and its tab labels, the status line, the
-viewer and quick view, text fields and dialogs are not marked by Twin yet, so `cellgrid`'s rule
-for unmarked text turns each Hebrew or Arabic word or phrase round where it stands, at a
-left-to-right base: a sentence's full stop is at its right, and a name reads otherwise in the
-status line than in its pane), the joining of Arabic letters (each cluster is drawn alone), and
+selection; right-to-left text in the viewer's and quick view's content, in text fields, in
+dialogs and in messages that hold a name in a sentence (they are not marked by Twin yet, so
+`cellgrid`'s rule for unmarked text turns each Hebrew or Arabic word or phrase round where it
+stands, at a left-to-right base: a sentence's full stop is at its right, and a name reads
+otherwise in a message than in its pane), the joining of Arabic letters (each cluster is drawn alone), and
 the arrow keys of a text field following the visual order;
 changing the font's size from the keyboard (Ctrl+plus, Ctrl+minus and Ctrl+0 can be bound in
 `[keys]`, so the window does not take them); the 16 colours of `indexed` are fixed, not a

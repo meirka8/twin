@@ -269,6 +269,9 @@ func hasTabs(m *model) bool { return m.tabs[m.activeSide()].count() > 1 }
 type tabStrip struct {
 	labels  []string
 	current int
+	// searches says which tabs are on a search's results, whose label is the folder
+	// searched and then what was looked for.
+	searches []bool
 }
 
 // tabStrip returns the strip of side s, empty with a single tab.
@@ -277,14 +280,16 @@ func (m *model) tabStrip(s int) tabStrip {
 	if len(t.saved) < 2 {
 		return tabStrip{}
 	}
-	labels := make([]string, len(t.saved))
+	labels, searches := make([]string, len(t.saved)), make([]bool, len(t.saved))
 	for i, p := range t.saved {
 		if i == t.current {
 			p = *m.sidePane(s)
 		}
 		labels[i] = tabLabel(p, m.home)
+		found, ok := p.source.(*searchSource)
+		searches[i] = ok && p.path == found.top
 	}
-	return tabStrip{labels: labels, current: t.current}
+	return tabStrip{labels: labels, current: t.current, searches: searches}
 }
 
 // maxTabLabel is the most cells of a directory's name a tab's label shows; a longer one is
@@ -336,18 +341,31 @@ func (t tabStrip) spans(st *styles, ascii bool, level int) []span {
 		if i > 0 && level != stripNumbers {
 			out = append(out, span{text: bar, style: st.borderNote})
 		}
-		text := strconv.Itoa(i + 1)
+		number := strconv.Itoa(i + 1)
 		switch level {
 		case stripFull:
-			text += " " + label
 		case stripShort:
-			text += " " + truncateMiddle(label, shortTabLabel)
+			label = truncateMiddle(label, shortTabLabel)
+		default:
+			label = ""
 		}
 		style := st.tabOther
 		if i == t.current {
 			style = st.tabCurrent
 		}
-		out = append(out, span{text: text, style: style, part: headerTab, tab: i})
+		if label == "" {
+			out = append(out, span{text: number, style: style, part: headerTab, tab: i})
+			continue
+		}
+		// In a window the label alone is a text, its number outside: a folder's name, and
+		// for a search's tab the folder's before what was looked for (": find …"). Which
+		// of the two a tab is, its pane says: a folder's own name may hold ": ".
+		name := label
+		if i < len(t.searches) && t.searches[i] {
+			name, _, _ = strings.Cut(label, ": ")
+		}
+		drawn := number + " " + st.bidi.name(name) + label[len(name):]
+		out = append(out, span{text: number + " " + label, style: style, part: headerTab, tab: i}.as(drawn))
 	}
 	return append(out, span{text: dash, style: st.borderNote})
 }

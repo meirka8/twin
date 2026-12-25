@@ -290,7 +290,8 @@ func (p previewModal) titled(m *model, box string, width int) string {
 	if name == "" || room < minBorderTitle && room < ansi.StringWidth(name) || room <= 0 {
 		return box
 	}
-	title := borderText{title: []span{{text: truncateMiddle(name, room), style: m.styles.headerPath[activeIndex(true)]}}}
+	cut := truncateMiddle(name, room)
+	title := borderText{title: []span{span{text: cut, style: m.styles.headerPath[activeIndex(true)]}.as(m.styles.bidi.entry(p.file, cut))}}
 	b := st.GetBorderStyle()
 	return borderLine(width, b.TopLeft, b.Top, b.TopRight, borderStyle(st), title) + "\n" + rest
 }

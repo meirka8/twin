@@ -32,6 +32,24 @@ type span struct {
 	// nothing.
 	part headerPart
 	tab  int // The tab, of a span with part headerTab, from 0
+	// drawn is text as a window draws it, with the marks of its right-to-left text
+	// (bidi.go); "" draws text. The widths, the fitting and the clicks go by text alone,
+	// which has no mark: only renderSpans reads drawn.
+	drawn string
+}
+
+// as is s drawn as drawn, which is its text with marks. The border is laid out by the
+// text and drawn by this, so it is taken only if it is as wide as the text: no mark
+// stands inside a cluster (bidi.go, marked), and should one ever, the span is drawn
+// without its marks rather than a cell wider or narrower, which would move the pane
+// beside it away from where a click finds it. The width is all this looks at: two marks
+// whose mistakes cancel would pass, and it is marked and TestBidiMarksAtClusterEdges
+// that keep the cells themselves the text's.
+func (s span) as(drawn string) span {
+	if drawn != s.text && ansi.StringWidth(drawn) == ansi.StringWidth(s.text) {
+		s.drawn = drawn
+	}
+	return s
 }
 
 // spansWidth is the width of spans drawn one after the other with sep between them.
@@ -53,7 +71,11 @@ func renderSpans(spans []span, sep string) string {
 		if i > 0 {
 			b.WriteString(sep)
 		}
-		b.WriteString(s.style.Render(s.text))
+		text := s.text
+		if s.drawn != "" {
+			text = s.drawn
+		}
+		b.WriteString(s.style.Render(text))
 	}
 	return b.String()
 }
@@ -275,11 +297,10 @@ func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 			continue
 		}
 		if path, ok := p.breadcrumb(home, budget); ok || v.cut && budget >= minHeaderPath {
-			title := []span{{text: path, style: pathStyle, part: headerPath}}
 			if len(v.git) > 0 {
-				title[0].text += " " // With the separator's own space, two
-				title = append(title, v.git...)
+				path += " " // With the separator's own space, two
 			}
+			title := append([]span{p.pathSpan(st, path, pathStyle)}, v.git...)
 			return borderText{title: title, note: v.note, sep: " "}
 		}
 	}
@@ -287,10 +308,58 @@ func (p pane) pathHeader(st *styles, l listing, inner int) borderText {
 	// the pane is too narrow even for that.
 	if budget := inner - borderDecor - 1; budget >= minBorderTitle {
 		path, _ := p.breadcrumb(home, budget)
-		return borderText{title: []span{{text: path, style: pathStyle, part: headerPath}}}
+		return borderText{title: []span{p.pathSpan(st, path, pathStyle)}}
 	}
 	path, _ := p.breadcrumb(home, inner)
-	return borderText{title: []span{{text: path, style: pathStyle, part: headerPath}}, bare: true}
+	return borderText{title: []span{p.pathSpan(st, path, pathStyle)}, bare: true}
+}
+
+// pathSpan is the header's span of path, the pane's breadcrumb as it was fitted, a space
+// after it or not: a click on it goes to the folder clicked, and a window draws each of its
+// folders as a text of its own (crumbMarks).
+func (p pane) pathSpan(st *styles, path string, style lipgloss.Style) span {
+	return span{text: path, style: style, part: headerPath}.as(p.crumbMarks(st.bidi, path))
+}
+
+// crumbMarks is crumb, the pane's breadcrumb as it was fitted, marked for a window: its
+// folders each by itself, an archive's name or a host's label before its ":" by itself,
+// and what a search looked for left as it is. Which bytes are the name is worked out from
+// the pane, never read off the text, where a folder's own name may hold ":" or ": find":
+// a breadcrumb either starts with the name whole, or is the end of the whole text after
+// "…" (pane.breadcrumb), and then what is left of the name is still a text of its own.
+func (p pane) crumbMarks(marks bidiMarks, crumb string) string {
+	if !marks {
+		return crumb
+	}
+	label, tail := 0, 0
+	body := strings.TrimRight(crumb, " ")
+	// named is how many bytes of body, after the "…" of a cut, are of name, which the
+	// whole text, name and ":" and the path, starts with.
+	named := func(name, whole string) int {
+		rest, cut := strings.CutPrefix(body, pathCut)
+		if strings.HasPrefix(body, name+":") {
+			return len(name) - (len(body) - len(rest)) // Whole; a name that starts with "…" loses it to crumb
+		}
+		gone := len(whole) - len(rest) // What the cut took
+		if !cut || gone < 0 || gone >= len(name) || !strings.HasSuffix(whole, rest) {
+			return 0
+		}
+		return len(name) - gone
+	}
+	switch src := p.source.(type) {
+	case *archiveSource:
+		name := safeText(src.name)
+		label = named(name, name+":"+safeText(p.path))
+	case *sftpSource:
+		host := safeText(src.label)
+		dir, _ := breadcrumb(p.path, src.home, math.MaxInt)
+		label = named(host, host+":"+dir)
+	case *searchSource:
+		if what := safeText(src.what); p.path == src.top && strings.HasSuffix(body, what) {
+			tail = len(what)
+		}
+	}
+	return marks.crumb(crumb, max(label, 0), tail)
 }
 
 // minHeaderPath is the fewest cells a header cuts the path to, to keep the branch next
@@ -320,7 +389,7 @@ func (p pane) gitSpans(st *styles) (full, short []span) {
 			return nil, nil
 		}
 	}
-	short = []span{{text: head, style: st.branch}}
+	short = []span{span{text: head, style: st.branch}.as(st.bidi.text(head))} // The branch alone is the text: the counts after it are outside
 	full = short
 	var sync []string
 	if s.HasAB && s.Ahead > 0 {

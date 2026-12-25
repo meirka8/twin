@@ -80,21 +80,24 @@ func assertInert(t *testing.T, where, screen string) {
 	}
 }
 
-// assertInertInWindow is assertInert for the frame of a window (a Session's), which also
-// holds the marks of right-to-left text (bidi.go): they are Twin's own, a start and its
-// end on one line, and without them the frame is as inert as twin-fm's. It returns how
-// many texts are marked.
-func assertInertInWindow(t *testing.T, where, screen string) int {
+// assertInertInWindow is assertInert for the frame of a window (a Session's) of m, which
+// also holds the marks of right-to-left text (bidi.go). They are Twin's own: a start and
+// its end on one line, around text that has a right-to-left character (but in the key
+// bar, whose every title is a text), and without them the frame is twin-fm's of the same
+// model, byte for byte, which is inert. So no name, path or text of a file makes a mark,
+// in any place that draws one. It returns the fields of the frame, row by row.
+func assertInertInWindow(t *testing.T, where string, m model) [][]cellgrid.Field {
 	t.Helper()
-	pairs := 0
+	w := inWindow(m)
+	screen := w.render()
 	for _, line := range strings.Split(screen, "\n") {
 		open := false
 		for _, mark := range sdsMark.FindAllString(line, -1) {
 			if start := mark != sdsEnd; start == open {
 				t.Errorf("%s: the marks of %q are not a start and its end, one after the other", where, line)
 				break
-			} else if open = start; !open {
-				pairs++
+			} else {
+				open = start
 			}
 		}
 		if open {
@@ -102,7 +105,31 @@ func assertInertInWindow(t *testing.T, where, screen string) int {
 		}
 	}
 	assertInert(t, where, unmarked(screen))
-	return pairs
+	if unmarked(screen) != m.render() {
+		t.Errorf("%s: the frame without its marks is not twin-fm's", where)
+	}
+	g := cellgrid.Parse(screen, w.width, w.height)
+	if g.Skipped != 0 {
+		t.Errorf("%s: the grid leaves %d things of the frame out", where, g.Skipped)
+	}
+	keys := -1 // The key bar's row, when it is shown
+	if w.bars().keys > 0 {
+		keys = w.height - 1
+	}
+	fields := make([][]cellgrid.Field, g.Height())
+	for y := range g.Height() {
+		fields[y] = slices.Clone(g.Fields(y))
+		for _, f := range fields[y] {
+			text := cellsText(g.Row(y)[f.X0:f.X1])
+			if rtl, _ := direction(text); !rtl && y != keys {
+				t.Errorf("%s: row %d has the field %v around %q, which has no right-to-left character", where, y, f, text)
+			}
+		}
+	}
+	if n := len(sdsMark.FindAllString(screen, -1)); keys < 0 && n%2 != 0 {
+		t.Errorf("%s: %d marks", where, n)
+	}
+	return fields
 }
 
 // Every place that draws a name, a path, an error or a file's text draws it inert, in
@@ -111,7 +138,7 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	screen := func(where string, m model) {
 		t.Helper()
 		assertInert(t, where, m.render())
-		assertInertInWindow(t, where+", in a window", inWindow(m).render())
+		assertInertInWindow(t, where+", in a window", m)
 	}
 	base := filepath.Join(t.TempDir(), "dir\x1b[2J\u202e")
 	src, dst := filepath.Join(base, "src"), filepath.Join(base, "dst")
@@ -154,6 +181,34 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	screen("wide panes", wide)
 	screen("status bar on a hostile link target", cursorTo(t, m, link))
 	screen("info of a hostile link target", send(t, cursorTo(t, m, link), ctrlL))
+	// An owner and a group: here the names a uid and a gid have, on an SFTP pane whatever
+	// the server says. In the status line, and in info with the details read and without.
+	const evilOwner, shownOwner = "ro\x1b[2]ot\u202e\x1b[2J", "ro?[2]ot??[2J"
+	owned := cursorTo(t, wide, hostileNames[0])
+	owned.leftPane.files, owned.leftPane.all = slices.Clone(owned.leftPane.files), slices.Clone(owned.leftPane.all)
+	for _, files := range [][]file{owned.leftPane.files, owned.leftPane.all} {
+		for i := range files {
+			files[i].Owner = evilOwner
+		}
+	}
+	owns := func(where string, m model, texts ...string) {
+		t.Helper()
+		screen(where, m)
+		for _, text := range texts {
+			if frame := ansi.Strip(m.render()); !strings.Contains(frame, text) {
+				t.Errorf("%s: no %q in the frame:\n%s", where, text, frame)
+			}
+		}
+	}
+	owns("status bar with a hostile owner", owned, "| "+shownOwner+" |")
+	ownedInfo := send(t, owned, ctrlL)
+	if !ownedInfo.panel.info.local || ownedInfo.panel.file.Owner != evilOwner {
+		t.Fatalf("info read %+v of %+v", ownedInfo.panel.info, ownedInfo.panel.file)
+	}
+	ownedInfo.panel.info.owner, ownedInfo.panel.info.group = evilOwner, "g"+evilOwner
+	owns("info with a hostile owner and group", ownedInfo, "Owner", shownOwner+" (", "g"+shownOwner+" (")
+	ownedInfo.panel.info.local = false // As a source that is not local has it: the listing's owner
+	owns("info with a listing's hostile owner", ownedInfo, "Owner", shownOwner)
 	// Quick view lists a folder's hostile names; the panel's footer names the hostile path.
 	up := newTestModel(t, base, dst)
 	screen("quick view of a folder of hostile names", send(t, cursorTo(t, up, "src"), ctrlQ))
@@ -417,26 +472,26 @@ func TestHostileNamesRenderInert(t *testing.T) {
 	if len(rtl.leftPane.files) != len(rtlNames)+1 {
 		t.Fatalf("listed %d entries, want %d", len(rtl.leftPane.files), len(rtlNames)+1)
 	}
+	// window checks m as screen does, and that the rows of the left pane hold want texts
+	// marked: the names, or a search result's folders and name. The key bar's titles are
+	// all fields; what else is marked (the header's folders, the status line's name, the
+	// panel's borders and info's values) is checked by assertInertInWindow.
 	window := func(where string, m model, want int) {
 		t.Helper()
 		screen(where, m)
 		w := inWindow(m)
-		raw := w.render()
-		// Besides the names, every title of the key bar is a field, whatever it holds.
-		keys := len(w.keyBarHints())
-		if last := raw[strings.LastIndex(raw, "\n")+1:]; keys == 0 || strings.Count(last, sdsLTR) != keys || strings.Count(last, sdsEnd) != keys {
-			t.Errorf("%s: the key bar has %d keys, and its line is %q", where, keys, last)
+		fields := assertInertInWindow(t, where+", in a window", m)
+		leftW, boxH := w.leftPane.boxSize()
+		names := 0
+		for y := 1; y < boxH-1; y++ {
+			for _, f := range fields[y] {
+				if f.X1 <= leftW {
+					names++
+				}
+			}
 		}
-		if got := assertInertInWindow(t, where+", in a window", raw); got != want+keys {
-			t.Errorf("%s: %d texts are marked in a window, want %d and the key bar's %d:\n%q", where, got, want, keys, raw)
-		}
-		g := cellgrid.Parse(raw, m.width, m.height)
-		fields := 0
-		for y := range g.Height() {
-			fields += len(g.Fields(y))
-		}
-		if g.Skipped != 0 || fields != want+keys {
-			t.Errorf("%s: the grid reads %d fields and leaves %d things out, want %d, the key bar's %d, and 0", where, fields, g.Skipped, want, keys)
+		if keys := len(w.keyBarHints()); names != want || keys == 0 || len(fields[w.height-1]) != keys {
+			t.Errorf("%s: %d texts are marked in the left pane's rows, want %d; the key bar has %d fields for %d keys\n%q", where, names, want, len(fields[w.height-1]), keys, w.render())
 		}
 	}
 	window("right-to-left names", rtl, len(rtlNames))
@@ -464,6 +519,45 @@ func TestHostileNamesRenderInert(t *testing.T) {
 		t.Fatalf("found %q, of which %d are in view", shownNames(results), results.leftPane.listRows())
 	}
 	window("right-to-left search results", results, marked)
+
+	// The borders and the status line of a window mark what they show of a file too: a
+	// branch, a tab's label, a link's target, info's values, a job's folders. Each with
+	// right-to-left letters and marks of its own: Twin's marks are around it, its own are
+	// text. (Every screen above was drawn as a window as well: see screen.)
+	const forged = "שלום\x1b[2]x\x1b[0]\u202e\x1b]0;pwned\x07"
+	const inert = "שלום?[2]x?[0]??]0;pwned?" // As safeText leaves it
+	shows := func(where string, m model, wants ...string) {
+		t.Helper()
+		screen(where, m)
+		raw := inWindow(m).render()
+		for _, want := range wants {
+			if !strings.Contains(raw, want) {
+				t.Errorf("%s: no %q in the window's frame:\n%q", where, want, raw)
+			}
+		}
+	}
+	branch := send(t, rtl, tea.WindowSizeMsg{Width: 160, Height: 28})
+	branch.leftPane.git = &gitStatus{Head: forged, Dirty: 2}
+	shows("a right-to-left branch", branch, sdsRTL+inert+sdsEnd, sdsRTL+"עברית"+sdsEnd)
+	tabbed = send(t, goldenModel(t, 160, 8, fixtureHome(), "/home/user/projects", "/home/user/backup"), ctrl('t'))
+	tabbed.tabs[sideLeft].saved[0].path = "/tmp/" + forged
+	shows("a right-to-left tab", tabbed, "1 "+sdsRTL+"שלום?[2]…") // Cut to a label's cells
+	if err := os.Symlink("../"+forged+"/"+forged, filepath.Join(hebrew, "קישור")); err != nil {
+		t.Fatal(err)
+	}
+	linked := send(t, cursorTo(t, newTestModel(t, hebrew, dst), "קישור"), tea.WindowSizeMsg{Width: 200, Height: 40})
+	shows("the status line on a right-to-left link", linked, sdsRTL+"קישור"+sdsEnd+statusSep, "→ ../"+sdsRTL+inert+sdsEnd+"/"+sdsRTL+inert+sdsEnd)
+	shows("info of a right-to-left link", send(t, linked, ctrlL), "Info: "+sdsRTL+"קישור"+sdsEnd, "../"+sdsRTL+inert+sdsEnd+"/"+sdsRTL+inert+sdsEnd)
+	shows("quick view of a right-to-left link", send(t, linked, ctrlQ), "Quick view: "+sdsRTL+"קישור"+sdsEnd)
+	shows("the viewer on a right-to-left name", send(t, cursorTo(t, linked, rtlNames[0]), press(tea.KeyF3)), sdsRTL+"שלום?[2]x?[0].txt"+sdsEnd)
+	working := linked
+	working.jobList = []jobInfo{
+		{id: 1, kind: jobCopy, dest: "/mnt/" + forged, state: jobRunning, bytes: 1, totalBytes: 2, files: 1, totalFiles: 2, startedAt: goldenNow()},
+		{id: 2, kind: jobSync, from: "/a/" + forged, dest: "/b/" + forged, state: jobRunning, startedAt: goldenNow()},
+	}
+	working.jobsAt = goldenNow()
+	working.relayout()
+	shows("jobs on right-to-left folders", working, "/mnt/"+sdsRTL+inert+sdsEnd, "/a/"+sdsRTL+inert+sdsEnd+" ", " /b/"+sdsRTL+inert+sdsEnd)
 
 	odd := send(t, m, findKey)
 	odd = send(t, odd, tea.PasteMsg{Content: "\x1b]0;x\x07\u202e"})

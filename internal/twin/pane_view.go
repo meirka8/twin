@@ -417,10 +417,7 @@ func fitName(f file, width int, marks bidiMarks) string {
 	if !cut {
 		wrong = ""
 	}
-	if f.Shown != "" {
-		return wrong + marks.path(text) + link
-	}
-	return wrong + marks.text(text) + link
+	return wrong + marks.entry(f, text) + link
 }
 
 // padRight pads s with spaces to width cells.

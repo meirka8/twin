@@ -2623,6 +2623,20 @@ Arabic-Indic digits alone is a number, and is drawn as it is stored. Clicks
 and drags work on a name as on any other. `[gui] bidi = false` draws every character where it is
 stored, as before. What is not there yet is under [Limits of the window](#limits-of-the-window).
 
+The same goes for the lines around the panes, so a name looks the same wherever it is shown:
+
+- A pane's header. The path runs from the left, folder after folder, and each folder's name is
+  read by itself; so are an archive's name before its `:` and a host's. The git branch is read
+  by itself, with its counts after it, and so is each tab's label after its number. A path that
+  is cut keeps its `…` at the left.
+- The status line: the entry's name as its row shows it, the owner, a link's target and the
+  folder a trashed item came from, each by itself between the ` | ` separators.
+- Quick view's and info's borders (the name, and the other pane's folder) and the values info
+  shows of a file: name, path, owner and group (the number after the name stays at its right),
+  link target, mount point and branch, the label at the left. A value that takes several lines
+  is read the same way on each.
+- The viewer's title, and the folders in a job's line of the job strip.
+
 ### Closing the window
 
 The window's close button asks Twin to quit, as Quit does. While jobs run, Twin asks first, in
@@ -2635,15 +2649,16 @@ is saved, within 5 seconds.
 
 ### Limits of the window
 
-- Right-to-left text is laid out for the entries in the panes and the key bar only (see
-  "Right-to-left names" above). Everywhere else (a pane's header, the status line, the viewer and quick view, text
-  fields such as a prompt, the command line, the quick search and the filter, and dialogs) the
-  line still runs from the left, and only each Hebrew or Arabic word or phrase in it is turned
-  round where it stands. There a full stop that ends a Hebrew sentence is drawn at its right, a
-  Latin word after Hebrew stays at the right of it, a number after a Hebrew word is drawn at its
-  left, and a file's name can look different in the status line than in the pane: `א 2024.pdf`
-  is drawn `pdf.2024 א` in the pane and `2024 א.pdf` in the status line. In a text field the
-  arrow keys move through the text in the order it is stored.
+- Right-to-left text is laid out in the panes, the lines around them and the key bar (see
+  "Right-to-left names" above), not yet in the text the viewer and quick view show, in text
+  fields (a prompt, the command line, the quick search, the filter), in dialogs, or in a
+  message that names a file in a sentence (a notice, an error, the log, a dialog's question).
+  There the line still runs from the left, and only each Hebrew or Arabic word or phrase in it
+  is turned round where it stands: a full stop that ends a Hebrew sentence is drawn at its
+  right, a Latin word after Hebrew stays at the right of it, and a number after a Hebrew word
+  is drawn at its left, so a name in a message can look different than in its pane
+  (`א 2024.pdf` is drawn `pdf.2024 א` in the pane and `2024 א.pdf` in a message). In a text
+  field the arrow keys move through the text in the order it is stored.
 - Arabic letters are not joined: each is drawn in the form it has by itself.
 - Files are dragged out of the window on Wayland only: on X11 the window cannot start a drag.
   Nothing can be dropped onto the window, on either. A drag offers a copy, never a move, and
@@ -3328,8 +3343,9 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
   temporary files.
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
-- Twin's window (`twin-gui`) lays right-to-left text out for the entries in the panes and the key bar only, and
-  does not join Arabic letters; see [Limits of the window](#limits-of-the-window) for that and
+- Twin's window (`twin-gui`) lays right-to-left text out in the panes, the lines around them
+  and the key bar, not yet in the viewer's text, text fields and dialogs, and does not join
+  Arabic letters; see [Limits of the window](#limits-of-the-window) for that and
   its other limits. In `twin-fm` right-to-left text is up to the terminal.
 
 ## Under the hood

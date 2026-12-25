@@ -175,6 +175,7 @@ type stripRow struct {
 	glyphStyle lipgloss.Style
 	what       string // "copy 3/10 → " or "delete 2/4 in "
 	where      string // The directory, cut at its start when narrow
+	between    string // What stands between the two directories of where, when it has two
 	// The progress; percent is -1 for a row with a note.
 	percent   int
 	fraction  float64
@@ -200,7 +201,8 @@ func (m *model) jobRow(in jobInfo) stripRow {
 	case in.kind == jobTrash: // Each item goes to the trash of its own filesystem
 	case in.from != "": // Between two folders: a sync and its scan
 		row.what += " "
-		row.where = m.displayPath(in.from) + " " + m.syncGlyphs().both + " " + m.displayPath(in.dest)
+		row.between = " " + m.syncGlyphs().both + " "
+		row.where = m.displayPath(in.from) + row.between + m.displayPath(in.dest)
 	default:
 		row.what += " in "
 		row.where = m.displayPath(in.dest)
@@ -385,6 +387,13 @@ func (m *model) stripLabel(r stripRow, width int) string {
 	where := r.where
 	if room := width - ansi.StringWidth(head); ansi.StringWidth(where) > room {
 		where = truncateStart(where, max(room, min(ansi.StringWidth(where), 1)))
+	}
+	// In a window the directories, as they are cut, are paths marked a folder at a time
+	// (bidi.go), each of the two by itself.
+	if from, to, two := strings.Cut(where, r.between); two && r.between != "" {
+		where = m.styles.bidi.path(from) + r.between + m.styles.bidi.path(to)
+	} else {
+		where = m.styles.bidi.path(where)
 	}
 	text := ansi.Truncate(head+where, width, "…")
 	pad := strings.Repeat(" ", max(width-ansi.StringWidth(text), 0))

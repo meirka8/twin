@@ -7,8 +7,11 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode"
@@ -184,7 +187,8 @@ func TestBidiMarks(t *testing.T) {
 		// has none; nothing for nothing.
 		want := tc.text
 		if tc.in != "" && tc.text == tc.in {
-			want = l(tc.in)
+			lead, _ := joinedEnds(tc.in) // The marks at its start stay before the field
+			want = tc.in[:lead] + l(tc.in[lead:])
 		}
 		if got := bidiOn.field(tc.in); got != want {
 			t.Errorf("field(%q) = %q, want %q", tc.in, got, want)
@@ -208,6 +212,212 @@ func TestBidiMarks(t *testing.T) {
 // would not: it is an L for the grid. Arabic-Indic digits are numbers to the rules, not
 // text of a direction: alone they are moved by no rule, are not marked, and decide no
 // base.
+// joiners are names that start or end with what is one cluster with the character
+// beside it: a spacing mark, a variation selector, a joiner, an emoji modifier, a
+// combining mark and a Hangul vowel at the start, a prepended mark and a joiner at the
+// end. A mark set between the two would make them two, of other cells.
+var joiners = []string{"\u093eשלום", "\ufe0fשלום", "\u200dשלום", "\U0001f3fbשלום", "\u05b8שלום", "\u1160שלום", "\u0d4eשלום", "שלום\u0d4e", "שלום\u200d", "\u093eשלום\u0d4e"}
+
+// joinerModel is twin-fm's model in a folder named odd below a Hebrew one, with a file
+// and a folder of that name in it, and beside it a pane in Brief mode: what is drawn
+// right of the left pane's header shows a header that is a cell too long or too short.
+func joinerModel(t *testing.T, odd string, width, height int) model {
+	t.Helper()
+	dir := hebrewDir + "/" + odd
+	files := map[string]string{dir + "/" + odd + ".txt": "text", dir + "/" + odd + "/x": "x"}
+	for i := range 30 {
+		files[fmt.Sprintf("%s/a/קובץ %02d.txt", dir, i)] = "x"
+	}
+	m := goldenModel(t, width, height, newFixtureFS(files), dir, dir+"/a")
+	return send(t, send(t, send(t, m, press(tea.KeyTab)), alt('t')), press(tea.KeyTab))
+}
+
+// joinerScenes are the places a name is drawn, each with odd in it.
+func joinerScenes(odd string) map[string]func(t *testing.T, m model) model {
+	return map[string]func(t *testing.T, m model) model{
+		"the path": func(_ *testing.T, m model) model { return m },
+		"the name and the status line": func(t *testing.T, m model) model {
+			return cursorTo(t, m, odd+".txt")
+		},
+		"tabs and a branch": func(t *testing.T, m model) model {
+			m = runAction(t, m, "new_tab")
+			m.leftPane.git = &gitStatus{Head: odd, Dirty: 3}
+			return m
+		},
+		"a tab that is not shown": func(t *testing.T, m model) model {
+			m = send(t, cursorTo(t, runAction(t, m, "new_tab"), "a"), press(tea.KeyEnter))
+			m.leftPane.git = &gitStatus{Head: odd, Dirty: 3}
+			return m
+		},
+		"a folder in the folder": func(t *testing.T, m model) model { // Two of them in the path
+			return send(t, cursorTo(t, m, odd), press(tea.KeyEnter))
+		},
+		"info":       func(t *testing.T, m model) model { return send(t, cursorTo(t, m, odd+".txt"), ctrlL) },
+		"the viewer": func(t *testing.T, m model) model { return send(t, cursorTo(t, m, odd+".txt"), press(tea.KeyF3)) },
+	}
+}
+
+// A mark never stands inside a grapheme cluster (bidi.go, marked): for every character
+// that reaches a frame as itself, at the start and at the end of a Hebrew text, in every
+// place Twin puts a marked text, the marked line is the very cells of the unmarked one,
+// each with its text. So a frame's layout, which is worked out without the marks, holds
+// with them, and the guard of a border's span (span.as) has nothing to refuse.
+func TestBidiMarksAtClusterEdges(t *testing.T) {
+	const he = "ש"
+	contexts := []struct {
+		name string
+		draw func(marks bidiMarks, c string) string
+	}{
+		{"alone", func(marks bidiMarks, c string) string { return marks.name(c) }},
+		{"a name's start and end", func(marks bidiMarks, c string) string { return marks.name(c + he + c) }},
+		{"a field's start and end", func(marks bidiMarks, c string) string {
+			return "F5" + marks.field(c+he) + "F6" + marks.field(he+c) + "F7" + marks.field(c)
+		}},
+		{"after a slash and before one", func(marks bidiMarks, c string) string { return marks.path("/x/" + c + he + c + "/" + c + he + "/x") }},
+		{"a path's start and end", func(marks bidiMarks, c string) string { return marks.path(c + he + "/" + he + c) }},
+		{"after a blank and before one", func(marks bidiMarks, c string) string {
+			return "1 " + marks.name(c+he+c) + " 2 " + marks.name(he+c) + " | " + marks.text(c+he) + " | x"
+		}},
+		{"before a colon", func(marks bidiMarks, c string) string { return marks.crumb(he+c+":/"+c+he, len(he+c), 0) }},
+		{"after the cut", func(marks bidiMarks, c string) string {
+			return marks.path("…"+c+he+"/x") + " " + marks.crumb("…"+c+he+c+":/x ", len(c+he+c), 0)
+		}},
+		{"before what a search looked for", func(marks bidiMarks, c string) string {
+			return marks.crumb("/x/"+c+he+c+": find x", 0, len(": find x"))
+		}},
+		{"in brackets", func(marks bidiMarks, c string) string {
+			return " [" + marks.text(c+he+c) + "] @" + marks.name(he+c) + "@"
+		}},
+		{"after an arrow", func(marks bidiMarks, c string) string { return "→ " + marks.path(c+he) + " from " + marks.path(he+c) }},
+		{"an entry of a search", func(marks bidiMarks, c string) string {
+			return marks.entry(file{Shown: "x"}, c+he+"/"+he+c) + " " + marks.entry(file{}, c+he)
+		}},
+		{"wrapped", func(marks bidiMarks, c string) string {
+			// As the panel draws a value: each line after an indent and before the padding.
+			value := infoField{value: strings.Repeat(c+he+c+he+" ", 3) + "x" + c + "/" + c + he + he + he + he + he + he + c + "/" + he + c, kind: infoPath}.marked(marks)
+			lines := marks.lines(strings.Split(ansi.Wrap(value, 5, " /-"), "\n"))
+			return "  " + strings.Join(lines, "  │  ") + "  │ " + marks.name(he+c)
+		}},
+	}
+	strip := strings.NewReplacer(sdsRTL, "", sdsLTR, "", sdsEnd, "")
+	// same says how marked is not plain with marks that change no cell: "" when it is.
+	same := func(with, without *cellgrid.Grid, plain, marked string, width int) string {
+		switch cells := ansi.StringWidth(plain); {
+		case cells > width:
+			return "is too long for the test, as is"
+		case strip.Replace(marked) != plain:
+			return "is another text than"
+		case ansi.StringWidth(marked) != cells: // What a border's span asks before it draws marks (span.as)
+			return "is of another width than"
+		}
+		cellgrid.ParseInto(with, marked, width, 1)
+		cellgrid.ParseInto(without, plain, width, 1)
+		if with.Skipped != without.Skipped || !with.Equal(without) { // A mark of no cell at a row's start is left out of both
+			return "takes other cells than"
+		}
+		return ""
+	}
+	// Every character goes through one short row of texts with each neighbour a text has
+	// in a frame: the row's start, a blank, the cut, a bracket, a digit and a slash before
+	// it; a blank, a colon, a bracket, "@", a letter, a slash and the row's end after it.
+	short := func(marks bidiMarks, c string) string {
+		p := c + he + c
+		return marks.name(p) + " " + marks.name(p) + ":" + pathCut + marks.name(p) + "]@[" + marks.name(p) + "@5" +
+			marks.field(p) + "F6" + marks.path("/"+p+"/"+p) + " " + marks.name(c) + " " + marks.name(p)
+	}
+	// And every place above, wrapping included, takes each character that is of one
+	// cluster with a letter beside it or takes no cell, as the width library has it: the
+	// ones a mark can come between. The others are a cell of their own wherever they are.
+	joins := func(c string) bool {
+		first, _ := ansi.FirstGraphemeCluster("a"+c, ansi.GraphemeWidth)
+		last, _ := ansi.FirstGraphemeCluster(c+"a", ansi.GraphemeWidth)
+		return len(first) > 1 || len(last) > len(c) || ansi.StringWidth(c) == 0
+	}
+	places := func(with, without *cellgrid.Grid, c string) (tried bool) {
+		for _, ctx := range contexts {
+			plain, marked := ctx.draw(bidiOff, c), ctx.draw(bidiOn, c)
+			why := same(with, without, plain, marked, 200)
+			switch {
+			case why != "":
+			case !balanced(marked):
+				why = "has a mark left open, and without its marks is"
+			case marked != plain && (span{text: plain}).as(marked).drawn != marked:
+				why = "is refused by a border's span for"
+			}
+			if why != "" {
+				t.Errorf("%+q, %s: %q %s %q", c, ctx.name, marked, why, plain)
+			}
+		}
+		return true
+	}
+	// A million characters: on workers, each with its own grids, which share nothing but
+	// the counts.
+	var wrong, joining atomic.Int32
+	var wg sync.WaitGroup
+	workers := runtime.GOMAXPROCS(0)
+	for worker := range workers {
+		wg.Go(func() {
+			var with, without cellgrid.Grid
+			for r := rune(0x20 + worker); r <= unicode.MaxRune && wrong.Load() < 8; r += rune(workers) {
+				if !utf8.ValidRune(r) || unsafeRune(r, utf8.RuneLen(r)) {
+					continue // safeText draws "?" for it
+				}
+				if raceEnabled && r >= 0x3100 && r%97 != 0 && (r < 0xe0000 || r > 0xe0fff) {
+					// Arithmetic, with nothing shared: under the race detector the scripts
+					// with marks, the tags and variation selectors, and a sample of the rest.
+					continue
+				}
+				c := string(r)
+				before := t.Failed()
+				if why := same(&with, &without, short(bidiOff, c), short(bidiOn, c), 80); why != "" {
+					t.Errorf("%U: %q %s %q", r, short(bidiOn, c), why, short(bidiOff, c))
+				}
+				if joins(c) {
+					joining.Add(1)
+					places(&with, &without, c)
+				}
+				if !before && t.Failed() {
+					wrong.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if n := joining.Load(); n < 2000 && !raceEnabled || n < 1000 {
+		t.Errorf("%d characters join a letter or take no cell: the test tries too few", n)
+	}
+	var with, without cellgrid.Grid
+	for _, c := range append([]string{"a", "ש", "م", "日", "😀", " ", "/", ":", "-", "…", "5", "\U0001f1ee\U0001f1f1", "e\u0301"}, joiners...) {
+		places(&with, &without, c) // Ordinary text too, and whole names
+	}
+	// What is left out of the marks is the neighbour's: a text of nothing else has none,
+	// and what is inside is as it was.
+	r, l := sdsRTL, sdsLTR
+	for _, tc := range []struct{ in, want string }{
+		{"\u093eשלום", "\u093e" + r + "שלום" + sdsEnd},                     // A spacing mark joins what is before it
+		{"\U0001f3fb\u200dשלום", "\U0001f3fb\u200d" + r + "שלום" + sdsEnd}, // An emoji modifier and a joiner
+		{"שלום\u0d4e", r + "שלום" + sdsEnd + "\u0d4e"},                     // A prepended mark joins what is after it
+		{"\u05b8ש\u05b8ל\u0d4e", "\u05b8" + r + "ש\u05b8ל" + sdsEnd + "\u0d4e"},
+		{"\u093e\u0301", "\u093e\u0301"},
+		{"\u0d4e", "\u0d4e"},
+		{"\u093eabc ש", "\u093e" + l + "abc ש" + sdsEnd},
+		{"ש\u05b8\u200dל", r + "ש\u05b8\u200dל" + sdsEnd}, // Inside, nothing changes
+	} {
+		if got := bidiOn.name(tc.in); got != tc.want {
+			t.Errorf("name(%+q) = %+q, want %+q", tc.in, got, tc.want)
+		}
+	}
+	// The guard itself: marks that would split a cluster, or change the text, are not drawn.
+	for _, tc := range []struct{ text, drawn string }{
+		{"/\u093eש", "/" + r + "\u093eש" + sdsEnd},
+		{"\ufe0fש", r + "\ufe0fש" + sdsEnd + " "},
+	} {
+		if s := (span{text: tc.text}).as(tc.drawn); s.drawn != "" {
+			t.Errorf("a span of %+q draws %+q, of another width", tc.text, s.drawn)
+		}
+	}
+}
+
 func TestBidiDirectionIsTheGrids(t *testing.T) {
 	var b cellgrid.Bidi
 	g := new(cellgrid.Grid)
@@ -510,6 +720,335 @@ func reversed(s string) string {
 	return string(r)
 }
 
+// balanced reports whether the marks of line are a start and its end, one after the
+// other, with none left open.
+func balanced(line string) bool {
+	open := false
+	for _, mark := range sdsMark.FindAllString(line, -1) {
+		if start := mark != sdsEnd; start == open {
+			return false
+		} else {
+			open = start
+		}
+	}
+	return !open
+}
+
+// The pieces of the borders and the status line: a breadcrumb's folders each a text, an
+// archive's name and a host's label by themselves before their ":", what a search looked
+// for left as it is, the spaces at a breadcrumb's end outside every mark; the lines of a
+// wrapped text each with its marks whole; and none of it with the marks off.
+func TestBidiCrumbsAndLines(t *testing.T) {
+	r, l := func(s string) string { return sdsRTL + s + sdsEnd }, func(s string) string { return sdsLTR + s + sdsEnd }
+	for _, tc := range []struct {
+		in          string
+		label, tail int
+		want        string
+	}{
+		{"", 0, 0, ""},
+		{"~/src/twin ", 0, 0, "~/src/twin "},
+		{"/home/user/עברית", 0, 0, "/home/user/" + r("עברית")},
+		{"~/מסמכים/עבודה ", 0, 0, "~/" + r("מסמכים") + "/" + r("עבודה") + " "},
+		{"…ים/עבודה", 0, 0, "…" + r("ים") + "/" + r("עבודה")}, // The cut is the path's: at its left
+		{"…/עבודה ", 0, 0, "…/" + r("עבודה") + " "},
+		{"…יון.zip:/תיקייה", len("יון.zip"), 0, "…" + r("יון.zip") + ":/" + r("תיקייה")},
+		{"/a/report דוח/ב", 0, 0, "/a/" + l("report דוח") + "/" + r("ב")},
+		{"ארכיון.zip:/תיקייה/a ", len("ארכיון.zip"), 0, r("ארכיון.zip") + ":/" + r("תיקייה") + "/a "},
+		{"x.zip:/תיקייה", len("x.zip"), 0, "x.zip:/" + r("תיקייה")},
+		{"מארח:~/שלום", len("מארח"), 0, r("מארח") + ":~/" + r("שלום")},
+		{"/x/שלום: find א*", 0, len(": find א*"), "/x/" + r("שלום") + ": find א*"},
+		{"שלום", 99, 0, r("שלום")}, // A label or a tail longer than the text is none
+		{"שלום", 0, 99, r("שלום")},
+	} {
+		if got := bidiOn.crumb(tc.in, tc.label, tc.tail); got != tc.want || unmarked(got) != tc.in || !balanced(got) {
+			t.Errorf("crumb(%q, %d, %d) = %q, want %q", tc.in, tc.label, tc.tail, got, tc.want)
+		}
+		if got := bidiOff.crumb(tc.in, tc.label, tc.tail); got != tc.in {
+			t.Errorf("with the marks off, crumb(%q) = %q", tc.in, got)
+		}
+	}
+	// A pane's breadcrumb by its source: the name of an archive, the label of a host and
+	// what a search looked for are found only while the breadcrumb still has them whole.
+	found := &searchSource{folder: "/x/שלום", what: ": find א*", top: "/x/שלום: find א*"}
+	for _, tc := range []struct {
+		p     pane
+		crumb string
+		want  string
+	}{
+		{pane{source: localFS{}}, "~/שלום ", "~/" + r("שלום") + " "},
+		{pane{source: &archiveSource{name: "ארכיון.zip"}, path: "/תיקייה"}, "ארכיון.zip:/תיקייה ", r("ארכיון.zip") + ":/" + r("תיקייה") + " "},
+		{pane{source: &archiveSource{name: "ארכיון.zip"}, path: "/תיקייה"}, "…יון.zip:/תיקייה", "…" + r("יון.zip") + ":/" + r("תיקייה")},
+		{pane{source: &archiveSource{name: "ארכיון.zip"}, path: "/תיקייה/פנים"}, "…:/תיקייה/פנים", "…:/" + r("תיקייה") + "/" + r("פנים")},
+		{pane{source: &archiveSource{name: "ארכיון.zip"}, path: "/תיקייה/פנים"}, "…קייה/פנים", "…" + r("קייה") + "/" + r("פנים")},
+		{pane{source: &archiveSource{name: "א:ב.zip"}, path: "/ג"}, "…ב.zip:/ג", "…" + r("ב.zip") + ":/" + r("ג")},
+		{pane{source: &archiveSource{name: "a:b.zip"}, path: "/תיקייה"}, "a:b.zip:/תיקייה", "a:b.zip:/" + r("תיקייה")},
+		// A folder's own name with a ":" in it is a folder: what is the archive's name is
+		// worked out from the pane, not read off the text.
+		{pane{source: &archiveSource{name: "x.zip"}, path: "/שלום: ב/ג"}, "x.zip:/שלום: ב/ג", "x.zip:/" + r("שלום: ב") + "/" + r("ג")},
+		{pane{source: &archiveSource{name: "x.zip"}, path: "/אp:ב/ג"}, "…p:ב/ג", "…" + sdsLTR + "p:ב" + sdsEnd + "/" + r("ג")},
+		{pane{source: &archiveSource{name: "…ש.zip"}, path: "/ג"}, "…ש.zip:/ג", "…" + r("ש.zip") + ":/" + r("ג")},
+		{pane{source: &sftpSource{label: "אני@מארח:22", home: "/home/אני"}, path: "/home/אני/שלום"}, "אני@מארח:22:~/שלום", r("אני@מארח:22") + ":~/" + r("שלום")},
+		{pane{source: &sftpSource{label: "אני@מארח:22", home: "/home/אני"}, path: "/home/אני/שלום"}, "…ארח:22:~/שלום", "…" + r("ארח:22") + ":~/" + r("שלום")},
+		{pane{source: &sftpSource{label: "host"}, path: "/שלום: find ב"}, "host:/שלום: find ב", "host:/" + r("שלום: find ב")},
+		{pane{source: localFS{}, path: "/x/שלום: find ב"}, "/x/שלום: find ב", "/x/" + r("שלום: find ב")}, // A folder of that name is a folder
+		{pane{source: found, path: found.top}, "/x/שלום: find א*", "/x/" + r("שלום") + ": find א*"},
+		{pane{source: found, path: found.top}, "…לום: find א*", "…" + r("לום") + ": find א*"},
+		{pane{source: found, path: "/x/שלום/תת"}, "/x/שלום/תת", "/x/" + r("שלום") + "/" + r("תת")}, // Below the top: a folder
+	} {
+		if got := tc.p.crumbMarks(bidiOn, tc.crumb); got != tc.want || tc.p.crumbMarks(bidiOff, tc.crumb) != tc.crumb {
+			t.Errorf("crumbMarks(%q) on %T = %q, want %q", tc.crumb, tc.p.source, got, tc.want)
+		}
+	}
+	// Wrapped lines.
+	for _, tc := range []struct{ in, want []string }{
+		{nil, nil},
+		{[]string{"plain", "lines"}, []string{"plain", "lines"}},
+		{[]string{r("שלום") + " x", "y"}, []string{r("שלום") + " x", "y"}},
+		{[]string{sdsRTL + "שלום", "עולם", "סוף" + sdsEnd + " x"}, []string{r("שלום"), r("עולם"), r("סוף") + " x"}},
+		{[]string{"a " + sdsLTR + "report", "דוח" + sdsEnd + " b " + sdsRTL + "ג", "ד" + sdsEnd}, []string{"a " + l("report"), l("דוח") + " b " + r("ג"), r("ד")}},
+		{[]string{"\x1b[1m" + sdsRTL + "א\x1b[m", "\x1b[31mב\x1b[m" + sdsEnd}, []string{"\x1b[1m" + r("א\x1b[m"), r("\x1b[31mב\x1b[m")}},
+		// A line stands after an indent and before padding: what its start joins to the
+		// blank before it stays before the mark, and what its end joins to the one after.
+		{[]string{sdsRTL + "שלום", "\u093eעולם" + sdsEnd}, []string{r("שלום"), "\u093e" + r("עולם")}},
+		{[]string{sdsRTL + "שלום\u0d4e", "עולם" + sdsEnd}, []string{r("שלום") + "\u0d4e", r("עולם")}},
+		// No field of nothing: a text that ended with a line, and one that starts the next.
+		{[]string{sdsRTL + "שלום", sdsEnd + " x"}, []string{r("שלום"), " x"}},
+		{[]string{"a/" + sdsRTL, "שלום" + sdsEnd}, []string{"a/", r("שלום")}},
+		{[]string{sdsRTL + "\u0d4e", "\u093e" + sdsEnd}, []string{"\u0d4e", "\u093e"}},
+	} {
+		was := slices.Clone(tc.in)
+		if got := bidiOn.lines(slices.Clone(tc.in)); !slices.Equal(got, tc.want) || slices.ContainsFunc(got, func(line string) bool { return !balanced(line) }) {
+			t.Errorf("lines(%q) = %q, want %q", was, got, tc.want)
+		}
+		if got := bidiOff.lines(slices.Clone(tc.in)); !slices.Equal(got, was) {
+			t.Errorf("with the marks off, lines(%q) = %q", was, got)
+		}
+	}
+	// What ansi.Wrap leaves of a marked path is what lines mends: every line balanced, and
+	// the text without its marks the wrapped text.
+	long := "/home/user/" + strings.Repeat("מסמכים ישנים מאוד/", 6) + "קובץ.txt"
+	for width := 4; width < 60; width += 3 {
+		plain := strings.Split(ansi.Wrap(long, width, " /-"), "\n")
+		got := bidiOn.lines(strings.Split(ansi.Wrap(bidiOn.path(long), width, " /-"), "\n"))
+		for i, line := range got {
+			if !balanced(line) || i >= len(plain) || unmarked(line) != plain[i] {
+				t.Fatalf("wrapped to %d cells, line %d is %q, and %q without marks", width, i, line, plain)
+			}
+		}
+	}
+}
+
+// The borders and the status line of a window: each text of a file in them is a text of
+// its own, and the same name is seen the same in its pane's row, in the status line and in
+// the panel's border. What a click is told of the header does not change: the spans' own
+// text has no mark, and every cell of the header is to the mouse what it is in twin-fm.
+func TestBidiBordersAndStatus(t *testing.T) {
+	r := func(s string) string { return sdsRTL + s + sdsEnd }
+	// The header: tabs with Hebrew labels, a Hebrew path, a Hebrew branch with its counts.
+	m := runAction(t, bidiModel(t, 140, 20), "new_tab")
+	m = send(t, cursorTo(t, m, nameFolder), press(tea.KeyEnter))
+	m.leftPane.git = &gitStatus{Head: "ענף ראשי", HasAB: true, Ahead: 1, Behind: 2, Dirty: 3}
+	w := inWindow(m)
+	header := strings.SplitN(w.render(), "\n", 2)[0]
+	for _, want := range []string{
+		"1 " + r("עברית"), "2 " + r(nameFolder), // The tabs: the label alone
+		"/home/user/" + r("עברית") + "/" + r(nameFolder) + " ", // The path, its space outside
+		r("ענף ראשי"), "↑1 ↓2", "●3", // The branch alone
+	} {
+		if !strings.Contains(ansi.Strip(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(header, sdsRTL, "<R>"), sdsLTR, "<L>"), sdsEnd, "<E>")),
+			strings.NewReplacer(sdsRTL, "<R>", sdsLTR, "<L>", sdsEnd, "<E>").Replace(want)) {
+			t.Errorf("the header has no %q:\n%q", want, header)
+		}
+	}
+	l := w.listing()
+	l.tabs = w.tabStrip(sideLeft)
+	width, _ := w.leftPane.boxSize()
+	text := w.leftPane.header(&w.styles, l, width-2)
+	for _, sp := range append(slices.Clone(text.title), text.note...) {
+		if strings.Contains(sp.text, "\x1b") || sp.drawn != "" && unmarked(sp.drawn) != sp.text {
+			t.Errorf("the span %q is drawn as %q", sp.text, sp.drawn)
+		}
+	}
+	for x := range w.width {
+		if in, fm := w.hitTest(x, 0), m.hitTest(x, 0); in != fm {
+			t.Errorf("column %d of the header is %+v in a window and %+v in twin-fm", x, in, fm)
+		}
+	}
+	seen, _ := seenRows(t, w)
+	if want := "1 " + reversed("עברית") + " │ 2 " + reversed(nameFolder) + " ─ /home/user/" + reversed("עברית") + "/" + reversed(nameFolder) + "  " + reversed("ראשי") + " " + reversed("ענף") + " ↑1 ↓2 ●3 "; !strings.Contains(seen[0], want) {
+		t.Errorf("the header is seen as %q, want %q in it", seen[0], want)
+	}
+
+	// A tab's label is a folder's name whole, whatever it holds: only a search's tab has
+	// what was looked for after its folder, and the tab says which it is, not its text.
+	found := &searchSource{top: "/top", folder: "/x/שלום", what: ": find ב"}
+	strip := tabStrip{labels: []string{
+		tabLabel(pane{source: localFS{}, path: "/x/שלום: עולם"}, ""),
+		tabLabel(pane{source: found, path: found.top}, ""),
+		tabLabel(pane{source: found, path: "/x/שלום: ב"}, ""), // A result's folder, entered
+		tabLabel(pane{source: localFS{}, path: "/x/שלום: find ב"}, ""),
+	}, searches: []bool{false, true, false, false}}
+	var tabs []string
+	for _, sp := range strip.spans(&w.styles, false, stripFull) {
+		if sp.part == headerTab {
+			tabs = append(tabs, sp.drawn)
+		}
+	}
+	if want := []string{"1 " + r("שלום: עולם"), "2 " + r("שלום") + ": find ב", "3 " + r("שלום: ב"), "4 " + r("שלום: find ב")}; !slices.Equal(tabs, want) {
+		t.Errorf("the tabs are drawn as %q, want %q", tabs, want)
+	}
+	local := runAction(t, localHebrew(t), "new_tab")
+	if got := local.tabStrip(sideLeft); !slices.Equal(got.searches, []bool{false, false}) || len(got.labels) != 2 {
+		t.Errorf("the strip of two local tabs is %+v", got)
+	}
+
+	// The status line: the name as its row has it, the owner, a link's target as a path.
+	f := file{Name: "קישור 2.txt", IsSymlink: true, LinkTarget: "../יעד/קובץ ישן.txt", Owner: "משתמש", Mode: fs.ModeSymlink | 0o777, ModTime: goldenTime}
+	status := entryStatus(f, 100, bidiOn)
+	if want := r("קישור 2.txt") + " | lrwxrwxrwx | " + r("משתמש") + " | " + goldenTime.Format("2006-01-02 15:04:05") + " | → ../" + r("יעד") + "/" + r("קובץ ישן.txt"); status != want || unmarked(status) != entryStatus(f, 100, bidiOff) {
+		t.Errorf("the status of a link is %q, want %q", status, want)
+	}
+	result := file{Name: "ב.txt", Shown: "שלום/עולם/ב.txt", Mode: 0o644, ModTime: goldenTime, Size: 5}
+	if got := entryStatus(result, 100, bidiOn); !strings.HasPrefix(got, r("שלום")+"/"+r("עולם")+"/"+r("ב.txt")+" | ") {
+		t.Errorf("the status of a search result is %q", got)
+	}
+	trashed := file{Name: "x", Mode: 0o644, ModTime: goldenTime, Trash: &trashEntry{trashedItem: trashedItem{originalPath: "/srv/מסמכים/x"}, err: errors.New("רשומה")}}
+	if got := entryStatus(trashed, 100, bidiOn); !strings.Contains(got, " | from /srv/"+r("מסמכים")+"/x | ") || !strings.Contains(got, "! רשומה | ") {
+		t.Errorf("the status of a trashed item is %q", got)
+	}
+	if got := entryStatus(file{Name: "..", IsParent: true}, 100, bidiOn); sdsMark.MatchString(got) {
+		t.Errorf("the status of the parent is %q", got)
+	}
+	// On the screen, for every name: the status line and the panel's border show the name
+	// as the pane's row does.
+	for _, name := range []string{nameDigits, nameBracket, nameMixed, nameLatinIn, nameArabic, nameWords} {
+		for _, key := range []tea.Msg{nil, ctrlL, ctrlQ} {
+			on := cursorTo(t, bidiModel(t, 140, 20), name)
+			if key != nil {
+				on = send(t, on, key)
+			}
+			_, _, y := rowFields(t, inWindow(on), name)
+			seen, fields := seenRows(t, inWindow(on))
+			row := string([]rune(seen[y])[2 : 2+len([]rune(name))]) // After the border and a space
+			if !strings.HasPrefix(seen[18], " "+row+" | ") {
+				t.Errorf("%s is seen as %q in its row and the status line is %q", name, row, seen[18])
+			}
+			switch {
+			case key == nil:
+			case !strings.Contains(seen[0], ": "+row+" ─"):
+				t.Errorf("%s is seen as %q in its row and the panel's border is %q", name, row, seen[0])
+			case key == ctrlL && !strings.Contains(seen[1], "Name ") || key == ctrlL && !strings.Contains(seen[1], " "+row+" "):
+				t.Errorf("%s is seen as %q in its row and info's first line is %q", name, row, seen[1])
+			}
+			if key != nil && !strings.Contains(seen[17], "→ /home/user/"+reversed("עברית")+" ─") {
+				t.Errorf("the panel's bottom border is %q", seen[17])
+			}
+			for y, row := range fields {
+				for _, f := range row {
+					if f.X0 >= f.X1 {
+						t.Errorf("row %d has the field %v", y, f)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Info's values that are a file's text are marked, each by itself and whole on every line
+// it is wrapped into, its label outside; and the lines without their marks are twin-fm's.
+func TestBidiInfoValues(t *testing.T) {
+	r := func(s string) string { return sdsRTL + s + sdsEnd }
+	p := &pane{git: &gitStatus{Head: "ענף ראשי"}, gitMarks: map[string]gitMark{}}
+	f := file{Name: "קישור.txt", Path: "/home/משתמש/מסמכים/קישור.txt", IsSymlink: true, LinkTarget: "../יעד/קובץ.txt", Owner: "בעלים", Mode: fs.ModeSymlink | 0o777, ModTime: goldenTime}
+	info := entryInfo{local: true, mode: f.Mode, linkTarget: f.LinkTarget, owner: "בעלים", uid: 1000, group: "קבוצה", gid: 100, mount: "/mnt/כונן", fsType: "ext4", mtime: goldenTime}
+	want := map[string]string{
+		"Name": r("קישור.txt"), "Path": "/home/" + r("משתמש") + "/" + r("מסמכים") + "/" + r("קישור.txt"), "Owner": r("בעלים") + " (1000)", "Group": r("קבוצה") + " (100)", // The ids outside
+		"Target": "../" + r("יעד") + "/" + r("קובץ.txt"), "Mount": "/mnt/" + r("כונן") + " (ext4)", "Git": "unchanged, on " + r("ענף ראשי"),
+		"Type": "symbolic link", "Mode": "lrwxrwxrwx 0777",
+	}
+	seen := 0
+	for _, field := range infoFields(f, info, p, "space", false) {
+		if w, ok := want[field.label]; ok {
+			seen++
+			if got := field.marked(bidiOn); got != w || unmarked(got) != field.value || field.marked(bidiOff) != field.value {
+				t.Errorf("%s is %q, want %q (its value: %q)", field.label, got, w, field.value)
+			}
+		} else if got := field.marked(bidiOn); got != field.value {
+			t.Errorf("%s is marked: %q", field.label, got)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("%d of the %d fields looked for are there", seen, len(want))
+	}
+	if got := infoFields(file{Name: "..", Path: "/home/עברית", IsParent: true}, entryInfo{}, &pane{}, "", false)[0].marked(bidiOn); got != r("עברית")+" (..)" {
+		t.Errorf("the parent's name is %q", got)
+	}
+	if got := infoFields(file{Name: "ב", Path: "/x/א/ב", Shown: "א/ב"}, entryInfo{}, &pane{}, "", false)[0].marked(bidiOn); got != r("א")+"/"+r("ב") {
+		t.Errorf("a search result's name is %q", got)
+	}
+	// On the screen, at every width of the panel: the lines are those of twin-fm with marks,
+	// each line's marks whole.
+	m := send(t, cursorTo(t, bidiModel(t, 120, 30), nameLong), ctrlL)
+	for width := 20; width <= 160; width += 3 {
+		m.resize(width, 30)
+		w := inWindow(m)
+		panelWidth := max(w.rightPane.width-rowFrame, 0)
+		lines, plain := w.panelLines(panelWidth), m.panelLines(panelWidth)
+		if len(lines) != len(plain) {
+			t.Fatalf("at %d cells info has %d lines in a window and %d in twin-fm", width, len(lines), len(plain))
+		}
+		marked := 0
+		for i, line := range lines {
+			if !balanced(line) || unmarked(line) != plain[i] {
+				t.Errorf("at %d cells, line %d is %q in a window and %q in twin-fm", width, i, line, plain[i])
+			}
+			marked += strings.Count(line, sdsEnd)
+		}
+		if marked < 3 && panelWidth > 4 { // The name, and the path's two folders: more where they wrap
+			t.Errorf("at %d cells info marks %d texts: %q", width, marked, lines)
+		}
+		if unmarked(w.render()) != m.render() {
+			t.Errorf("at %d cells the frame without its marks is not twin-fm's", width)
+		}
+	}
+}
+
+// The job strip: the folders of a job's line are paths, a folder at a time, and the two
+// folders of a synchronisation each by itself.
+func TestBidiJobStrip(t *testing.T) {
+	r := func(s string) string { return sdsRTL + s + sdsEnd }
+	m := bidiModel(t, 120, 24)
+	m.jobList = []jobInfo{
+		{id: 1, kind: jobCopy, dest: "/home/user/עברית/גיבוי ישן", state: jobRunning, bytes: 5 << 20, totalBytes: 10 << 20, files: 3, totalFiles: 10, throughput: 1 << 20, startedAt: goldenNow().Add(-time.Minute)},
+		{id: 2, kind: jobSync, from: "/home/user/מקור", dest: "/mnt/יעד 2", state: jobRunning, startedAt: goldenNow()},
+		{id: 3, kind: jobDelete, dest: "/home/user/עברית", state: jobQueued},
+	}
+	m.home, m.jobsAt = "/home/user", goldenNow()
+	m.relayout()
+	w := inWindow(m)
+	strip := w.jobStripView(w.bars().strip)
+	for _, want := range []string{"~/" + r("עברית") + "/" + r("גיבוי ישן"), "~/" + r("מקור") + " ", " /mnt/" + r("יעד 2"), " in ~/" + r("עברית")} {
+		if !strings.Contains(strip, want) {
+			t.Errorf("the strip has no %q:\n%q", want, strip)
+		}
+	}
+	for _, line := range strings.Split(strip, "\n") {
+		if !balanced(line) {
+			t.Errorf("the strip's line %q", line)
+		}
+	}
+	if unmarked(strip) != m.jobStripView(m.bars().strip) {
+		t.Errorf("the strip without its marks is not twin-fm's:\n%q\n%q", unmarked(strip), m.jobStripView(m.bars().strip))
+	}
+	for width := 10; width <= 120; width += 3 { // Cut at its start, and at its end
+		m.resize(width, 24)
+		w := inWindow(m)
+		if got := w.jobStripView(w.bars().strip); unmarked(got) != m.jobStripView(m.bars().strip) || slices.ContainsFunc(strings.Split(got, "\n"), func(line string) bool { return !balanced(line) }) {
+			t.Errorf("at %d cells the strip is %q, and twin-fm's %q", width, got, m.jobStripView(m.bars().strip))
+		}
+	}
+}
+
 // firstWord is s up to its first space.
 func firstWord(s string) string {
 	word, _, _ := strings.Cut(s, " ")
@@ -521,10 +1060,11 @@ func firstWord(s string) string {
 // model. With [gui] bidi = false a window's frame has no mark either.
 func TestBidiLeavesTwinFM(t *testing.T) {
 	lsColors := "di=01;34:ln=04;36:*.txt=04;32:*.pdf=01;04;33:*.jpg=03;35"
-	for _, v := range []struct {
+	type scene struct {
 		name string
 		make func(t *testing.T) model
-	}{
+	}
+	scenes := []scene{
 		{"full", func(t *testing.T) model { return bidiModel(t, 120, 20) }},
 		{"narrow", func(t *testing.T) model { return bidiModel(t, 50, 12) }},
 		{"tiny", func(t *testing.T) model { return bidiModel(t, 20, 5) }},
@@ -545,7 +1085,48 @@ func TestBidiLeavesTwinFM(t *testing.T) {
 			return send(t, cursorTo(t, bidiModel(t, 120, 20), nameWords), press(tea.KeyF3))
 		}},
 		{"a quick search", func(t *testing.T) model { return send(t, send(t, bidiModel(t, 120, 20), key('ש')), key('ל')) }},
-	} {
+		{"tabs, a deep path and a branch", func(t *testing.T) model {
+			m := runAction(t, bidiModel(t, 140, 20), "new_tab")
+			m = send(t, cursorTo(t, m, nameFolder), press(tea.KeyEnter))
+			m.leftPane.git = &gitStatus{Head: "ענף ראשי", HasAB: true, Ahead: 1, Behind: 2, Dirty: 3}
+			return m
+		}},
+		{"a header that drops its parts", func(t *testing.T) model {
+			m := runAction(t, bidiModel(t, 46, 12), "new_tab")
+			m = send(t, cursorTo(t, m, nameFolder), press(tea.KeyEnter))
+			m.leftPane.git = &gitStatus{Head: "ענף ראשי", Dirty: 3}
+			return m
+		}},
+		{"a link under the cursor", func(t *testing.T) model { return cursorTo(t, bidiModel(t, 120, 20), nameLink) }},
+		{"info", func(t *testing.T) model { return send(t, cursorTo(t, bidiModel(t, 120, 20), nameLink), ctrlL) }},
+		{"info in a narrow panel", func(t *testing.T) model { return send(t, cursorTo(t, bidiModel(t, 44, 30), nameLong), ctrlL) }},
+		{"jobs", func(t *testing.T) model {
+			m := bidiModel(t, 120, 20)
+			m.jobList = []jobInfo{
+				{id: 1, kind: jobCopy, dest: hebrewDir + "/גיבוי ישן", state: jobRunning, bytes: 5 << 20, totalBytes: 10 << 20, files: 3, totalFiles: 10, startedAt: goldenNow()},
+				{id: 2, kind: jobSync, from: "/home/user/מקור", dest: "/mnt/יעד 2", state: jobRunning, startedAt: goldenNow()},
+			}
+			m.jobsAt = goldenNow()
+			m.relayout()
+			return m
+		}},
+	}
+	// Names that start or end with what joins the character beside them, in every place
+	// a name is drawn: no exception, the frame without its marks is twin-fm's.
+	widths := []int{80, 101, 47}
+	if raceEnabled {
+		widths = widths[:1] // The same arithmetic at every width: one is enough there
+	}
+	for _, odd := range joiners {
+		for _, name := range slices.Sorted(maps.Keys(joinerScenes(odd))) {
+			for _, width := range widths {
+				scenes = append(scenes, scene{fmt.Sprintf("%+q in %s, %d wide", odd, name, width), func(t *testing.T) model {
+					return joinerScenes(odd)[name](t, joinerModel(t, odd, width, 12))
+				}})
+			}
+		}
+	}
+	for _, v := range scenes {
 		t.Run(v.name, func(t *testing.T) {
 			m := v.make(t)
 			fm := m.render()
@@ -632,6 +1213,10 @@ func TestSessionBidi(t *testing.T) {
 	// key bar, each a field read from the left whatever it holds.
 	last := strings.LastIndex(f.Text, "\n")
 	rows, keys := f.Text[:last], f.Text[last:]
+	header, rows, _ := strings.Cut(rows, "\n")
+	if !strings.Contains(header, "/home/user/"+sdsRTL+"עברית"+sdsEnd) || strings.Count(header, sdsEnd) != 1 {
+		t.Errorf("the header's folder is not a text of its own: %q", header)
+	}
 	if strings.Count(rows, sdsRTL) != 9 || strings.Count(rows, sdsLTR) != 1 || strings.Count(rows, sdsEnd) != 10 {
 		t.Errorf("the panes have %d fields read from the right and %d from the left:\n%q", strings.Count(rows, sdsRTL), strings.Count(rows, sdsLTR), rows)
 	}
@@ -700,6 +1285,14 @@ func oneHit(t *testing.T, name string, m model) (fields, moved int) {
 	g := cellgrid.Parse(raw, m.width, m.height)
 	if g.Skipped != 0 {
 		t.Fatalf("%s: the grid leaves %d things of the frame out", name, g.Skipped)
+	}
+	if plain := cellgrid.Parse(unmarked(raw), m.width, m.height); !g.Equal(plain) {
+		for y := range g.Height() {
+			if a, b := cellsText(g.Row(y)), cellsText(plain.Row(y)); a != b {
+				t.Fatalf("%s, %d×%d, row %d: the marks change the cells:\n%q\n%q", name, m.width, m.height, y, a, b)
+			}
+		}
+		t.Fatalf("%s, %d×%d: the marks change the look of cells", name, m.width, m.height)
 	}
 	hit := hitsOf(&m)
 	said := map[int]bool{}
@@ -858,6 +1451,74 @@ func TestBidiFieldsAreOneHit(t *testing.T) {
 			}
 			m := goldenModel(t, 80, 12, newFixtureFS(files), "/home/user/odd", "/home/user/odd")
 			return send(t, send(t, m, press(tea.KeyTab)), alt('t'))
+		}},
+		// The borders and the status line: a deep Hebrew path, an archive's name before its
+		// path, what a search looked for after its folder, a link's target, and jobs.
+		{"a deep path", 12, func(t *testing.T, m model) model {
+			m = send(t, cursorTo(t, m, nameFolder), press(tea.KeyEnter))
+			m.leftPane.git = &gitStatus{Head: "ענף ראשי", HasAB: true, Ahead: 1, Behind: 2, Dirty: 3}
+			return send(t, m, press(tea.KeyDown))
+		}},
+		{"an archive", 12, func(t *testing.T, _ model) model {
+			top := realDir(t, t.TempDir())
+			mkdirs(t, top, "עברית")
+			dir := filepath.Join(top, "עברית")
+			writeArchive(t, dir, "ארכיון ישן.zip", zipBytes(t, zm{name: "תיקייה/פנים/קובץ 1.txt", body: "a"}, zm{name: "תיקייה/b.txt", body: "b"}))
+			m := enterArchive(t, newTestModel(t, dir, dir), "ארכיון ישן.zip")
+			m = send(t, cursorTo(t, m, "תיקייה"), press(tea.KeyEnter))
+			if _, ok := m.leftPane.source.(*archiveSource); !ok || m.leftPane.path != "/תיקייה" {
+				t.Fatalf("the pane is on %T at %q", m.leftPane.source, m.leftPane.path)
+			}
+			return send(t, m, press(tea.KeyDown))
+		}},
+		// With ASCII glyphs the tab strip ends in "-", which ends no run of unmarked text: a
+		// Hebrew tab label and an archive's Hebrew name after it are each a text all the same.
+		{"ASCII tabs before an archive's name", 12, func(t *testing.T, _ model) model {
+			top := realDir(t, t.TempDir())
+			mkdirs(t, top, "עברית")
+			dir := filepath.Join(top, "עברית")
+			writeArchive(t, dir, "ארכיון.zip", zipBytes(t, zm{name: "תיקייה/a.txt", body: "a"}))
+			m := runAction(t, newTestModel(t, dir, dir), "new_tab")
+			m = enterArchive(t, m, "ארכיון.zip")
+			m = send(t, cursorTo(t, m, "תיקייה"), press(tea.KeyEnter)) // The tab's label is the folder's name
+			m.env.asciiOnly = true
+			if _, ok := m.leftPane.source.(*archiveSource); !ok || m.tabs[sideLeft].count() != 2 || m.leftPane.path != "/תיקייה" {
+				t.Fatalf("the pane is on %T at %q, with %d tabs", m.leftPane.source, m.leftPane.path, m.tabs[sideLeft].count())
+			}
+			return m
+		}},
+		{"search results", 12, func(t *testing.T, _ model) model {
+			m := findFor(t, localHebrew(t), "*")
+			return send(t, m, press(tea.KeyDown))
+		}},
+		{"a link under the cursor", 12, func(t *testing.T, m model) model { return cursorTo(t, m, nameLink) }},
+		{"jobs", 14, func(t *testing.T, m model) model {
+			m.jobList = []jobInfo{
+				{id: 1, kind: jobCopy, dest: hebrewDir + "/גיבוי ישן", state: jobRunning, bytes: 5 << 20, totalBytes: 10 << 20, files: 3, totalFiles: 10, throughput: 1 << 20, startedAt: goldenNow().Add(-time.Minute)},
+				{id: 2, kind: jobSync, from: "/home/user/מקור", dest: "/mnt/יעד 2", state: jobRunning, startedAt: goldenNow()},
+				{id: 3, kind: jobDelete, dest: hebrewDir, state: jobQueued},
+			}
+			m.jobsAt = goldenNow()
+			m.relayout()
+			return m
+		}},
+		// Names that start or end with what joins the character beside them: a folder named
+		// with a spacing mark after the slash, the pane beside it in Brief mode (a header
+		// a cell too long moves every row of it away from where a click finds it).
+		{"a folder that starts with a spacing mark", 10, func(t *testing.T, _ model) model {
+			return joinerModel(t, joiners[0], 80, 10)
+		}},
+		// (Two things here are twin-fm's own and no mark's, so the scenes keep off them:
+		// headerHit cuts the path with ansi.Cut, which counts a slash and a mark on it as two
+		// cells, so with two such folders in a path a click is a cell off; and the label of
+		// the tab shown is underlined, which Lip Gloss draws a blank apart from the rest, so
+		// a blank and a mark on it are two cells there and one in the header's layout.)
+		{"joining names in a tab, the branch and the status line", 10, func(t *testing.T, _ model) model {
+			m := joinerScenes(joiners[0])["a tab that is not shown"](t, joinerModel(t, joiners[0], 80, 10))
+			return send(t, m, press(tea.KeyDown))
+		}},
+		{"a name that ends with a prepended mark, in info", 12, func(t *testing.T, _ model) model {
+			return joinerScenes("שלום\u0d4e")["info"](t, joinerModel(t, "שלום\u0d4e", 80, 12))
 		}},
 		{"the trash", 12, func(t *testing.T, m model) model {
 			m.leftPane.source, m.leftPane.path = trashSource{}, trashRoot

@@ -246,7 +246,7 @@ func (m model) statusBarView() string {
 		return search
 	}
 	width := max(m.width-lipgloss.Width(search)-m.styles.statusBar.GetHorizontalFrameSize(), 0)
-	return search + m.styles.statusBar.Render(ansi.Truncate(entryStatus(f, width), width, "…"))
+	return search + m.styles.statusBar.Render(ansi.Truncate(entryStatus(f, width, m.styles.bidi), width, "…"))
 }
 
 // statusSep is what separates the fields of the status line.
@@ -261,8 +261,10 @@ const minStatusName = 12
 // a link), modification time and, for a link, its target. What the source did not say is
 // left out: the time and size of an entry that could not be read, the owner on a source
 // without one. ".." is the parent directory. Everything from the filesystem is made safe
-// to draw (see safeText).
-func entryStatus(f file, width int) string {
+// to draw (see safeText), and in a window each such text is marked by itself (bidi.go):
+// the name as its pane marks it, the owner, and the paths of a link's target and of the
+// folder a trashed item came from; the separators and Twin's own words are outside.
+func entryStatus(f file, width int, marks bidiMarks) string {
 	name := safeText(f.shownName())
 	if f.IsParent {
 		name = ".." + statusSep + "parent directory"
@@ -273,7 +275,7 @@ func entryStatus(f file, width int) string {
 			fields = append(fields, "! "+safeText(strings.ReplaceAll(f.Trash.err.Error(), "\n", "; ")))
 		}
 		if f.Trash.originalPath != "" {
-			fields = append(fields, "from "+safeText(f.Trash.originalPath))
+			fields = append(fields, "from "+marks.path(safeText(f.Trash.originalPath)))
 		}
 		if !f.Trash.deleted.IsZero() {
 			fields = append(fields, "trashed "+f.Trash.deleted.Format("2006-01-02 15:04:05"))
@@ -283,7 +285,7 @@ func entryStatus(f file, width int) string {
 		fields = append(fields, permissions(f.Mode))
 	}
 	if f.Owner != "" {
-		fields = append(fields, safeText(f.Owner))
+		fields = append(fields, marks.text(safeText(f.Owner)))
 	}
 	if !f.ModTime.IsZero() { // Unknown for an entry that could not be read
 		if !f.IsDir && !f.IsSymlink {
@@ -292,7 +294,7 @@ func entryStatus(f file, width int) string {
 		fields = append(fields, f.ModTime.Format("2006-01-02 15:04:05"))
 	}
 	if f.IsSymlink && f.LinkTarget != "" {
-		fields = append(fields, "→ "+safeText(f.LinkTarget))
+		fields = append(fields, "→ "+marks.path(safeText(f.LinkTarget)))
 	}
 	rest := ""
 	if len(fields) > 0 {
@@ -300,7 +302,7 @@ func entryStatus(f file, width int) string {
 	}
 	if !f.IsParent {
 		room := max(width-ansi.StringWidth(rest), minStatusName)
-		name = truncateMiddle(name, room)
+		name = marks.entry(f, truncateMiddle(name, room))
 	}
 	return name + rest
 }

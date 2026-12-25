@@ -424,6 +424,17 @@ func TestBidiLoose(t *testing.T) {
 		{"a size after a field", rtl(a) + " 1.5K", reversed(a) + " 1.5K"},
 		{"a size after loose text", a + " 1.5K", "1.5 " + reversed(a) + "K"}, // Why names are marked
 		{"no letter of the right", "abc 123 (x) → y", "abc 123 (x) → y"},
+		// A separator is one by its first character: a spacing mark, a combining mark or a
+		// variation selector that joined it is of its cell, and it ends the run all the same.
+		{"a slash with a spacing mark", a + "/\u093e" + b, reversed(a) + "/\u093e" + reversed(b)},
+		{"a slash with a combining mark", a + "/\u0301" + b, reversed(a) + "/\u0301" + reversed(b)},
+		{"a bar with a combining mark", a + "|\u0301" + b, reversed(a) + "|\u0301" + reversed(b)},
+		{"a box line with a combining mark", a + "│\u0301" + b, reversed(a) + "│\u0301" + reversed(b)},
+		{"an arrow with a variation selector", a + "→\ufe0f" + b, reversed(a) + "→\ufe0f" + reversed(b)},
+		{"an arrow with a variation selector, spaced", a + " ↔\ufe0f " + b, reversed(a) + " ↔\ufe0f " + reversed(b)},
+		{"two blanks, a mark on the second", a + "  \u0301" + b, reversed(a) + "  \u0301" + reversed(b)},
+		{"two blanks, a mark on the first", a + " \u0301 " + b, reversed(a) + " \u0301 " + reversed(b)},
+		{"one blank with a mark is no separator", a + " \u0301" + b, reversed(b) + " \u0301" + reversed(a)},
 		{"Arabic numbers alone", "٣٤ ٥٦", "٣٤ ٥٦"}, // Not UAX #9's order: see run
 		{"Arabic numbers and symbols", "$٣٤-٥٦% 12 ٣٤", "$٣٤-٥٦% 12 ٣٤"},
 		{"Arabic numbers in a field read from the left", ltr("a ٣٤%٥٦"), "a ٣٤%٥٦"},

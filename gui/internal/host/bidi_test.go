@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -273,9 +274,9 @@ func TestLiveHebrewNames(t *testing.T) {
 			l.click(first[0], first[1], gui.MouseLeft, 0)
 		}},
 		{name: "the cursor on the name clicked, for a while", when: func(l *live) bool { return d.settled(l, strings.HasPrefix(status(l), " "+digits+" ")) }, do: func(l *live) {
-			// The status line is not marked yet: its name is turned round by the rule for
-			// loose text, which keeps a number after Hebrew to its left and the extension in place.
-			if got := seen(l, l.a.rows-2, 0, l.a.cols); !strings.HasPrefix(got, " 2024 חוד.pdf ") {
+			// The status line shows the name as its row does: a text of its own, read from
+			// the right, the fields after it in their places.
+			if got := seen(l, l.a.rows-2, 0, l.a.cols); !strings.HasPrefix(got, " pdf.2024 חוד | -rw-r--r-- | ") || len(l.a.r.grid.Fields(l.a.rows-2)) != 1 {
 				t.Errorf("the status line is drawn as %q", got)
 			}
 			l.gesture(left[0], left[1]) // From the other end of the name
@@ -339,7 +340,8 @@ func TestLiveBidiOff(t *testing.T) {
 }
 
 // bidiScene is a folder and what is done in it, for TestBidiScenes: files to make (a name
-// ending in "/" is a folder, and what follows "=" a file's text), the folder Twin starts
+// ending in "/" is a folder, what follows "=" a file's text, and what follows "=>" the
+// target of a symbolic link), the folder Twin starts
 // in below the working directory, the window's size in logical pixels, the keys pressed
 // once the listing is there, the entry the cursor is then put on by a click on its name
 // where the window draws it ("" leaves it on ".."), the keys pressed after that, the
@@ -356,6 +358,7 @@ type bidiScene struct {
 	shows  string
 	config string                   // The config file's text
 	frame  func(text string) string // See liveHooks.frame
+	branch string                   // When set, the folder Twin starts in is a git repository on this branch
 }
 
 // The names the scenes show.
@@ -380,6 +383,7 @@ func TestBidiScenes(t *testing.T) {
 	}
 	text := "שלום עולם! זהו קובץ טקסט בעברית.\nשורה שנייה עם מספר 2024 ומילה באנגלית: hello.\n(סוגריים) ו-[מרובעים].\nplain English line.\n"
 	work := "מסמכים/עבודה"
+	project := []string{work + "/פרויקט חדש/מקורות/ראשי.go", work + "/פרויקט חדש/מקורות/עזר.go", work + "/פרויקט חדש/קרא אותי.md"}
 	for _, sc := range []bidiScene{
 		{name: "1-full-cursor-on", files: hebrewNames, w: 1000, h: 330, cursor: "דוח שנתי 2024.pdf", shows: " דוח שנתי 2024.pdf | "},
 		{name: "1-full-cursor-off", files: hebrewNames, w: 1000, h: 330, shows: " .. | "},
@@ -401,7 +405,16 @@ func TestBidiScenes(t *testing.T) {
 			w: 1120, h: 230, cursor: "פרויקט", shows: "ענף-ראשי",
 			config: "[view]\nfolder_branches = true\n[[plugin]]\nname = \"backup\"\ntitle = \"גיבוי קבצים\"\nprogram = [\"/bin/true\"]\n" +
 				"[[plugin]]\nname = \"wipe\"\ntitle = \"מחיקה לצמיתות\"\nprogram = [\"/bin/true\"]\n[keys]\n\"plugin.backup\" = [\"f11\"]\n\"plugin.wipe\" = [\"f12\"]\n"},
-		{name: "7-unmarked-header-status", files: []string{work + "/דוח שנתי 2024.pdf", work + "/שלום עולם.txt", work + "/notes.txt"}, start: work,
+		// Step 2: the borders and the status line. A deep Hebrew path with two tabs and a
+		// Hebrew branch, the same in a window too narrow for all of it, the status line on
+		// a link with a Hebrew target, and info on a Hebrew file.
+		{name: "9-deep-path-branch-tabs", files: project, start: work + "/פרויקט חדש", branch: "ענף-פיתוח", w: 1200, h: 230,
+			keys: []string{"ctrl+t"}, cursor: "מקורות", then: []string{"enter"}, shows: "ראשי.go"},
+		{name: "10-narrow-header", files: project, start: work + "/פרויקט חדש", branch: "ענף-פיתוח", w: 540, h: 230,
+			keys: []string{"ctrl+t"}, cursor: "מקורות", then: []string{"enter"}, shows: "ראשי.go"},
+		{name: "11-status-link", files: append(slices.Clone(hebrewNames), "קישור לדוח=>דוח שנתי 2024.pdf"), w: 1000, h: 290, cursor: "קישור לדוח", shows: "→ דוח שנתי 2024.pdf"},
+		{name: "12-info", files: mixedNames, w: 1000, h: 400, cursor: "דוח 2024.pdf", then: []string{"ctrl+l"}, shows: "Name "},
+		{name: "7-header-status", files: []string{work + "/דוח שנתי 2024.pdf", work + "/שלום עולם.txt", work + "/notes.txt"}, start: work,
 			w: 1000, h: 250, cursor: "דוח שנתי 2024.pdf", shows: " דוח שנתי 2024.pdf | "},
 		{name: "7-unmarked-viewer", files: []string{work + "/טקסט.txt=" + text, work + "/notes.txt"}, start: work,
 			w: 1000, h: 250, cursor: "טקסט.txt", then: []string{"f3"}, shows: "plain English line."},
@@ -412,6 +425,12 @@ func TestBidiScenes(t *testing.T) {
 			t.Run(fmt.Sprintf("%s-%gx", sc.name, scale), func(t *testing.T) {
 				isolate(t)
 				for _, f := range sc.files {
+					if link, target, ok := strings.Cut(f, "=>"); ok {
+						if err := os.Symlink(target, link); err != nil {
+							t.Fatal(err)
+						}
+						continue
+					}
 					name, body, _ := strings.Cut(f, "=")
 					if dir, ok := strings.CutSuffix(name, "/"); ok {
 						if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -431,6 +450,11 @@ func TestBidiScenes(t *testing.T) {
 				}
 				if sc.start != "" {
 					t.Chdir(sc.start)
+				}
+				if sc.branch != "" {
+					if out, err := exec.Command("git", "init", "-q", "-b", sc.branch).CombinedOutput(); err != nil {
+						t.Skipf("needs git for a repository on a branch: %v: %s", err, out)
+					}
 				}
 				if sc.config != "" {
 					path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "twin", "config.toml")

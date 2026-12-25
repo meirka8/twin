@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Right-to-left text in a Session's window (twin-gui). A terminal puts Hebrew and Arabic
@@ -20,8 +22,12 @@ import (
 //     bidi.go has that side's rules); the host draws as before.
 //   - A mark takes no cell: ansi.StringWidth counts none for it, ansi.Truncate cuts a row
 //     through it and keeps its end, ansi.Strip takes it out, and a lipgloss style, a
-//     border, a join and MaxWidth leave it where it is (TestBidiMarksSurvive). Wrapping
-//     does not: a text that is wrapped is marked line by line after it, never before.
+//     border, a join and MaxWidth leave it where it is (TestBidiMarksSurvive). It never
+//     stands inside a grapheme cluster (marked), so a marked text takes the very cells
+//     it takes unmarked, whatever a name starts or ends with. Wrapping
+//     does not: it leaves a mark open over a line's end. So a text that is wrapped is
+//     either marked after it, or marked before it and its lines mended (lines), which
+//     gives every line of a wrapped text the direction of the whole.
 //   - Marks go on last, around text that is cut to its cells already, and around the
 //     text alone: an icon, a link's "@" and a wrong record's "!" stay outside, where they
 //     are in any script. A path is marked a folder at a time, the slashes outside.
@@ -36,9 +42,15 @@ import (
 //   - A file cannot forge a mark: its text is drawn through safeText or sgrOnly, which
 //     leave no ESC of it (TestBidiMarksCannotBeForged). The directional controls of
 //     Unicode never reach a frame either (unsafeRune).
-//   - Text that is not marked yet (the header, the status line, the viewer, dialogs and
-//     text fields) is reordered by cellgrid's rule for loose text, which keeps to the
-//     words of a phrase.
+//   - Marked: the names in a pane's rows with a folder's branch and the columns after
+//     them, the key bar's titles, a pane's header (its path, its branch, its tabs), the
+//     status line's name, owner and link target, the side panel's borders and the values
+//     of info, the viewer's title and the folders of a job's line. Twin's own English is
+//     never marked.
+//   - Text that is not marked yet (the viewer's and quick view's content, text fields,
+//     dialogs, and the messages that hold a name in a sentence: notices, errors, the log,
+//     a dialog's question) is reordered by cellgrid's rule for loose text, which keeps to
+//     the words of a phrase.
 //
 // Which characters are right-to-left is asked of the unicode package and a short list,
 // by blocks (rtlBlock, rtlWeak): Twin's own programs must not come to depend on a table of
@@ -130,6 +142,70 @@ func direction(s string) (rtl, first bool) {
 	return false, false
 }
 
+// marked is s between start and the end mark, the one place a text gets its marks. A mark
+// never stands inside a grapheme cluster: the text before s and after it is drawn where
+// the marks are not there (twin-fm, and every width Twin lays out by), and a mark between
+// two characters that are one cluster would make them two, of other cells. So what s
+// starts with that joins the character before it (a combining or spacing mark, a joiner,
+// a variation selector, an emoji modifier) stays before the start, and what it ends with
+// that joins the character after it (a prepended mark) stays after the end: they are
+// outside the text, parts of the neighbours' cells, as they are without the marks.
+// Nothing inside s is touched, so its own clusters are what they were. A text of nothing
+// else gets no mark. What joins is asked of the clustering the widths are counted with
+// (ansi.StringWidth's), with a letter for the neighbour: Twin puts a text after "/", a
+// blank, a digit, "…" or "[" and before "/", ":", a blank, "@" or "]", none of which
+// joins otherwise. Two marked texts never stand side by side with nothing between them.
+func marked(start, s string) string {
+	lead, trail := joinedEnds(s)
+	if lead+trail >= len(s) {
+		return s
+	}
+	if lead == 0 && trail == 0 {
+		return start + s + sdsEnd
+	}
+	return s[:lead] + start + s[lead:len(s)-trail] + sdsEnd + s[len(s)-trail:]
+}
+
+// joinedEnds is how many bytes at the start of s are of the cluster of a character before
+// s, and how many at its end are of the cluster of a character after it.
+func joinedEnds(s string) (lead, trail int) {
+	if s == "" {
+		return 0, 0
+	}
+	if _, size := utf8.DecodeRuneInString(s); joinsLetter(s[:size], false) { // Seldom: then the cluster is measured whole
+		first, _ := ansi.FirstGraphemeCluster("a"+s, ansi.GraphemeWidth)
+		lead = len(first) - 1
+	}
+	for lead+trail < len(s) {
+		_, size := utf8.DecodeLastRuneInString(s[:len(s)-trail])
+		if !joinsLetter(s[len(s)-trail-size:len(s)-trail], true) {
+			break
+		}
+		trail += size
+	}
+	return lead, trail
+}
+
+// joinsLetter reports whether c, one character, is of one cluster with a letter beside
+// it: after it (c joins what is before it), or with before set, before it. An ASCII
+// character never is.
+func joinsLetter(c string, before bool) bool {
+	if c == "" || c[0] < utf8.RuneSelf {
+		return false
+	}
+	var probe [utf8.UTFMax + 1]byte
+	if before {
+		n := copy(probe[:], c)
+		probe[n] = 'a'
+		first, _ := ansi.FirstGraphemeCluster(probe[:n+1], ansi.GraphemeWidth)
+		return len(first) > n
+	}
+	probe[0] = 'a'
+	n := 1 + copy(probe[1:], c)
+	first, _ := ansi.FirstGraphemeCluster(probe[:n], ansi.GraphemeWidth)
+	return len(first) > 1
+}
+
 // text marks s as one text, read from the side of its first letter. It is s itself when
 // the marks are off or s has no right-to-left character.
 func (b bidiMarks) text(s string) string {
@@ -140,9 +216,9 @@ func (b bidiMarks) text(s string) string {
 	case !rtl:
 		return s
 	case first:
-		return sdsRTL + s + sdsEnd
+		return marked(sdsRTL, s)
 	}
-	return sdsLTR + s + sdsEnd
+	return marked(sdsLTR, s)
 }
 
 // field marks s as one text whatever it holds, read from the side of its first letter and
@@ -154,13 +230,20 @@ func (b bidiMarks) field(s string) string {
 		return s
 	}
 	if rtl, first := direction(s); rtl && first {
-		return sdsRTL + s + sdsEnd
+		return marked(sdsRTL, s)
 	}
-	return sdsLTR + s + sdsEnd
+	return marked(sdsLTR, s)
 }
 
-// path marks each folder of the path s by itself, as text does, with the slashes outside
-// the marks: a path is read from the left, folder after folder, in any script.
+// name marks s, the name of a file or a folder as it is cut to its cells, as one text.
+// Every name Twin draws goes through here, a folder of a path too (path), so this is the
+// one place that says how a name is read: from the side of its first letter.
+func (b bidiMarks) name(s string) string { return b.text(s) }
+
+// path marks each folder of the path s by itself, as a name, with the slashes outside
+// the marks: a path is read from the left, folder after folder, in any script. So the
+// "…" of a path cut at its start (truncateStart) stays at its left, outside the marks:
+// it says the path's start is gone, whatever is left of the folder after it.
 func (b bidiMarks) path(s string) string {
 	if !b {
 		return s
@@ -168,11 +251,103 @@ func (b bidiMarks) path(s string) string {
 	if rtl, _ := direction(s); !rtl {
 		return s
 	}
+	if rest, cut := strings.CutPrefix(s, pathCut); cut {
+		return pathCut + b.path(rest)
+	}
 	parts := strings.Split(s, "/")
 	for i, p := range parts {
-		parts[i] = b.text(p)
+		parts[i] = b.name(p)
 	}
 	return strings.Join(parts, "/")
+}
+
+// entry marks s, what a pane shows for f, cut to its cells: its name, or for a search
+// result its path below the folder searched.
+func (b bidiMarks) entry(f file, s string) string {
+	if f.Shown != "" {
+		return b.path(s)
+	}
+	return b.name(s)
+}
+
+// pathCut is what stands for the start of a path that was cut (truncateStart).
+const pathCut = "…"
+
+// crumb marks s, a pane's directory as a border writes it (pane.breadcrumb): a path, a
+// folder at a time, the "…" of one cut at its start outside. The label bytes after that
+// are a name of their own, the archive's or the host's before the ":" of
+// "x.zip:/in/side", or what is left of it; the last tail bytes are no path, what a search
+// looked for; and the spaces at its end stay outside every mark, as a field's spaces at
+// its end are drawn at its other end.
+func (b bidiMarks) crumb(s string, label, tail int) string {
+	if !b {
+		return s
+	}
+	body := strings.TrimRight(s, " ")
+	spaces := s[len(body):]
+	start, end := "", ""
+	if rest, cut := strings.CutPrefix(body, pathCut); cut {
+		start, body = pathCut, rest
+	}
+	if tail > 0 && tail <= len(body) {
+		body, end = body[:len(body)-tail], body[len(body)-tail:]
+	}
+	if label > 0 && label <= len(body) {
+		start, body = start+b.name(body[:label]), body[label:]
+	}
+	return start + b.path(body) + end + spaces
+}
+
+// lines is lines, the lines a marked text was wrapped into, with every mark whole on its
+// line: wrapping leaves a text that goes over a line's end with its start on one line and
+// its end on another, so each such line gets the end, and the next one the same start.
+// The pieces of a wrapped name are thus all read from the side the name is. A line stands
+// between blanks, the indent before it and the padding after it, so here too a start goes
+// after what the line begins with that joins a blank, and an end before what it ends
+// with that does (marked): wrapping breaks a line between an ASCII character and a mark
+// on it, and after a blank it drops. It returns lines itself, changed in place.
+func (b bidiMarks) lines(lines []string) []string {
+	if !b {
+		return lines
+	}
+	open := "" // The start of the text that goes on from the line before
+	for i, line := range lines {
+		next := open
+		for at := 0; ; {
+			j := strings.Index(line[at:], sdsEnd[:2])
+			if j < 0 || at+j+len(sdsEnd) > len(line) {
+				break
+			}
+			switch mark := line[at+j : at+j+len(sdsEnd)]; mark {
+			case sdsLTR, sdsRTL:
+				next = mark
+			case sdsEnd:
+				next = ""
+			}
+			at += j + 2
+		}
+		lead, trail := joinedEnds(line)
+		if lead+trail > len(line) {
+			trail = len(line) - lead
+		}
+		body := line[lead : len(line)-trail]
+		if open != "" {
+			if rest, ended := strings.CutPrefix(body, sdsEnd); ended {
+				body = rest // The text ended with the line before: no field of nothing
+			} else {
+				body = open + body
+			}
+		}
+		if next != "" {
+			if rest, started := strings.CutSuffix(body, next); started {
+				body = rest // The text starts with the next line
+			} else {
+				body += sdsEnd
+			}
+		}
+		lines[i], open = line[:lead]+body+line[len(line)-trail:], next
+	}
+	return lines
 }
 
 // bidiOn reports whether the window is to put right-to-left text into its visual order:

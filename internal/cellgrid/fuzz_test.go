@@ -145,8 +145,8 @@ func FuzzParse(f *testing.F) {
 // separatesText reports whether a cell of this text ends a run of loose text, as the
 // package comment of bidi.go lists them: written again here, not asked of separates.
 func separatesText(c Cell) bool {
-	r, size := utf8.DecodeRuneInString(c.Text)
-	return c.Placeholder || size == len(c.Text) && (r == '/' || r == '|' || r >= 0x2500 && r <= 0x259f || r >= 0x2190 && r <= 0x21ff)
+	r, _ := utf8.DecodeRuneInString(c.Text) // Its first character, whatever joined it
+	return c.Placeholder || c.Text != "" && (r == '/' || r == '|' || r >= 0x2500 && r <= 0x259f || r >= 0x2190 && r <= 0x21ff)
 }
 
 // FuzzToVisual: whatever the frame, its marks and the size, ToVisual does not panic and
@@ -250,7 +250,7 @@ func FuzzToVisual(f *testing.F) {
 					continue
 				}
 				for i := lo; i <= hi; i++ {
-					if fieldOf(i) >= 0 || separatesText(old[i]) || i < hi && old[i].Text == " " && old[i+1].Text == " " {
+					if fieldOf(i) >= 0 || separatesText(old[i]) || i < hi && strings.HasPrefix(old[i].Text, " ") && strings.HasPrefix(old[i+1].Text, " ") {
 						t.Fatalf("row %d: the cell of column %d went to column %d, past column %d (%s)", y, s, x, i, describe(old[i]))
 					}
 				}
