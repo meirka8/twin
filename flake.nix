@@ -65,9 +65,9 @@
           tags = [ "prod" ];
           nativeBuildInputs = [ pkgs.patchelf ];
 
-          # Not known yet: the `nix` job of CI fails and prints it ("got: sha256-..."): paste it
-          # here, and again when gui/go.mod or gui/go.sum changes.
-          vendorHash = nixpkgs.lib.fakeHash;
+          # When gui/go.mod or gui/go.sum changes, the `nix` job of CI fails and prints the new
+          # one ("got: sha256-..."): paste it here.
+          vendorHash = "sha256-W+Covt6aCYhnNfQ/FRqd+LEEz3cQFgC4CBeq8/sxWAs=";
 
           env.CGO_ENABLED = "0";
           ldflags = [

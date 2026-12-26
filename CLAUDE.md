@@ -2323,8 +2323,7 @@ The `packages` job of `ci.yml` builds the same snapshot on every push, lists the
 licence; by hand, `dpkg-deb -I/-c dist/*.deb` and `rpm -qlp dist/*.rpm`. The Nix flake
 (`flake.nix`, packages `twin-fm` and `twin-gui`) is built by the `nix` job of `ci.yml`; when `go.mod`
 or `go.sum` changes (for `twin-gui`, `gui/go.mod` or `gui/go.sum`), that job fails with the new
-`vendorHash` ("got: sha256-..."), which goes into `flake.nix`. `twin-gui`'s is still `lib.fakeHash`:
-the job fails until the first run's hash is pasted. Its version is the commit, not the tag.
+`vendorHash` ("got: sha256-..."), which goes into `flake.nix`. Its version is the commit, not the tag.
 
 A tag that failed can be deleted (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`),
 the problem fixed on `main` and the tag made again; never move a tag that has a published
