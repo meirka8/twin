@@ -238,4 +238,5 @@ jobs:
       - name: nix build twin-gui
         run: nix build .#twin-gui --print-build-logs --no-update-lock-file --out-link result-gui
       - name: twin-gui runs
-        run: ./result-gui/bin/twin-gui --version # Exits before any window
+        # Exits before any window. If it does not run, the loader and RUNPATH it was given.
+        run: ./result-gui/bin/twin-gui --version || { readelf -ld ./result-gui/bin/twin-gui; exit 1; }

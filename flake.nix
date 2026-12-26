@@ -63,7 +63,6 @@
           proxyVendor = true;
           subPackages = [ "cmd/twin-gui" ];
           tags = [ "prod" ];
-          nativeBuildInputs = [ pkgs.patchelf ];
 
           # When gui/go.mod or gui/go.sum changes, the `nix` job of CI fails and prints the new
           # one ("got: sha256-..."): paste it here.
@@ -74,29 +73,28 @@
             "-s"
             "-w"
             "-X github.com/meirka8/twin/gui/internal/host.version=unstable-${self.shortRev or self.dirtyShortRev or "dirty"}"
+            # go-gui has no cgo and opens its libraries by name at run time, so nothing links
+            # them in. They go into the binary's RUNPATH, not LD_LIBRARY_PATH in a wrapper,
+            # which every editor, terminal and command Twin starts would inherit. The binary is
+            # dynamic all the same (purego), so it also needs Nix's loader. Go's linker writes
+            # both: the binary patchelf made of it crashed before main. Fonts are the system's.
+            "-I ${pkgs.stdenv.cc.bintools.dynamicLinker}"
+            "-r ${
+              nixpkgs.lib.makeLibraryPath [
+                pkgs.stdenv.cc.libc
+                pkgs.wayland
+                pkgs.libxkbcommon
+                pkgs.libglvnd
+                pkgs.libdecor
+              ]
+            }"
           ];
+          # The fixup would cut the RUNPATH down to the folders of the libraries the binary
+          # names, which is libc's alone.
+          dontPatchELF = true;
 
           # The `gui` job of CI runs the tests.
           doCheck = false;
-
-          # go-gui has no cgo and opens its libraries by name at run time, so nothing links them
-          # in. They go into the binary's RUNPATH, not LD_LIBRARY_PATH in a wrapper, which every
-          # editor, terminal and command Twin starts would inherit. The binary is dynamic all the
-          # same (purego), so it also needs Nix's loader. Fonts are the system's.
-          postFixup = ''
-            patchelf \
-              --set-interpreter "$(cat ${pkgs.stdenv.cc}/nix-support/dynamic-linker)" \
-              --set-rpath ${
-                nixpkgs.lib.makeLibraryPath [
-                  pkgs.stdenv.cc.libc
-                  pkgs.wayland
-                  pkgs.libxkbcommon
-                  pkgs.libglvnd
-                  pkgs.libdecor
-                ]
-              } \
-              $out/bin/twin-gui
-          '';
 
           postInstall = ''
             install -Dm644 ${self}/packaging/twin-gui.desktop $out/share/applications/twin-gui.desktop

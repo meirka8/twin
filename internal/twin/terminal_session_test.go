@@ -386,6 +386,14 @@ func TestTrampolineSwappedFolder(t *testing.T) {
 			l := newHostedLab(t)
 			t.Setenv("ZDOTDIR", l.dir)
 			mustWrite(t, filepath.Join(l.dir, ".zshrc"), "") // Without one zsh asks a new user questions
+			// Ubuntu's /etc/zsh/zshrc runs compinit, which asks on the terminal what to do about
+			// folders others can write to, as /usr/share is on a GitHub runner, and waits.
+			mustWrite(t, filepath.Join(l.dir, ".zshenv"), "skip_global_compinit=1\n")
+			t.Cleanup(func() { // After a failure, what the shell wrote: registered last, so it runs before the lab is removed
+				if screen, err := os.ReadFile(filepath.Join(l.dir, "screen")); t.Failed() && err == nil {
+					t.Logf("the terminal showed %q", screen)
+				}
+			})
 			base := realDir(t, t.TempDir())
 			mkdirs(t, base, "pane", "victim")
 			pane, victim := filepath.Join(base, "pane"), filepath.Join(base, "victim")
