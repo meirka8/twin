@@ -28,19 +28,21 @@ README.
 ## Running
 
 ```bash
-go run .
+go run ./cmd/twin-fm
 ```
 
 or build the `twin-fm` binary first:
 
 ```bash
-go build -o twin-fm .
+go build ./cmd/twin-fm
 ./twin-fm
 ```
 
 The left pane, active, starts in the current directory. The right pane reopens in the directory
 it was in when Twin last quit, or in the current directory if that one is gone (see
 [State](#state)).
+
+`twin-gui` is the same program in a window of its own: see [The window](#the-window-twin-gui).
 
 `twin-fm --help` lists the options; `twin-fm --version` prints the version. Any other argument is an
 error. The release archives, the packages and the Nix flake install a man page, `man twin-fm`, which
@@ -236,7 +238,7 @@ These are the default keys, the `twin` preset. The columns mc, tc and vim are th
 palette). The [config file](#configuration) can change them, naming each action as in the last
 column.
 
-<!-- shortcuts: generated from actions.go by `go test -run TestDocumentationShortcutTable -update` -->
+<!-- shortcuts: generated from actions.go by `go test ./internal/twin -run TestDocumentationShortcutTable -update` -->
 | Key | F-key | mc | tc | vim | Action | Name |
 | --- | --- | --- | --- | --- | --- | --- |
 | `Alt+Q` `Ctrl+C` | `F10` | | | `Alt+Q` `F10` `Ctrl+C` `q` | Quit; asks first while jobs run | `quit` |
@@ -1547,8 +1549,8 @@ The command runs as `/bin/sh -c` in the active pane's folder, in Twin's terminal
 suspended meanwhile and without `CDPATH` in its environment; its `PATH` keeps only the
 absolute entries (an empty entry or `.` would be the folder the pane shows). Both panes are read again when it
 ends. It needs the active pane to be on the local filesystem, and `%D` the other pane too. Right
-before it runs, Twin checks that the folder and the files it is given are still the ones that
-were listed, and refuses otherwise.
+before it runs, Twin checks that the folder, the other pane's when the command has `%D`, and the
+files it is given are still the ones that were listed, and refuses otherwise.
 
 With `pause = true` (the default) the output stays on the screen and Twin waits for Enter,
 saying `Press Enter to return to Twin`, or `Exit status N. Press Enter to return to Twin` when
@@ -1773,13 +1775,20 @@ The reply may also move the panes. These fields are part of version 1, and all o
 - Each move applies only while its pane still shows the folder of the request (the same source,
   path and folder, not one put at its path since) and is shown (not a hidden tab). Otherwise the
   move is dropped, and the error log says so.
-- `focus` and `select` decide what your next key acts on, so they are held to more: they
-  are dropped, and the notice and the log say why, while a dialog is open (the palette, a
-  question), while the pane has a quick search, or when you moved the pane's cursor or changed
-  its selection after the plugin started. A `goto` is dropped the same way while a dialog is open
-  or the pane has a quick search, since the pane would move under your next key, also when the
-  dialog opens before the folder is listed. A `reload`, which keeps the folder, still applies.
-- For half a second after a plugin moved a cursor, a selection or a pane, Copy, Move, Trash,
+- `focus`, `select` and `goto` apply only if you have not pressed a key, clicked, turned the wheel or
+  pasted in Twin since you started the plugin: they decide what your next key acts on, or where it
+  copies to. Otherwise they are dropped, and the notice and the log say why. It does not matter
+  whether what you did shows, or whether you undid it. A key you hold down counts once if your
+  terminal says that it repeats. A terminal plugin takes the terminal, so keys typed into it do
+  not count, nor do those typed into its window when it runs from `twin-gui`.
+- They are dropped too when something changed without you: a dialog came up, the pane is on its way
+  to another folder, or its cursor or selection is not what it was (its entry was removed and the
+  pane read again). A `goto` is held to all this for both panes, whichever it moves, until its folder
+  is listed, and is dropped if that takes more than 5 seconds. The reply's own `focus` and `select`
+  do not count.
+- A `reload`, which keeps the folder, applies whatever you did, but not to a pane on its way to
+  another folder.
+- For half a second after a plugin finished moving a cursor, a selection or a pane, Copy, Move, Trash,
   Delete, Rename, Multi-Rename, Pack, Permissions, Owner, the user menu (opening it and running
   an entry) and every plugin refuse with "A plugin just changed the panes; press again", so a
   key you pressed at that instant does not act on what the plugin chose.
@@ -1860,6 +1869,14 @@ something, such as a picker. All of the above holds, with these differences:
 - The panes are read again afterwards, and `focus` and `select` apply to those listings, so they
   find the files the plugin made. If a program the plugin started outside its process group keeps
   fd 4 open, Twin stops waiting after half a second, reports it, and applies none of the reply.
+- If a pane the moves need (its own; for a `goto`, both) is still loading 5 seconds later, a server
+  that does not answer say, none of the moves apply, and the notice and the log say so.
+- From Twin's window (`twin-gui`) the plugin runs in your terminal emulator
+  ([`[gui] terminal`](#configuration)), in a window of its own, with the same descriptors, folder and
+  request, and you can go on using Twin meanwhile. If an entry or a folder the request names changed
+  while the terminal opened, nothing is run. If you do anything in Twin before it ends, the reply moves
+  no pane, as above. Closing the plugin's terminal, or Twin's window, ends the
+  plugin: it gets SIGHUP and is killed after 2 seconds, and none of its reply is applied.
 
 A picker with [fzf](https://github.com/junegunn/fzf) that puts the cursor on the file you choose
 (it needs `jq`):
@@ -2333,6 +2350,450 @@ Alt+I opens the active pane's directory in the other pane. Alt+O opens the direc
 cursor (including `..`) in the other pane; on a file it does nothing. The active pane stays
 active.
 
+## The window (twin-gui)
+
+`twin-gui` is Twin in a window of its own, on Wayland or X11. It is the same program as
+`twin-fm`: it runs the same code and draws Twin's screen as a grid of cells. So the panes, the
+dialogs, the actions and their keys, the [plugins](#plugins) and everything else in this manual
+apply to it. This chapter says what differs.
+
+Both programs read the same [config file](#configuration) and the same [state](#state), and the
+command line's history is one file for both. `twin-fm` checks the `[gui]` section and does
+nothing with it.
+
+### Starting the window
+
+```bash
+twin-gui
+```
+
+The release archives, the `.deb` and `.rpm` packages (named `twin-gui`, which does not need
+`twin-fm`) and the Nix flake (`github:meirka8/twin#twin-gui`) are separate from `twin-fm`'s.
+They install a desktop entry named Twin, `twin-gui.desktop`; the archive holds the file beside
+the program. From source, build it in the `gui` folder:
+
+```bash
+cd gui
+go build -tags prod ./cmd/twin-gui
+```
+
+Without `-tags prod`, F12 opens the inspector of the window toolkit, a developer's panel, and
+Twin never gets the key.
+
+- The options are `--version` and `--help`. There is no folder argument: any other argument is an
+  error. There is no `--cwd-file` and no `--shell-init`, so the
+  [`tw` function](#changing-the-shells-directory-on-exit) is for `twin-fm` only.
+- The left pane starts in the directory `twin-gui` was started from, which for a start from a
+  desktop entry is the launcher's choice. The right pane reopens where it was, as in `twin-fm`.
+- With neither `WAYLAND_DISPLAY` nor `DISPLAY` set, it prints
+  `twin-gui: no display: WAYLAND_DISPLAY and DISPLAY are not set` and exits with status 2.
+- The exit status is 0 after a normal end, 1 when Twin could not start or did not close cleanly,
+  and 2 for a wrong argument, no display or a failure of the window. The reason goes to standard
+  error.
+- It loads the system's Wayland, xkbcommon and EGL libraries when it starts, and needs glibc. The
+  packages depend on them. It also needs a monospace font, such as DejaVu Sans Mono.
+- The desktop knows the window as `twin-gui` (the app ID on Wayland, the window class on X11).
+
+### Keys in the window
+
+Keys are those of the [shortcut table](#shortcuts), with your preset and `[keys]`. The window
+reads them as a terminal with the Kitty keyboard protocol sends them, so a chord such as Ctrl+M
+(Multi-Rename) is not mistaken for another key.
+
+- **Paste.** Ctrl+Shift+V and Shift+Insert paste the clipboard. The window takes both before Twin
+  sees them: a `[keys]` binding on either never runs, and nothing says so. A clipboard of more
+  than 256 KiB is not pasted at all, and the status bar says
+  `Paste: the clipboard holds more than 256 KiB`. There is no middle-click paste.
+- **Clipboard.** Copy Path puts the path on the clipboard through the window and needs no
+  `wl-copy`, `xclip` or `xsel`.
+- **Keys of the desktop.** A desktop or compositor keeps some keys before any window sees them.
+  Commonly these are Alt+F1 and Alt+F2 (Twin's [drive pickers](#drive-picker)), Alt+F4, Alt+Tab,
+  Alt+Space, Alt+F5 to Alt+F10 on GNOME and Xfce, Ctrl+F1 to Ctrl+F4 on KDE, every Super chord,
+  Ctrl+Alt with a function key, Print Screen and the input method's switch keys. Free the key in
+  the desktop's settings, give the action another key in `[keys]`, or use the
+  [command palette](#command-palette).
+- **Layouts.** On a layout with no Latin letters (Hebrew, Russian), Ctrl and Alt chords with a
+  letter or a digit still work: the key counts as the letter or digit of your first Latin layout,
+  else of the US keyboard. A chord with punctuation (Alt+/, Alt+.) is the key that types that
+  character in the current layout, not the key at its US position. A symbol that the layout has
+  under Shift reads with Shift (Alt+Shift+7 on a German keyboard). AltGr types what the layout
+  says.
+- **Input methods.** Dead keys, Compose and an input method work. The text an input method
+  commits is typed, character by character. What you are still composing (the preedit) is not
+  drawn in Twin's screen: the input method shows it in its own window, placed at the bottom left of
+  Twin's window.
+
+### The mouse in the window
+
+The [Mouse](#mouse) section applies. Differences:
+
+- No terminal is in between, so none takes Shift+click for its own selection.
+- The window has no text selection of its own. `[view] mouse = false` makes Twin ignore the
+  mouse, and nothing else uses it then.
+- A middle click does not paste.
+- Files can be dragged out of the window: see the next section.
+
+### Dragging files out of the window
+
+On Wayland, files can be dragged from a pane onto another application: a video onto a player, a
+file onto a browser's attach field, files into another file manager.
+
+Press the left button on an entry and move the pointer 8 pixels or more with the button held.
+The press is a click like any other first, so the cursor goes to the entry.
+
+- **What is dragged.** An entry that is not selected is dragged alone. A selected entry drags the
+  whole selection, of the entries the pane shows; the status bar then says how many go, how many
+  of them are out of view and how many are left out. One drag takes at most 1000 entries, and
+  fewer when their paths are long or not in Latin letters (the list handed over is at most
+  64 KiB): drag their folder instead.
+- **Folders.** A folder is dragged as a folder, handed over as it is: the other application
+  walks it, and follows the links inside it if it likes, wherever they lead. Twin checks the
+  folder itself and does not look inside.
+- **Only a plain press.** Shift+click, Ctrl+click and the right button select, as they did, and
+  start no drag. A press on anything that is not an entry, or while a dialog is open, drags
+  nothing and says nothing.
+- **A copy only.** The other application is offered the files to copy, never to move. Twin does
+  not move, remove or change a file for a drag, whatever is done with it where it is dropped, and
+  it does nothing when a drag ends. A drag given up (Esc, or a drop where nothing takes it) does
+  nothing, and a drop says nothing in Twin.
+- **What the other application gets.** The list of the files' addresses (`file://`, the type
+  `text/uri-list`) and nothing else. It opens the files itself, when it likes, and gets what is
+  there then. While the drag is under way, each application the pointer passes over can read the
+  list.
+  - The list is not offered as plain text as well. A program that takes dropped files gets them:
+    a file manager, a player, a browser's attach field, a terminal that types the paths of
+    dropped files. One that takes only dropped text, such as a text field of a web page or a
+    terminal that pastes what is dropped, gets nothing, so no path is typed into it and no line
+    is run.
+  - The list is handed over a file at a time. An application that stops reading it gets fewer
+    files than were dragged, never a wrong one.
+- **Tried again.** A press that became a drag is not the first click of a double click: when a
+  drag does not start (refused, let go at once) and you press the entry again right away, that
+  press is a click, and the entry is not opened. The other side of it: if the pointer moves the
+  drag distance during the first press of a double click, that double click does not open the
+  entry. Click it twice again. On X11, where nothing can be dragged, the same holds.
+- **What is refused**, with the reason in the status bar, and then nothing is dragged, not even
+  the other entries of a selection:
+  - `..`, a broken link, and what is neither a file nor a folder (a device, a FIFO, a socket);
+  - a link that is absolute or leads out of the folder shown. A link that stays inside it is
+    dragged, and the status bar says where it leads: the other application reads that file;
+  - entries of the trash, of an archive or of an SFTP pane. Search results can be dragged;
+  - files of the kernel and devices (`/proc`, `/sys`, `/dev`);
+  - an entry that changed on disk since the pane listed it;
+  - an entry whose path is too long. Each file's address must fit in 4,096 bytes, and a byte
+    that is not a plain ASCII letter, digit or one of `-._~/` takes three there. So a path of
+    more than about 1,360 bytes of non-ASCII text cannot be dragged (some 450 CJK characters,
+    or 680 Hebrew or Cyrillic letters), though the file system allows 4,096 bytes. Nothing is
+    dragged then and nothing is cut short; the status bar says that a path is too long;
+  - an entry, or a selection, that had been on the screen for less than half a second when the
+    button went down, so that a list that moved under the pointer never has the wrong file
+    dragged. Press again.
+- **X11.** The window cannot start a drag there. The first try says so in the status bar, once.
+- **Dropping onto the window** does nothing.
+
+### Programs in your terminal emulator
+
+The window has no terminal, so a program that needs one runs in your terminal emulator, in a
+window of its own:
+
+- the editor (F4, Alt+E, Shift+F4) and `[[open]]` rules with `terminal = true`;
+- the [shell](#shell) (Ctrl+O), the [command line](#command-line) and the
+  [user menu](#user-menu)'s entries;
+- `ssh` asking for a password or a host key ([SFTP](#sftp)), and `udisksctl` asking for
+  authorisation;
+- [terminal plugins](#terminal-plugins).
+
+Twin starts the first of these that there is:
+
+1. `[gui] terminal` of the config. It is taken at your word: if it is not installed, that is an
+   error and Twin looks no further.
+2. `$TERMINAL`. One that cannot be used is passed over.
+3. `xdg-terminal-exec`, then `x-terminal-emulator`.
+4. `ghostty`, `kitty`, `wezterm`, `alacritty`, `foot`, `konsole`, `gnome-terminal`, `ptyxis`,
+   `kgx`, `xfce4-terminal`, `xterm`, `cosmic-term`, in that order.
+
+See [`[gui] terminal`](#configuration) for how to write it and which arguments Twin adds. The
+command is never run by a shell of Twin's.
+
+What happens then:
+
+- A terminal window opens and the program runs in it, in the folder it would run in under
+  `twin-fm`. Once it is open, Twin looks again at the files the program is given; if one changed
+  meanwhile, nothing is run.
+- The program gets the environment of `twin-gui`, with the terminal's own `TERM` and the like. So
+  `$EDITOR`, `$VISUAL` and `$SHELL` are the ones `twin-gui` was started with, which from a desktop
+  entry may not be those of your shell's startup file.
+- Twin stays usable meanwhile. When the program ends, the terminal window closes, Twin reads both
+  panes again and the cursor stays where you have it. With `[shell] pause` on (the default) a
+  command of the command line waits for Enter first, and so does a user menu entry unless it has
+  `pause = false`.
+- Closing the terminal window sends the program SIGHUP. Unless it then exits with status 0, how it
+  ended is reported with `(its terminal was closed)`.
+- If you close Twin's window first, the program runs on in its terminal: an editor or a shell is
+  not ended. A terminal plugin is the exception: it gets SIGHUP, is killed after 2 seconds, and
+  its reply is not applied. A terminal plugin's `focus`, `select` and `goto` also follow the rule
+  in [the reply](#the-reply): they are dropped if you did anything in Twin meanwhile.
+- A login with `ssh` connects the pane when it is done. If the pane has moved elsewhere in the
+  meantime, it stays there and the status bar says `Logged in to HOST; connect again`.
+- At most 16 programs run in terminals at a time.
+
+**Shell Split** and **Edit Split** cannot run in the window, and the palette says why:
+`a terminal multiplexer (tmux or zellij) around Twin, which a window has not`.
+`[shell] split = "auto"` has no effect there, also when `twin-gui` was started from tmux or
+zellij.
+
+A program that could not be run is reported in the status bar and the error log, after the name
+of the action. The command line keeps the line, for the next time you open it.
+
+| Message | What it means |
+| --- | --- |
+| `no terminal emulator was found to run it in; name yours in the config, as [gui] terminal = "kitty --"` | Nothing in the list above is installed |
+| `[gui] terminal: ...` | The program of the setting is not found |
+| `starting the terminal: ...` | The emulator could not be started |
+| `the terminal PROGRAM did not open: ...` | The emulator ended with a failure without running anything |
+| `PROGRAM: the terminal did not open in time; if yours is not the one tried, name it in the config as [gui] terminal` | Nothing ran in the terminal within 15 seconds |
+| `the terminal emulator gave no terminal; check [gui] terminal` | What was started is not a terminal emulator |
+| `the terminal was closed before the program started` | The terminal window was closed too soon |
+| `the terminal was closed; how the program ended is not known` | The connection to the terminal was lost |
+| `16 programs run in terminals already; end one first` | The limit above |
+| `this Twin was replaced by another version since it started; close it and start it again` | `twin-gui` was upgraded while running |
+| `the program Twin runs from is gone (...); start Twin again` | The `twin-gui` program file was removed while running |
+
+### Pictures in the window
+
+Picture [previews](#previews) are drawn at the window's own resolution.
+
+- `[preview] images = "auto"` (the default) and `"kitty"` both draw them that way.
+  `"halfblocks"` draws them in half blocks and `"none"` shows only the line about the picture.
+- The limits of the [preview](#previews) apply: a file over 64 MiB, a picture over 40 million
+  pixels or one that would take more than 256 MiB to decode is not shown, and a line says so.
+- A picture is never enlarged by Twin, only by the window. One that would be shown over more than
+  2^23 pixels of the screen or over 4096 pixels wide or high (in a pane of a window larger than
+  4K) is sent smaller and enlarged.
+- If the window cannot draw a picture it was sent, its place stays blank, and the status bar says
+  `A picture is not drawn:` with the reason. Only the first such failure is said; it also goes to
+  standard error.
+
+### Appearance of the window
+
+**Light or dark.** With `[theme] mode = "auto"` (the default), the window follows the desktop's
+colour scheme, at start and when you change it. It asks the settings portal on the session's
+D-Bus (`org.freedesktop.portal.Settings`, `color-scheme`). With no portal, no answer or no
+preference, it is dark, and nothing says so. `mode = "dark"` and `"light"` decide whatever the
+desktop says. The title bar's own light or dark is the desktop's.
+
+**Colours.** The [`[theme]`](#theme) section works as in a terminal, and the window's background
+and plain text are the theme's. The window always has true colour, so the rules for terminals with
+fewer colours, and `NO_COLOR`, do not apply; `name = "mono"` still draws without colour. The 16
+colours of `name = "ansi"`, and of the numbers 0 to 15, are fixed ones. `ls_colors` reads the
+`LS_COLORS` that `twin-gui` was started with: a window started from a desktop entry usually has
+none, one started from a shell has the shell's. `eza` works.
+
+**Icons.** With `[view] icons = "auto"`, icons show when the installed fonts have the Nerd Font
+symbols.
+
+**Fonts and right-to-left text.** The `[gui]` section sets them:
+
+| Setting | Default | Accepted |
+| --- | --- | --- |
+| `font` | `monospace` (DejaVu Sans Mono, Liberation Mono or Noto Sans Mono, the first installed) | A family name, up to 128 bytes |
+| `font_size` | 10.5 points | A number from 6 to 72 |
+| `fallback_fonts` | none before Twin's own list | Up to 16 family names |
+| `bidi` | `true` | `true` or `false` |
+
+A change applies as soon as the file is saved. A value outside these is a mistake of the
+[config file](#configuration), which is then ignored whole. A family that is not installed is
+passed over, and the status bar says `[gui]: the font "NAME" is not installed` (or
+`[gui]: the fonts "A", "B" are not installed`), once; it also goes to standard error. See
+[Configuration](#configuration) for how a font is chosen for a character the main one lacks.
+The packages recommend the DejaVu fonts (the `.deb` accepts Liberation instead).
+
+**Right-to-left names.** The names of the entries in the panes are read from the right when
+they are Hebrew or Arabic, in both listing modes and on the cursor's row. A name is read from the
+side of its first letter: `דוח 2024.pdf` starts at the right of its column with `דוח`, the number
+follows to its left with its digits in their order, and the extension is last, at the left. So a
+right-to-left name shows its extension at the left: `א.exe` is drawn as `exe.א`. A name that
+starts with a Latin letter is read from the left, with a Hebrew word in it turned round where it
+stands. Brackets are mirrored where the text runs from the right. A name that is cut keeps its
+start at the right, the `…` inside it, and its end and extension at the left. Names stay at the
+left of their column. A search result's path is read folder by folder, from the left. A
+folder's branch after its name, the folder an item in the trash came from and the titles of
+the key bar (a plugin's may be Hebrew) are laid out the same way, each by itself. A name of
+Arabic-Indic digits alone is a number, and is drawn as it is stored. Clicks
+and drags work on a name as on any other. `[gui] bidi = false` draws every character where it is
+stored, as before. What is not there yet is under [Limits of the window](#limits-of-the-window).
+
+The same goes for the lines around the panes, so a name looks the same wherever it is shown:
+
+- A pane's header. The path runs from the left, folder after folder, and each folder's name is
+  read by itself; so are an archive's name before its `:` and a host's. The git branch is read
+  by itself, with its counts after it, and so is each tab's label after its number. A path that
+  is cut keeps its `…` at the left.
+- The status line: the entry's name as its row shows it, the owner, a link's target and the
+  folder a trashed item came from, each by itself between the ` | ` separators.
+- Quick view's and info's borders (the name, and the other pane's folder) and the values info
+  shows of a file: name, path, owner and group (the number after the name stays at its right),
+  link target, mount point and branch, the label at the left. A value that takes several lines
+  is read the same way on each.
+- The viewer's title, and the folders in a job's line of the job strip.
+
+**Right-to-left text in the viewer and quick view.** What the viewer (F3) and quick view
+(Ctrl+Q) show is laid out by what it is:
+
+- A text file. Each line of the file is a paragraph, read from the side of its first letter. A
+  Hebrew or Arabic paragraph is flush right: its full stop is at its left end, a number or a
+  Latin word in it keeps its place in the sentence, brackets are mirrored, and when it is
+  wrapped, every line of it is read from the right, the one that starts with a Latin word
+  too. A paragraph that starts with a Latin letter stays flush left, with the Hebrew in it
+  ordered as one text. A line with no letter (`---`, an empty line) is as it was. With
+  wrapping off (`w`), a long line keeps its start, at the right, and is cut at the left. The
+  text of a PDF and the source of a Markdown file (`r`, or one that is not rendered) are read
+  the same way.
+- Source code and laid-out JSON. Every line reads from the left; a Hebrew comment or string
+  is ordered inside its line as an editor or a terminal that knows Hebrew orders it, by the
+  Unicode rules for a line read from the left. So two Hebrew texts on a line with nothing but
+  signs between them (a string and the comment after it, a key and its value) are read as
+  one: the second is drawn left of the first.
+- A git diff (`d`). The diff of source code reads from the left, as code. The diff of any other
+  file is of a text: each line is a paragraph as in the file, flush right when it is Hebrew.
+  Either way the column of `+` and `-` stays at the left, and the headers read from the left.
+- Rendered Markdown. A heading, a paragraph, a list's item and a quote are each read from the
+  side of their first letter, with their sign: a Hebrew heading has its `#` at the right, a
+  Hebrew list its `-` or its number at the right and its inner list indented from the right,
+  a Hebrew quote its bar at the right. A code block reads from the left. In a table every
+  cell is read by itself and stays in its column, a Hebrew one at the right of its column.
+- A folder's tree, its sizes and an archive's listing. Each name is read by itself, as in a
+  pane (a member of an archive folder by folder, and a link's target too); the tree's lines,
+  the columns and the bars stay where they are.
+- The hex view and pictures have nothing to lay out.
+
+`twin-fm` shows the same documents; there the terminal lays the text out.
+
+**Right-to-left text in text fields.** Whatever is typed into Twin reads the same way: the
+prompts of the status line (a new name, a new folder or file, a link's name, a pattern to
+select by), a pane's filter and the quick search, the palette's query, and the fields of the
+find, connect, pack, multi-rename, owner and conflict dialogs.
+
+- A value is read from the side of its first letter, all of it, as a name is: `דוח 2024.pdf`
+  typed into a prompt is drawn `pdf.2024 דוח`. A value that starts with a Latin letter is read
+  from the left, with the Hebrew in it ordered where it stands. A value wider than its field
+  keeps its side as it scrolls, whatever part of it is in view.
+- The cursor is drawn on the character it stands on. After the last character of a
+  right-to-left value it is at the value's left end, where the next character will go.
+- In a prompt the value stands right after the prompt. In a dialog's field it is flush right
+  in the field, as in other programs' entries.
+- The keys are what they are in `twin-fm`: Left and Right move through the text in the order
+  it is stored, so in right-to-left text Left moves the cursor to the right on the screen and
+  Right to the left; Home goes to the first character, at the right, and End after the last.
+- The command line and the command history are shell text, read from the left whatever they
+  start with: a Hebrew file name in a command is ordered where it stands, as a terminal that
+  knows Hebrew shows it. The folder in the command line's prompt is read as a path, and each
+  match of a completion as a name.
+
+What is typed is stored, run and saved as it was typed: nothing is added to it.
+
+**Right-to-left text in dialogs.** A name, a path or another text of a file, a drive, a host
+or the config that a dialog shows as a value of its own reads as it does in a pane:
+
+- The conflict dialog: the name in question, each side's folder, the name in "New name for
+  …", and the name in the status line under it.
+- The Multi-Rename table: the old name and the new one, each by itself, with the arrow
+  between them where it is.
+- The favorites, Recent and the history list: each path folder by folder. The jobs panel:
+  the entry a job is working on. The plan of Synchronize Directories: each path, and the two
+  folders in its title.
+- The titles of the find, pack, owner and permissions dialogs and of the user menu: the name
+  or the folder in "Below …", "Pack … into …", "Owner of …", "Permissions of …" and "on …".
+- The drive picker: a disk's model, a label, a file system's type, a mount point and the ssh
+  hosts. The Connect dialog: the recent targets with their folders, the hosts, and the target
+  and folder in the line under the field. A target is read as ssh writes it, from the left:
+  the user, the `@`, the host, the port.
+- The user menu's keys and titles, and a plugin's title and help in the palette and on the
+  help screen. A help text that takes several lines is read as one paragraph, every line from
+  the side its first letter is on; the lines stay at the left of their column. A key bound to
+  a Hebrew or Arabic letter stays where it is in the list of an action's keys.
+
+A name that is cut keeps its `…` where the cut is: inside the name when it is cut in the
+middle, at the left of a path that lost its start.
+
+A sentence of Twin's that names a file is not laid out as a whole: a question ("Delete …?"),
+a prompt's label ("Symlink in …, named:"), a notice, an error, a line of the log, a job's
+title in the jobs panel. See [Limits of the window](#limits-of-the-window).
+
+### Closing the window
+
+The window's close button asks Twin to quit, as Quit does. While jobs run, Twin asks first, in
+the status bar; a `y` counts only after half a second with no key pressed. A program running in a
+terminal is not a job and raises no question. When Twin ends it saves what `twin-fm` saves (see
+[State](#state)).
+
+SIGTERM, SIGHUP and SIGINT close the window without asking: the jobs are cancelled and the state
+is saved, within 5 seconds.
+
+### Limits of the window
+
+- Right-to-left text is laid out in the panes, the lines around them, the key bar, the
+  viewer, quick view, the text fields and the values dialogs show (see "Right-to-left names"
+  above and what follows it), but not in a sentence of Twin's that names a file: a question
+  ("Delete …?"), a prompt's label, a notice, an error, a line of the log, a job's title in
+  the jobs panel and the errors of a job. There the line still runs from the left, and only
+  each Hebrew or Arabic word or phrase in it is turned round where it stands: a full stop
+  that ends a Hebrew sentence is drawn at its right, a Latin word after Hebrew stays at the
+  right of it, and a number after a Hebrew word is drawn at its left, so a name in a message
+  can look different than in its pane (`א 2024.pdf` is drawn `pdf.2024 א` in the pane and
+  `2024 א.pdf` in a message). The folders of a path in a sentence stay in their order.
+- In a text field the arrow keys move through the text in the order it is stored, not as it
+  is seen, and a click does not place the cursor. An input method's window of candidates
+  opens at the start of the status line, not at the cursor.
+- In the viewer and quick view:
+  - A line of only signs and digits among Hebrew lines stays at the left, and a list item's
+    second paragraph in rendered Markdown is read from the left, as a code block is.
+  - In source code a Hebrew string and the Hebrew comment after it are drawn in each other's
+    place, as everywhere that follows the Unicode rules; a string or a comment is not yet a
+    text of its own. A Markdown file's source is read as text, line by line, so the rows of a
+    table in it are each turned round by themselves; rendered, the table is right.
+  - The marks that say which way a text runs (U+200E, U+200F, the embeddings and isolates) are
+    drawn as `?` in both programs and say nothing. `pdftotext` writes them around every
+    right-to-left line of a PDF, so such a line is full of `?`, and a Latin line on a
+    right-to-left page has its parts in the wrong order.
+  - A listing made for one width and shown at another (the viewer on a folder or an archive
+    after the window is resized) is wrapped, and a name that was wrapped is not laid out.
+    Rendered Markdown shown at a narrower width than it was made for has its lines that no
+    longer fit left as they are stored.
+- A line that turns out too wide for its box is not laid out, in a pane, quick view, info or
+  the viewer alike. A name or a line with a mark that takes a cell of its own after a blank
+  (some Indic vowel signs do) is measured a cell wider by the box than by Twin and wrapped,
+  in `twin-fm` too. The window then draws such a row as it is stored, with each Hebrew or
+  Arabic word turned round where it stands.
+- Arabic letters are not joined: each is drawn in the form it has by itself.
+- Files are dragged out of the window on Wayland only: on X11 the window cannot start a drag.
+  Nothing can be dropped onto the window, on either. A drag offers a copy, never a move, and
+  shows no picture of the files under the pointer.
+- The preedit text of an input method is not drawn, and its window opens at the bottom left, not
+  at the cursor.
+- No middle-click paste of the primary selection.
+- No folder argument.
+- No key changes the font's size. Set `[gui] font_size`.
+- The window opens at the same size in pixels whatever font you set.
+- The 16 basic colours are not a setting.
+- A font family with several widths is drawn in whichever of them is found first (Noto Sans Hebrew
+  in its Condensed face).
+- On X11 without libxkbcommon, Hebrew, Cyrillic and Greek text cannot be typed.
+- No tmux or zellij splits.
+
+### If the window does not work
+
+| What you see | What to do |
+| --- | --- |
+| `twin-gui: no display: WAYLAND_DISPLAY and DISPLAY are not set` | Start it inside a graphical session; over a plain SSH login use `twin-fm` |
+| `twin-gui: the window failed: ...` | The window toolkit could not make the window; the rest of the line says why |
+| `no terminal emulator was found to run it in; ...` | Set `[gui] terminal`, as `"kitty --"` or `"alacritty -e"` |
+| `[gui]: the font "NAME" is not installed` | Install it, or write the family as `fc-list : family` lists it |
+| `A picture is not drawn: ...` | Set `[preview] images = "halfblocks"` |
+| `Drag: this window system cannot drag files out of the window (it works on Wayland)` | The window runs on X11; start it in a Wayland session |
+| `Drag: the last drag has not ended yet ...` | The application the last drag was dropped on has not finished with it; try again, and restart `twin-gui` if it stays |
+| `Drag: the list or the selection just changed; press again` | The entry had been on the screen for less than half a second; press and drag again |
+
 ## Configuration
 
 Twin reads `$XDG_CONFIG_HOME/twin/config.toml`, or `~/.config/twin/config.toml` when
@@ -2378,6 +2839,13 @@ enter = true                     # Enter on a zip or a tar browses it as a folde
 
 [ssh]
 program = "/usr/bin/ssh"         # The ssh client of SFTP panes
+
+[gui]
+terminal = "kitty --"            # Where Twin's window (twin-gui) runs programs that need a terminal
+font = "JetBrains Mono"          # The font of Twin's window
+font_size = 11                   # Its size, in points
+fallback_fonts = ["Noto Sans Hebrew"]   # Tried first for the characters the font lacks
+bidi = true                      # Hebrew and Arabic names read from the right; false draws them as stored
 
 [jobs]
 concurrency = 4                  # Run up to 4 copies, moves, trashes and deletes at once
@@ -2452,7 +2920,9 @@ verify = false                   # Read each copied file back and compare its sh
   `"kitty"`, `"halfblocks"` or `"none"`: `auto` uses the Kitty graphics protocol on kitty and
   Ghostty with true colour or 256 colours, else half blocks; `kitty` uses the protocol on any
   terminal; `halfblocks` always draws half blocks; `none` shows the line about the picture and
-  nothing more. Any other value is an error.
+  nothing more. Any other value is an error. In Twin's window (`twin-gui`), `auto` and `kitty`
+  both draw the picture at the window's own resolution, pixel for pixel where the picture is
+  large enough; `halfblocks` and `none` are as in the terminal.
 - `[history] zoxide` is `false` (the default) or `true`. When true, Twin runs
   `zoxide query -ls` once per session (it gives up after 2 seconds) and ranks its existing
   directories into Recent along with Twin's own visits. They are never saved in `state.json`, and
@@ -2475,6 +2945,53 @@ verify = false                   # Read each copied file back and compare its sh
 - `[ssh] program` is the ssh client of [SFTP](#sftp) panes: an absolute path, or a name looked
   up in `PATH`; the default is `ssh`. It is one program, without arguments: options go in
   `~/.ssh/config`. A blank value, a relative path or a name with blanks is an error.
+- `[gui]` is for Twin in a window of its own (`twin-gui`), which reads the same file. `twin-fm`
+  checks the section and does nothing with it. See [The window](#the-window-twin-gui).
+- `[gui] terminal` is the terminal emulator where Twin's window runs what needs a terminal: the editor,
+  the shell, the [command line](#command-line), `[[open]]` rules and `[[menu]]` entries that run in
+  Twin's terminal, [terminal plugins](#terminal-plugins), `ssh` asking for a password and `udisksctl` asking for authorisation. It is the
+  program and its arguments, split into words as a shell splits them, but never run by a shell. Twin
+  adds the command to run after them, so end with the argument after which your terminal takes one:
+  `kitty --`, `alacritty -e`, `ghostty -e`, `wezterm start --`, `gnome-terminal --`, `konsole -e`,
+  `foot`, `xterm -e`. There is no placeholder. A blank value or a relative path is an error. It
+  applies to the next program run.
+  - Twin knows ghostty, kitty, wezterm, alacritty, foot, konsole, gnome-terminal, ptyxis, kgx,
+    xfce4-terminal, xterm and cosmic-term. For one of these it adds that last argument itself
+    unless yours end with `--`, `-e` or `-x`, so `"kitty"` and `"xterm -fa Mono"` are enough. Any
+    other program is run as you write it.
+  - Left out, Twin takes `$TERMINAL`, read the same way, except that an unknown terminal given as
+    one word gets `-e`. If yours takes the command otherwise (some take a single string after
+    `-e`), spell it out in `[gui] terminal`. A `$TERMINAL` that is not installed is passed over: then
+    come `xdg-terminal-exec`, `x-terminal-emulator` and the terminals above, in that order.
+- `[gui] font` is the font Twin's window draws its text in: the name of a family that is installed,
+  as `fc-list : family` lists it, in any case (`"JetBrains Mono"`). It should be a monospace one: a
+  cell is as wide as its letter M. Left out, it is `monospace`: DejaVu Sans Mono, Liberation Mono
+  or Noto Sans Mono, the first of them that is installed. `monospace`, `sans-serif` and `serif`
+  can be written too. A family that is not installed is said in the status bar, once, and the
+  window's own font is used. A value that is not a name in quotes, a blank one and one with a
+  character that is not text are errors.
+- `[gui] font_size` is the size of that font in points, from 6 to 72, whole or not (`11`, `10.5`);
+  the default is 10.5. A point is 1/72 inch, and the window counts 96 pixels to the inch before
+  the display's scale, so 12 points are 16 pixels at a scale of 1 and 24 at a scale of 2: the
+  number means what it means in a terminal emulator's config. Anything else is an error.
+- `[gui] fallback_fonts` is a list of families, tried in their order for a character the font does
+  not have (`["Noto Sans Hebrew", "Noto Sans Arabic"]`). After them Twin's window tries, of those
+  installed, DejaVu Sans Mono, Liberation Mono, Cousine, Noto Sans Mono, DejaVu Sans, Noto Sans,
+  Noto Sans Hebrew, Noto Sans Arabic, Noto Sans Thai, Liberation Sans, Arimo, FreeMono and
+  FreeSans, plain faces all of them, the monospace ones first since their letters fill a cell;
+  what none of them has (colour emoji, Chinese, Japanese and Korean, icons) is drawn in the first
+  installed font that has it. Whatever the font, a character is drawn in its own cell, made
+  smaller if it is wider than that. A character two cells wide is looked for in your families
+  only. A family that is not installed is said once and passed over. At most 16 families; a value
+  that is not a list of names is an error.
+- `[gui] bidi` has Twin's window lay right-to-left text out in the order it is read: `true`, the
+  default, or `false`, which draws every character where it is stored, so that Hebrew and Arabic
+  read backwards. See "Right-to-left names" under [The window (twin-gui)](#the-window-twin-gui)
+  for what is laid out. Anything but `true` or `false` is an error. `twin-fm` does nothing with
+  it: there the terminal lays the text out.
+- The three font settings apply as soon as the file is saved: the cells are measured again and the
+  panes laid out for the new grid, in a window of the same size. `twin-fm` draws in its terminal's
+  font and uses none of them.
 - `[jobs] concurrency` is how many jobs run at once, from 1 to 16; the default is 2. A number
   outside that is an error. It applies as soon as the file is saved, to the jobs queued
   and to the next ones.
@@ -2639,8 +3156,18 @@ cursor = 238
   `ansi` uses only the terminal's own 16 colours. `mono` uses no colour at all (see below).
 - `mode` is `auto` (the default), `dark` or `light`. `auto` follows the terminal's background:
   Twin asks the terminal for it at start, and uses the dark mode until the terminal answers
-  (or if it never does). Every theme except `ansi` has a dark and a light mode; Nord has no
-  light theme of its own, so its light mode is Polar Night text on Snow Storm.
+  (or if it never does). Every theme but `mono` has a dark and a light mode, `ansi` included:
+  both of its modes use the terminal's own 16 colours, the light one those that read on a light
+  background. Nord has no light theme of its own, so its light mode is Polar Night text on Snow
+  Storm.
+  - In Twin's window (`twin-gui`), `auto` follows the desktop's colour scheme, light or dark, at
+    start and whenever you change it while Twin runs. The window asks the desktop's settings
+    portal (`org.freedesktop.portal.Settings`, the key `color-scheme`), which GNOME, KDE Plasma,
+    COSMIC and others answer. A desktop with no portal, or with no preference set, gives the dark
+    mode. `dark` and `light` decide whatever the desktop says.
+  - The window's own colours are the theme's: its background is `bg` and text with no colour of
+    its own is `fg`, so a light theme is a light window. In a terminal those two are the
+    terminal's own. With `mono` the window is dark or light all the same, in two fixed colours.
 - `[theme.colors]` overrides single colours of the chosen theme, in both modes. A colour is
   `"#rrggbb"`, `"#rgb"`, or a number from 0 to 255 for one of the terminal's 256 colours (0 to
   15 are its basic ones), bare or in quotes. A name with a dot is written quoted
@@ -2922,6 +3449,10 @@ These are tracked in the [roadmap](Twin%20%E2%80%94%20Roadmap.md).
   temporary files.
 - Icons in `auto` mode rely on environment variables. A tmux session re-attached from another
   terminal may keep them on; set `icons = "none"` there.
+- Twin's window (`twin-gui`) lays right-to-left text out in the panes, the lines around them,
+  the key bar, the viewer, quick view, the text fields and the values dialogs show, not in a
+  sentence that names a file, and does not join Arabic letters; see [Limits of the window](#limits-of-the-window) for that and
+  its other limits. In `twin-fm` right-to-left text is up to the terminal.
 
 ## Under the hood
 
@@ -2994,5 +3525,5 @@ then runs as a job in the job manager, as a delete does.
 
 The shortcut table above, the key bar, the help screen and the palette are generated from the actions in `actions.go`.
 `docs_test.go` fails when the table is out of date, and
-`go test -run TestDocumentationShortcutTable -update` rewrites it. For development commands and CI see the
+`go test ./internal/twin -run TestDocumentationShortcutTable -update` rewrites it. For development commands and CI see the
 [README](README.md).

@@ -12,17 +12,24 @@ The command is `twin-fm` (Debian ships an unrelated `twin`); the product is stil
 
 ## Commands
 
-The package is split across multiple files in `package main` at the repo root, so always
-build/run the package (`.`), not an individual file.
+All of Twin's code is `package twin` in `internal/twin/`, split across many files, so always
+build/run the package, not an individual file. `cmd/twin-fm/main.go` (`package main`) only calls `twin.Main()`. The
+code is a package, not `package main`, because a second program (`twin-gui`, in the nested module `gui/`: see
+"The GUI module" below) must share it and Go cannot import `package main`; `internal/twin` exports `Main` and, for
+the GUI's host, the session of `session.go` (below).
 
 ```bash
-go run .              # run the app
-go build -o twin-fm .  # build the ./twin-fm binary (a plain go build gives ./twin, the module's last element)
+go run ./cmd/twin-fm     # run the app
+go build ./cmd/twin-fm   # build the ./twin-fm binary (named after the command's folder)
 go vet ./...          # static checks
-gofmt -l .            # check formatting
+gofmt -l .            # check formatting (the one command here that also reads gui/)
 golangci-lint run     # standard linters, configured in .golangci.yml
 go test ./...         # run the tests
 ```
+
+`./...` here is Twin's module only: `gui/` has a `go.mod` of its own, so `go build`, `go vet`, `go test` and
+`golangci-lint run` at the root never see `twin-gui` or its tests. A change there, or one to what it builds on
+(`session.go`, `internal/cellgrid`), is checked by the same commands run inside `gui/` ("The GUI module").
 
 CI (`.github/workflows/ci.yml`) runs all of these on every push and must stay green: fix lint
 findings rather than adding exclusions. It also sets `TWIN_XDEV_DIR` to a tmpfs so
@@ -32,16 +39,27 @@ missing) and `TWIN_TMUX_REQUIRED=1` (the real tmux tests fail without tmux 3.0 o
 `TWIN_7Z_REQUIRED=1` (`TestSevenZipRealProgram` fails without 7zz, 7z or 7za). A last
 step fails the run unless `TestMoveAcrossRealDevices`, `TestTrashAcrossRealDevices`,
 `TestTrashKeyAcrossRealDevices`, `TestQuoteRoundTripRealShells`, `TestRealTmuxSplit`,
-`TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone` and `TestSevenZipRealProgram` passed in the log.
+`TestRealTmuxDetection`, `TestRealTmuxSplitFolderGone`, `TestSevenZipRealProgram`, `TestUserInputCounts`
+(skips without Bubble Tea's source, as under `-trimpath`) and `TestTerminalPluginInTwin` (skips without `/dev/ptmx`) passed in the log.
 The tmpfs has `nr_inodes` for `perf_test.go`'s folder of 100,000 entries: a separate step, without
-`-race`, runs `TWIN_PERF_REQUIRED=1 go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' .` (the
+`-race`, runs `TWIN_PERF_REQUIRED=1 go test -run 'TestFirstPaint100k$|TestPerfRenderFlat$' ./internal/twin` (the
 first paint, best of 5, under 250 ms or `TWIN_PERF_LIMIT_MS`; skipped under `-race`), and the last
 step also fails the run unless both passed in that step's log.
 The counting gates of `perf_test.go` (`TestPerf*`: styles and icons only for the rows shown, one sort a
 listing, one statx an entry, one owner lookup a uid, a 100k render under 3× a 1k one) run in every
 `go test`; they count through `perfHooks` (`perf_hooks.go`), nil outside them. `TWIN_PERF=1` adds their
-100k on-disk cases. `TWIN_XDEV_DIR=/dev/shm go test -run '^$' -bench FirstPaint100k -benchtime 10x .`
+100k on-disk cases. `TWIN_XDEV_DIR=/dev/shm go test -run '^$' -bench FirstPaint100k -benchtime 10x ./internal/twin`
 gives the time of each stage (the goal: 100 ms on a desktop, warm).
+
+The `gui` job checks the nested module, run inside `gui/` with the Go version of `gui/go.mod`: `gofmt`,
+`go mod tidy -diff` and `go mod verify` (a change of the root `go.mod` usually needs `go mod tidy` in
+`gui/` too), `go vet` and golangci-lint (the root's `.golangci.yml`) both without and with `-tags prod`,
+a `CGO_ENABLED=0 -tags prod` build of `twin-gui` for linux/amd64 and linux/arm64, and `go test -race`
+with and without the tag, with `fonts-dejavu-core` installed and no display or GPU. Twin's packages
+are tested twice: the `test` job runs them on the versions the root `go.mod` pins, which `twin-fm`
+ships with, and the last step of `gui` (`go test github.com/meirka8/twin/internal/...`) on the newer
+ones the GUI module resolves, which `twin-gui` is built with. That second run is a plain `go test`,
+without `-race`, the tmpfs or the `*_REQUIRED` variables.
 
 `fs_test.go` covers the filesystem helpers with `t.TempDir()`; `fs_list_test.go` the parallel listing (the same entries as the serial one, a swapped folder, the parallel natural sort, `hasTargets`, the key bar's height). `update_test.go` drives
 `Update` with key messages and runs the returned commands (see its `send` helper; `sendDropping` does the same but skips the messages a callback names), which is
@@ -52,13 +70,13 @@ is the same on every machine. `TestMain` (`trash_ui_test.go`) points `XDG_DATA_H
 (`multiplexer_test.go`), so no model finds the tmux or zellij the tests may run in, let alone splits it: a test
 of splits gives its model a probe of its own. `docs_test.go` checks that the
 shortcut table in DOCUMENTATION.md is the one generated from `actions.go`;
-`go test -run TestDocumentationShortcutTable -update` rewrites it. `docs_site_test.go` does the same for the documentation site, `docs/` (GitHub Pages, built by
+`go test ./internal/twin -run TestDocumentationShortcutTable -update` rewrites it. `docs_site_test.go` does the same for the documentation site, `docs/` (GitHub Pages, built by
 `.github/workflows/pages.yml` with `actions/jekyll-build-pages`, theme `jekyll-theme-minimal`): `index.md`
 (the README), `keys.md` (a table per help group, through `shortcutTable`), `configuration.md` and
-`plugins.md` (sections of DOCUMENTATION.md, other links retargeted at the manual) and `manual.md`
-(DOCUMENTATION.md whole) are generated and never edited: `go test -run TestDocsSite -update` rewrites
-them, and the test fails when they are stale. `man_test.go` generates the man page `twin-fm.1` the same way (`go test -run TestManPage -update`), its flags checked
-against `newFlagSet` in `main.go`. `fuzz_test.go` holds the parsers' fuzz targets; a plain `go test` runs
+`plugins.md` and `window.md` (sections of DOCUMENTATION.md, other links retargeted at the manual) and `manual.md`
+(DOCUMENTATION.md whole) are generated and never edited: `go test ./internal/twin -run TestDocsSite -update` rewrites
+them, and the test fails when they are stale. `man_test.go` generates the man page `twin-fm.1` the same way (`go test ./internal/twin -run TestManPage -update`), its flags checked
+against `newFlagSet` in `main.go`. Tests run in `internal/twin/`, so a file at the repo root (DOCUMENTATION.md, `docs/`, `twin-fm.1`, `docs/demo`) is reached through `atRoot(name)` of `repo_root_test.go` (`repoRoot` is `../..`), never by a bare relative path. `fuzz_test.go` holds the parsers' fuzz targets; a plain `go test` runs
 only their seeds, and most check only for panics.
 
 No test calls `t.Parallel`: the preview registry is global, and tests that swap it or `previewCacheLimit` would race.
@@ -71,7 +89,7 @@ model's state so a flow can wait for each step) and compares the last frame. The
 on `fixtureFS` (`memSource` of `sources_test.go` with modes and times), an in-memory source with fixed paths, modes and times (its `heads` map gives folder branches), or, for what works
 on the local filesystem only, under `longTempDir`, whose path is too long for a pane header
 to show more than its fixed tail; the tests run in UTC. So a frame never depends on the
-machine. `go test ./... -update` rewrites the golden files (and the shortcut table: both
+machine. `go test ./... -update` (or `./internal/twin`) rewrites the golden files (and the shortcut table: both
 use the `-update` flag of `x/exp/golden`, which `docs_test.go` looks up rather than defines);
 regenerate them only for a change you meant, and read the diff of `testdata/` before
 committing it.
@@ -79,11 +97,13 @@ committing it.
 ## Architecture
 
 The app follows Bubble Tea's Model-View-Update (MVU) pattern, split across files by
-responsibility rather than by feature:
+responsibility rather than by feature. The files below are all in `internal/twin/` (their names are given bare);
+only `cmd/twin-fm/main.go` is elsewhere:
 
 - `model.go` — the `model` struct (whole app state: both panes, the modal stack `modals`, the
   error log, favorites, `previews` (the `*previewRunner` of `preview.go`) and `viewSeq` (numbers the viewer's requests), the terminal size `width`/`height`, the config as last read `cfg`, the
-  config and state paths). `initialModel()` builds the starting state
+  config and state paths, and `onScreen`, what a `Session`'s window shows for drags, see
+  `drag_screen.go`). `initialModel()` builds the starting state
   from the working directory, the state and the config; `newModel()` is the same without them,
   for tests. `Init()` kicks off the initial directory loads for both panes, reports what went
   wrong reading the config and state (`startErrorMsg`) and starts watching the config file. `activePane()` / `inactivePane()` return pointers
@@ -98,7 +118,9 @@ responsibility rather than by feature:
   then a second REALPATH; `directoryLoadedMsg.realDir` / `pane.realDir` record it when both
   agree, else the listing notes it changed; a connection's failure on the first REALPATH is
   the result at once, with `keepShown`; the climb uses it too); `refreshCmd` is for after an operation and
-  climbs to the nearest existing ancestor. Each request takes the next `loadSeq`; the result
+  climbs to the nearest existing ancestor. Each request takes the next `loadSeq` through `pane.ask(src, dir)`, the only place that sets
+  `pending`, `pendingSrc` and `pendingDir` (`TestOnlyAskSetsPending`), by which `pane.leaving()` says the pane is on
+  its way to another folder; the result
   carries its pane id, `seq`, source and directory, and `applyListing` installs it only if it is
   the last request or a newer listing of the directory shown (`shownSeq`). `pane.all` is the whole listing, `pane.files` what the pane shows of it: `arrange()` rebuilds
   `files` from `all` after a sort, a filter, a hidden-files toggle or a listing, and the cursor,
@@ -119,7 +141,14 @@ responsibility rather than by feature:
   top). Pure drawing: no I/O. The path is here, not in the content, so `listRows` is the whole
   content height. A `span` carries what a click on it does in named fields, `part` (a
   `headerPart`) and `tab`; `borderText.placement(width)` is where `borderLine` puts the title
-  and the note, and `spanAt(width, x)` finds the span under a cell by it.
+  and the note, and `spanAt(width, x)` finds the span under a cell by it. `span.drawn` is the
+  span's text with the marks of its right-to-left text, for a window (`bidi.go`): only
+  `renderSpans` reads it, so the widths and `headerHit`, which slices `span.text` by cells, go by
+  the unmarked text. `span.as(drawn)` sets it, and only when it takes the cells of the text
+  (the same `ansi.StringWidth`): the second guard of a rule that should never need it (`marked`
+  in `bidi.go`). `pathSpan` and `crumbMarks` make the path's; `crumbMarks` works out which bytes
+  are an archive's name or a host's label from the pane (the name whole, or what a cut left of
+  it), never from the text, where a folder's own name may hold `:`.
 - `pane_git.go` — `m.gitCmd(p, refresh)` is the only place git is wired to a pane: it asks
   `gitCache` for the status inside a command and `gitLoadedMsg` installs it (marks, branch);
   nothing else calls git. `m.setGit` starts or stops it when `[view] git` changes. A failure is
@@ -179,7 +208,9 @@ responsibility rather than by feature:
   never cached; a source that is not local needs `exactSource`) and a hit is checked with
   `stillListed` in the command. Results are `previewDoneMsg` (with `kept` when a previewer
   failed and text/binary stands in) and `previewPageMsg`; both name slot and `seq`, and a stale
-  one is dropped. `viewerLines` and `quickLines` word a document for each consumer. A rich
+  one is dropped. `viewerLines` and `quickLines` word a document for each consumer.
+  `previewDoc.reads` and `names` say how a window reads the lines and where their names are
+  (`bidi_doc.go`): no text, so a document stays the same bytes in both programs. A rich
   previewer (chroma, glamour) gives the file's text to `stripControls` first and its output
   to `sgrOnly`; the runner passes every line through `sgrLines` (`sgrOnly` plus a reset when an
   SGR is left open). Which file does what: `preview_text.go`, `preview_markdown.go`,
@@ -194,7 +225,7 @@ responsibility rather than by feature:
   The text goes through `stripControls` first.
 - `preview_markdown.go` — Markdown (`markdownKind`; `bySize`, `wholeFile`): glamour renders in a
   child process, `renderInChild`, which is Twin's own executable run with `markdownChildEnv`
-  set; `main` and `TestMain` (`trash_ui_test.go`) call `markdownChild` first when it is, and
+  set; `Main` and `TestMain` (`trash_ui_test.go`) call `markdownChild` first when it is, and
   nothing else of Twin starts. The child has memory and CPU limits, its own process group and
   a `markdownOutLimit`; the parent kills it at `richBudget`. `markdownTooComplex` keeps nested
   or huge documents from it, and `safeReferences` turns numeric references to stripped
@@ -234,9 +265,22 @@ responsibility rather than by feature:
   waits for it to reach Update, relying on Bubble Tea passing a RawMsg to Update right after
   writing it. `resendImages` and `stale` redo everything after a program ran in the terminal
   (`programExitedMsg`); `refitPictures` asks again when the area or graphics change;
-  `cellSizeCmd` reads the cell size (`cellSizeMsg`, TIOCGWINSZ). `graphicsGoodbye` in `main`
+  `cellSizeCmd` reads the cell size (`cellSizeMsg`, TIOCGWINSZ). `graphicsGoodbye` in `Main`
   deletes what is sent when Twin ends. `terminalEnv.kitty` and `.tmux` (`model.go`) say what the
-  terminal is. An id already placed with another picture draws half blocks.
+  terminal is. An id already placed with another picture draws half blocks. A Session's host may
+  ask for other pictures than a terminal gets: `graphicsSpec.maxPixels` (0 is `kittyMaxPixels`,
+  2^21), `maxSide` (0 is any) and `uncompressed` (`png.NoCompression` in place of `BestSpeed`),
+  from `terminalEnv.picturePixels`, `pictureSide` and `pictureUncompressed`, which only
+  `sessionEnv` sets; `sendSize(w, h, dw, dh, maxPixels, maxSide)` applies the first two. They are
+  part of `graphicsSpec`, so of the preview cache's key; `twin-fm` has them zero, and
+  `TestKittyPictureLimits` holds its picture to the bytes it always wrote.
+- `preview_kitty_decode.go` — the protocol read back, for a host that draws the pictures itself
+  (the GUI's window; the header comment has the rules): `DecodeGraphics(b)` turns the bytes of
+  one call of `SessionOptions.Graphics` into `GraphicsCommand`s (`ID`, `Delete`, or `Cols`, `Rows`
+  and `PNG`), all of them or an error. It is no parser of the protocol: each command it finds is
+  written again by `kittyTransmit` or `kittyDelete` and refused unless that gives the very bytes
+  read, so it cannot drift from what Twin writes (`TestDecodeGraphics`, `FuzzDecodeGraphics`: what
+  it accepts is what Twin writes for it). `twin-fm` never calls it.
 - `preview_tools.go` — PDF (`pdfKind`, pdftotext and pdfinfo) and media (`mediaKind`, ffprobe),
   `localOnly`. `lookTool` finds the program; `req.open` gives `toolFile`, handed over as fd 3,
   never a path; `runPreviewTool` runs an argv with no shell, an empty environment, `toolLimits`
@@ -326,7 +370,155 @@ responsibility rather than by feature:
   (mode, columns, `m.now` for relative ages, which tests fix), `fullRow` / `briefRow` and `fitRow`
   to fit a row to the width, names cut by `truncateMiddle`. Columns drop right to left. `nameCell`
   puts the icon in front of a name; `listing.fitColumns` leaves room for it, so columns drop
-  before the icon does; `rowFrame` is the 2 cells of space around a name.
+  before the icon does; `rowFrame` is the 2 cells of space around a name. `nameCell` and `fitName`
+  take the `bidiMarks` of the styles (`st.bidi`): in a window a name with right-to-left letters is
+  marked as one text after it is cut, the icon, a link's `@` and a wrong record's `!` outside the
+  marks, a search result's path folder by folder (`bidi.go`).
+- `bidi.go` — right-to-left text in a `Session`'s window (the header comment has the rules).
+  `bidiMarks` (a bool: `bidiOff`, the zero value and twin-fm's, and `bidiOn`) wraps a piece of
+  text in ECMA-48's SDS (ESC [ 2 ] before a text read from the right, ESC [ 1 ] from the left,
+  ESC [ 0 ] after it): `text(s)` at the direction of its first letter, `path(s)` each folder by
+  itself with the slashes outside, both `s` itself with the marks off or with no right-to-left
+  character; and `field(s)`, which marks whatever `s` holds, from the left when it has no
+  right-to-left character at all, for a text that stands right beside what a click tells apart
+  from it: the titles of the key bar (`keyBarView`), whose keys have nothing between them.
+  `m.bidi()` is on only in a session (`onScreen.on`) with `[gui] bidi` (`guiConfig.bidiOn`, nil is
+  true); `restyle` and `startSessionWith` put it in `styles.bidi`, and `m.look()` in `Look.Bidi`.
+  So twin-fm's frames are byte for byte what they were (`TestBidiLeavesTwinFM`), and a window's
+  frame without its marks is twin-fm's. Marks go on last, after truncation, never before
+  wrapping (a wrapped mark is left open over the line's end; `TestBidiMarksSurvive` holds what
+  `ansi` and lipgloss do with one). `marked(start, s)` is the one place a text gets its marks,
+  and a mark never stands inside a grapheme cluster: what `s` starts with that joins the
+  character before it (a combining or spacing mark, a joiner, a variation selector, an emoji
+  modifier) stays before the start, and what it ends with that joins the one after it (a
+  prepended mark) after the end (`joinedEnds`, `joinsLetter`, which ask the clustering
+  `ansi.StringWidth` counts by, with a letter for the neighbour; no table). So a marked text
+  takes the very cells it takes unmarked, and the layout, which is worked out without the
+  marks, holds: `TestBidiMarksAtClusterEdges` tries every character that reaches a frame.
+  Two marked texts never stand side by side with nothing between them. `direction(s)` finds a text's right-to-left characters and
+  whether one comes before any left-to-right letter: `rtlStrong` is the classes R and AL of
+  UAX #9 by blocks (`rtlBlock`), without the combining marks (`unicode.M`) and the characters of
+  `rtlWeak` (26 ranges: Arabic-Indic digits, their separators, ornaments: numbers and neutrals to
+  the rules, so a name of those alone is not marked and is drawn as stored); `ltrLetter` is a
+  letter outside those blocks. Twin's own programs import no table of classes;
+  `TestBidiDirectionIsTheGrids` holds the property the marks need, for every code point:
+  whatever the grid would turn round, `direction` finds. `name(s)` is the one place that says how
+  a name is read (from the side of its first letter): every name goes through it, a folder of a
+  path too (`path`), and `entry(f, s)` is what a pane shows for `f` (a search result's is a path).
+  `crumb(s, label, tail)` marks a breadcrumb: its folders, the `…` of one cut at its start
+  outside and at its left, `label` bytes a name of their own (an archive's, a host's), `tail`
+  bytes left as they are (what a search looked for), the spaces at its end outside.
+  `whole(s)` is what keeps a field from running over a box's border: a Lip Gloss box wraps a
+  row it measures wider than itself, and to it (as to `ansi.Truncate` and `ansi.Wrap`) an
+  ASCII character with a spacing mark on it, a blank most of all, is two cells where
+  `ansi.StringWidth` and the grid have one, so the start of a marked text can stay on one row
+  and its end go to the next. `whole` takes the marks out of every row that has them not
+  whole (`marksWhole`: a start, then its end, in turn, none open at the row's end);
+  `panesView` runs it on each box (a pane, the panel, a dialog's pane view) and `render` on
+  the frame, so no site has to foretell what its box will do (`TestBidiWholeRows`,
+  `TestBidiBoxWrapsARow`, and `wholeMarks` in every sweep of frames).
+  `lines(lines)` mends what wrapping does to a marked text: every line gets its marks whole,
+  and the pieces of a wrapped text the direction of the whole; at a line's ends the marks keep
+  to the clusters as `marked` does (a line stands between an indent and padding), and no field
+  of nothing is made. Marked: the entry names
+  (`fitName`), a folder's branch after its name (`branchLabel`), a column's text (the trash's
+  origin, in `fullRow`), the key bar's titles; and the lines around the panes: the header's
+  path (`pane.pathSpan`, `crumbMarks`), its git branch and its tab labels (the number outside;
+  a search's tab, `tabStrip.searches`, only up to what was looked for),
+  the status line's name, owner, link target and trash origin (`entryStatus`), the panel's
+  borders (`panelHeader`, `panelFooter`), info's values that are a file's text
+  (`infoField.kind`, `marked`: before the value is wrapped, then `lines`; the id after an
+  owner's or a group's name is a `tail`, outside), the viewer's title,
+  and the folders of a job's line (`stripLabel`, each of a sync's two by itself). A border's
+  span keeps its text unmarked for the widths, the fitting and the clicks (`span.text`); the
+  marked form is `span.drawn`, which only `renderSpans` reads. Twin's own English is never
+  marked. The documents of the viewer and quick view are marked line by line where they are
+  drawn (`bidi_doc.go`), and so is the value of every text field (`bidi_input.go`). A dialog
+  marks what it draws as a value of its own, at its draw site, after the cut: a name through
+  `name`, a path through `path`, a host as ssh writes it through `target` (user, host and port
+  each by itself, `@` and `:` outside), a plugin's or the menu's text through `text`, a help
+  text's wrapped lines through `paragraph` (each line from the side of the whole's first
+  letter, the padding outside) and an action's keys through `keys` (Twin's list, read from the
+  left whatever letter is bound). `inside(s, before, after, uncut, mark)` marks the value in a
+  line of Twin's that was cut as a whole (`Owner of NAME`, `New name for NAME:`, `on NAME`, a
+  job's entry after its counts), so the cut stays twin-fm's; a line that wraps around its
+  values (the Connect dialog's) is marked before it wraps and mended with `lines`. Two values
+  on a row are two texts with Twin's separator outside both (the multi-rename table's arrow,
+  the columns of the drive picker). Left to the grid's rule for unmarked text, on purpose: a
+  sentence built in the model or in an error that holds a name (notices, errors, the log, a
+  question, a prompt's label, a job's title and its errors in the jobs panel); never mark
+  inside one, and never make a whole sentence a text. Tests: `bidi_dialog_test.go`
+  (`dialogScenes`, used by `TestBidiLeavesTwinFM` and `TestBidiFieldsAreOneHit`;
+  `TestBidiDialogFields` pins each row's fields, `TestBidiDialogNarrow` the narrow layouts,
+  `TestBidiDialogMarks` the four helpers). A new place that
+  marks text must keep a marked text within one thing a click tells apart, and two such things
+  that stand side by side with no box-drawing character, `/`, `|` or two blanks between them
+  must each be a `field` (`TestBidiFieldsAreOneHit` sweeps the widths from 4 to 200 for that, every eighth of them under the race detector);
+  a file's text can make no mark (`safeText`, `sgrOnly`; `TestBidiMarksCannotBeForged`,
+  `TestHostileNamesRenderInert`).
+- `bidi_input.go` — right-to-left text in Twin's text fields, in a window (the header comment
+  has the rules). Every field is a `textinput` drawn by its `View`, with a virtual cursor: a
+  cell of the value in another style, or a blank in that style after its last character.
+  Twin hands the host no cursor of its own (the host's `placeIME` is the status line's
+  start), so the cursor is drawn where its cell goes. `bidiMarks.input(in, place)` is
+  `in.View()` with the value in view and the cursor's cell as one field, read from the side
+  of the whole value's first letter (`direction(in.Value())`, not of the part in view), the
+  prompt outside; every site that drew `in.View()` calls it (`inputModal`, `cmdlineModal`,
+  `filterLine`, the find, connect, pack, multi-rename, owner and conflict dialogs, the
+  palette). `fieldPlace` says how it is laid out, and `fieldPlace.flushRight` is the one
+  place that chooses where a right-to-left value sits: `fieldLine` (a prompt of the status
+  line, a pane's filter) the value's cells after the prompt, `fieldBox` (a dialog's field)
+  the input's whole width, so the value is flush right; `inputFill` splits the blanks `View`
+  fills a field's width with from the value. `fieldShell` is shell text, read from the left
+  whatever it holds: the command line, and through `bidiMarks.shell` each line of the command
+  history; the command line's prompt marks its folder as a path, and `matchNames` each match
+  of a completion (`matchLine.render`). The quick search's chip and a filter that is set are
+  `text`. Nothing in `Update` changed: Left and Right move in the stored order. No mark is
+  ever in a value (marks are made at draw time), and a value holds no ESC: `textinput`
+  drops control characters. Only the command line, the filter and the pack dialog's name
+  scroll a value wider than the field; the other fields get their width when they are drawn
+  only, so a wider value is cut or wrapped by the dialog's box, in twin-fm too. Tests:
+  `bidi_input_test.go` (`fieldScenes`, `fieldValues`, `shownScenes`, used by
+  `TestBidiLeavesTwinFM`, `TestBidiFieldsAreOneHit` and `TestHostileNamesRenderInert` too;
+  `TestBidiFieldsRead`, `TestBidiValuesShown`, `TestBidiInput`,
+  `TestBidiFieldsKeepTheirValue`).
+- `bidi_doc.go` — right-to-left text in the documents of the viewer and quick view, in a
+  window (the header comment has the rules). No mark is ever in a `previewDoc`: the cache is
+  not keyed by `[gui] bidi` and twin-fm draws the same document. The consumers mark the lines
+  they show when they draw them (`previewModal.marked` in `paneView`, `sidePanel.marked` in
+  `panelView`), each through `docLayout.line`. A document says how it reads in
+  `previewDoc.reads` (a `docReading`: `readText` paragraphs, `readCode`, `readDiff`,
+  `readDiffText`, `readMarkdown`, `readNames`, `readNothing`; `reading()` falls back on the
+  kind; the syntax previewer sets `readCode` at every stage, the Markdown one `readText` for
+  its source and `readMarkdown` once rendered, the diff previewer `readDiffText` unless the
+  file's extension is a syntax one) and where its names are in `previewDoc.names` (`docName`:
+  line, bytes from and to, `path`; from `treeName` / `treeAt`, the size rows, `archiveEntry.row`
+  and `innerFile.doc`; `capDoc` and `finish`, through `keptNames`, drop those of a line cut or
+  changed by `sgrLines`). `docLayout` (`previewModal.layout`, `sidePanel.layout`; made by
+  `layoutOf(doc, extra)`) holds both with `bases`, a `lineBase` per line shown, which `laidOut`
+  makes inside `wrapped(width, marks)`, for a window only (`laid`): twin-fm's wrapping is the
+  code it was. `textBases` gives every line a paragraph was wrapped into the paragraph's base
+  (`fromRight`: its first letter, by `lineDirection`, which skips SGR), by counting each
+  paragraph's lines off the one wrapping there is (`wrapCounts`: a paragraph's lines are those
+  that hold its bytes that are neither blanks nor of a style's sequences, `inked`; nothing is
+  wrapped a second time, but one paragraph where lines with no such byte could be its own or
+  the next one's; if the counts do not come out even, each line is read by itself;
+  `TestBidiWrapCounts`); `basePiece` is a line after its
+  paragraph's first. `markdownBases` reads Twin's own Markdown layout (`markdownStyle`) block
+  by block (`markdownBlock`: a paragraph, an item with the lines it was wrapped into, a quote,
+  a code block, a table: `baseCells` with the table's width, its rule `baseAsIs`). `line`
+  makes the field: `baseRTL` the line `filled` with the blanks up to the area's width, so it
+  is flush right (only where those blanks come to the width); `baseLTR` a field only if the
+  line holds a right-to-left character; `cellFields` a table's cells; a diff's first column
+  and the blanks past the area's width outside; a line whose text is wider than its area (a
+  document made for another width) is not marked. Names go through `namesIn`, only while the
+  line still starts with the document's bytes up to the name's end (`of` maps the lines of a
+  listing that was wrapped). Tests: `bidi_doc_test.go` (`docScenes`, used by
+  `TestBidiLeavesTwinFM` and `TestBidiFieldsAreOneHit` too; `TestBidiDocFields`,
+  `TestBidiDocsRead`, `TestBidiParagraphs`, `TestBidiDocLine`, `TestBidiMarkdownBases`,
+  `TestBidiDocNames`, `TestBidiDiffReading`) and the documents' places in
+  `TestBidiMarksAtClusterEdges`. A new previewer whose kind `reading()` does not know sets
+  `reads`, and one that writes names says where they are.
 - `icons.go` — Nerd Font icons: `iconOf(file)` looks up kind (`..`, broken link, link, directory
   and `dirIcons`), then whole name (`nameIcons`), the name before its first dot (`stemIcons`),
   the extension (`extIcons`), then the execute bit, then a plain file. `iconModes` are the values
@@ -412,8 +604,8 @@ responsibility rather than by feature:
   `emptyTrash` counts first as a `jobCount` job (`planEmptyTrash`, cancellable) and then asks in
   an `asyncConfirm`, removing only what it counted. `forgetTrashed` drops the entries of items
   gone from the trash from the undo stack.
-- `update.go` — `Update()` wraps `route`, which does the routing below, and calls `m.syncJobs()`
-  and `m.syncPanel()` after every message (see `view_jobs.go`, `panel.go`). A `result` (see `msg.go`) applies itself, whatever modal
+- `update.go` — `Update()` wraps `route`, which does the routing below, and calls `m.syncJobs()`,
+  `m.syncPanel()` and `m.syncScreen()` after every message (see `view_jobs.go`, `panel.go`, `drag_screen.go`). A `result` (see `msg.go`) applies itself, whatever modal
   is open; `tea.WindowSizeMsg` goes to `m.resize`; a key (`updateKey`) goes to the modal on
   top of the stack if there is one, otherwise (when the panel has the keyboard) to `panelKeyPress`, otherwise to the action bound to it (`runKey`) and then to
   the active pane's `update()`; any other message (pastes) goes to the top modal or the pane
@@ -467,10 +659,61 @@ responsibility rather than by feature:
   `searchSource.checkResult`).
   `runWith(..., runOptions{env, shown, tooBig, note, dirFile, passDir})` is `runInTerminal` with
   options for the user menu, Ctrl+O and the command line (an environment, nil being Twin's; the E2BIG
-  hint; `note`, shown by `programExitedMsg` when Twin returns; `dirFile`, the folder opened by
+  hint; `recheck`, the look at the files again that a session takes once its terminal is open
+  (`hostedHooks`; twin-fm never calls it); `note`, shown by `programExitedMsg` when Twin returns; `dirFile`, the folder opened by
   `openRunDir`, which the program starts in through `/proc/self/fd/N`; `passDir`, which also gives
   it as fd 3); `programExitedMsg.shown` says the exit status was shown in the terminal already, so a failing
   status is only logged, with no toast. `execProcess` runs a `flushingExec` (`terminal_exec.go`).
+- `terminal_emulator.go` — the `[gui]` section (`guiConfig`, checked by both programs: `terminal`,
+  and the font settings of `window_look.go`; it holds a slice, so it is never compared, and
+  `terminalHost.setConfig` keeps only the terminal) and
+  `terminalCommand`, pure: the emulator and its arguments from `[gui] terminal`, `$TERMINAL`,
+  `systemTerminals`, `knownTerminals` (the table says which arguments were verified). Tests never find
+  a real one: `TestMain` replaces `terminalLook` and unsets `$TERMINAL`. `[gui] bidi` (`Bidi
+  *bool`, `bidiOn()` in `bidi.go`: nil is true) is a field of the same section.
+- `terminal_host.go` — a session's side of a program in a terminal emulator (the header comment has
+  the rules and the protocol). `terminalHost.run(cmd, hostedHooks)` stands for `cmd.Run`: it opens
+  the folder, listens on a one-shot SOCK_SEQPACKET socket in a folder of the
+  session's own, `$XDG_RUNTIME_DIR/twin/gui/RANDOM/` (`lockedSocketDir`, on the `socketDir` it shares with ssh's
+  control directory; held by an `flock`, by which `sweepSockets` tells a killed Twin's from a live
+  one's, never by process id), starts `EMULATOR ... SELF --in-terminal SOCKET TOKEN`
+  (`startTerminal`), waits `terminalConnectWait` for the trampoline (`accept`, `greet`: SO_PEERCRED,
+  token, version), calls `hosted.recheck`, sends the request and the descriptors (SCM_RIGHTS), calls
+  `hosted.sent` and waits for how it ended (`readTerminalResult`: `*hostedExitError`, which
+  `isExitStatus` takes as an exit status, `*hostedStartError`, `errTerminalGone`). An emulator's exit
+  with success means nothing (hand-over to a server) and it is never killed. `halt` / `cleanUp` are
+  Close's: the programs run on, but for a terminal plugin (`hostedHooks.plugin`,
+  `terminalRequest.Plugin`), which its trampoline ends; `hostedHooks.kill` sends `packetKill` for one
+  that wrote too much, and waits `killWait` for the answer. The flags of `packetExited` say that the
+  terminal was closed or a plugin stopped too often; `terminalVersion` goes up with any change of the
+  protocol. At most `terminalsMax` at a time. What keeps a program from being
+  handed over (`handOver`) is a `*notStartedError`: worded without the program's name, with no reread,
+  and a refused command line is the draft again. Residual risk: any process running as the user
+  can read the token from the command line, connect first and receive the request (argv,
+  environment, the folder's descriptor), can report a status for a program that never ran and, for a
+  terminal plugin, write its reply; a
+  sandbox that shares the runtime folder and sees host PIDs can do the same and reach a folder
+  outside it through the descriptor. The barriers are the 0700 folders and the same-uid check on
+  both ends, that is, the user's own account. A replacement between the recheck and the exec is still
+  possible, as in twin-fm.
+  **Twin is in use while the terminal opens and while the program runs** (up to `terminalConnectWait`
+  and for hours), so a caller of `programInTerminal` repeats in `recheck` every check it made at the key
+  press, folders passed by path included, and its result never acts on the pane as it is by then:
+  `programExitedMsg` only rereads (after a listing on its way: `whenListed`, `paneRereadMsg`), and
+  a plugin's moves wait for such a listing too (`pluginMovesMsg`) and then pass `plugin_reply.go`'s guards;
+  `sshLoginMsg` / `sftpConnectedMsg` move the pane only if it still shows what it did (`paneSpot`).
+- `terminal_child.go` — the trampoline, `terminalChild`: this program run by the emulator (the
+  header comment has the rules). It marks every descriptor close-on-exec, asks the session what to
+  run, refuses without a terminal (`errNoTTY`) and runs it as the terminal's foreground group (`lendTerminal`, `waitExitStops`,
+  `setForeground`, shared with `plugin_terminal.go`), never killing it, except a terminal plugin
+  (own group always, `Pdeathsig`, RLIMIT_CORE 0 set on the trampoline before the start; the group killed when
+  the leader ends, on `packetKill`, past `pluginStopsMax` stops, and `terminalPluginGrace` (2 s) after the
+  SIGHUP it gets when its terminal closes or `watchSession` sees the session gone; `terminalHungUp` looks
+  at the terminal once more when it ends); `terminalEnviron` is the
+  caller's environment with the variables of `terminalVar` from the trampoline's own. Tests
+  (`terminal_host_test.go`, `terminal_session_test.go`): the test binary is the emulator
+  (`fakeTerminal`), the trampoline and the program (`fakeHosted`), told apart by their first
+  argument; `hostedLab` is where they report.
 - `terminal_exec.go` — `flushingExec`, the `tea.ExecCommand` of `execProcess`: after the program
   exits it discards the terminal's unread input (`flushInput`, TCFLSH), so keys typed while a program
   ran never reach Twin's panes.
@@ -535,7 +778,7 @@ responsibility rather than by feature:
   split = "auto"`) or for `shell_split` and `edit_split`; `splitPlan.start` runs the program as
   `env -C DIR ... PWD=DIR PATH=… /abs/argv0 …` in a new pane (`envWrapped`; the program found by `absoluteLookPath`, the probe's `lookPath`, over PATH's absolute entries, and PATH set to `absolutePATH` of Twin's), never through a shell, and refuses a tmux argument ending in `;`.
   The real tmux tests re-execute the test binary in a pane (`reportMux`, `multiplexer_test.go`, handled first in `TestMain`).
-- `cwdfile.go` / `shell_init.go` — cd-on-exit. `main.go`'s `parseArgs` (std `flag`: `--cwd-file`,
+- `cwdfile.go` / `shell_init.go` — cd-on-exit. `main.go`'s `parseArgs` (`Main` is the program's entry, called by `cmd/twin-fm`) (std `flag`: `--cwd-file`,
   `--shell-init`, `--version`, `--help`; `TWIN_CWD_FILE`, absolute, unset in Twin's own environment)
   gives `cliOptions`. After `runTwin`, `writeExitDir` writes `exitDir(final)` (the active pane's folder,
   `backDir()` on a `nestedSource`) into the file: new `O_EXCL` 0600, or an existing one only if empty,
@@ -547,11 +790,43 @@ responsibility rather than by feature:
   `m.hitTest(x, y)` is pure: it says what is under a cell from the same numbers `View` draws by
   (`pane.boxSize`, `bars`, `borderText.placement`, `keyBarHints`); `updateMouse` acts on it.
   `pane.entryAt` maps a cell to an entry (Brief mode through `briefCellWidth`). `clickMemo`
-  (`m.lastClick`) tells a double click, timed by `m.keyClock`; a quick second click on anything
-  but an entry is ignored. A dialog opts in with the optional `clicker` (`click`) and `scroller`
+  (`m.lastClick`) tells a double click, timed by `m.keyClock`, and its `press` (a `pressMemo`) is
+  what a drag starts from, kept in a `Session` only (`drag_screen.go`); a quick second click on anything
+  but an entry is ignored. `clickMemo.tried` (set only by a session's `dragTriedMsg`) makes the
+  click after a press that became a drag attempt a click of its own on an entry or in a list, the
+  first of the next double click, and leaves it ignored where a second click is ignored (the key
+  bar: clearing the click's time instead would run a key twice). A dialog opts in with the optional `clicker` (`click`) and `scroller`
   (`scroll`) interfaces, and only the top one gets events, inside its box. Questions
   (`confirmModal`, `asyncConfirm`, `inputModal`, the conflict dialog) implement neither, so no
   click answers one. A path click does nothing on a `nestedSource` (trash, search results).
+- `drag.go` — which files a drag out of a `Session`'s window takes (the header comment has the
+  rules and the risk that stays: the receiver opens the paths later); `twin-fm` never asks. A drag
+  only ever offers a copy, and Twin changes nothing for it. `m.dragAt(col, row)` is pure and gives a
+  `dragPlan` or a refusal (`ErrNothingToDrag` off an entry or under a dialog): the entry pressed, or
+  the selection (`targets()`, at most `dragMax` selected) when it is selected. It needs the press
+  (`pressMemo`): the left button without Ctrl, Shift or Alt, the same file and the same selection
+  as at the press, both on the screen for long enough by then (`drag_screen.go`).
+  `dragSource` takes the local filesystem and search results, not the trash. `dragPlan.check`
+  runs in the command: the folder and each file still the ones listed (`listedDir`, `checkResult`,
+  `checkOnDisk` through an `O_PATH` descriptor), not on a filesystem of `kernelFS` or in `/dev`
+  (`notKernelFS`), and a link only while every step of its way stays beneath the folder listed or
+  searched (`linkInside`: `openBeneath`, `openat2` with `RESOLVE_BENEATH|RESOLVE_NO_MAGICLINKS`
+  from the folder's descriptor; an absolute link never, and no link without `openat2`) and it ends at
+  the kind of file listed. Never decide it by comparing resolved paths: `/proc/self/cwd` leads
+  elsewhere for the receiver. One refused entry refuses all. The note (`dragNote`, `linksNote`) gives
+  the count, how many are out of view or left out, and the links with their targets. `dragAskMsg` is
+  the question on the loop, `dragTriedMsg` the host's word that the press became a drag attempt
+  (it sets `m.lastClick.tried`), `dragStartedMsg` its word that the drag began (it forgets
+  `m.lastClick`); `dragNamed` marks an error whose text names the action already.
+- `drag_screen.go` — what the user saw as they pressed (the header comment has the rules). In a
+  `Session` only (`onScreen.on`), `m.syncScreen` compares each row in view and each pane's selection
+  (up to `dragMax`) with the last message's and gives what changed a `changeMark`: the time, and,
+  once the session publishes the frame (`screenSeen.published`), its `Seq`. The host reports each
+  frame drawn (`Session.Painted`, `paintLog`); a click is queued as a `stampedClick` whose
+  `clickStamp` says when it was sent and the last frame on the screen for `dragRowGuard` (0.5 s) by
+  then. A drag needs the marks of its row and selection `settledAt` that stamp. As states are
+  compared, a new way to move rows or to change a selection needs no hook. Tests that press on a
+  model use `hostClick` (`drag_test.go`).
 - `menu.go` — the user menu (F2; the header comment has the rules). `menuEntry` is a `[[menu]]`
   entry, checked by `checkMenu` (errors read `menu[N]`). `parseMenuCommand` splits a command into
   text and placeholders with a quote-state scan and, for a command with a placeholder, refuses
@@ -561,7 +836,8 @@ responsibility rather than by feature:
   constant `menuPauseScript` when pausing. `menuName` always puts `./` before a name; `menuEnv`
   (also the shell's and plugins') keeps only PATH's absolute entries (`absoluteEnv`: `absolutePATH`, `defaultPATH` when PATH is unset; also what `runWith` with a nil env and open.go's `startDetached` give a program) and drops `CDPATH`. `menuApplies` is the `when` and placeholder check; `runMenuEntry` takes the
   values from the pane and, with `confirm`, asks through an armed `confirmModal` (`keyGuard`);
-  `menuRunCmd` checks `dirID` and `unchanged` right before running through `runWith`.
+  `menuRunCmd` checks `dirID`, the other pane's when the command has `%D` (`menuContext.otherID`), and
+  `unchanged` right before running through `runWith`, and again as its `recheck`.
 - `modal_menu.go` — `menuModal`, the F2 list of the entries that apply, a `paneView`.
 - `plugin.go` — plugins (the header comment has the rules): `pluginEntry` is a `[[plugin]]` entry
   (`name`, `title`, `help`, `program` argv, `when` as the menu's through `checkWhen`, `timeout`
@@ -612,22 +888,35 @@ responsibility rather than by feature:
   focus/select of its pane and drops its reload; `checkReplyName`: `checkFileName` and no U+FFFD).
 - `plugin_reply.go` — the moves applied (the header comment has the rules): `pluginTarget` (pane id,
   source, folder, `dirID`, `sent`, and what the next key acts on: `cursor`, `selected`, `lost`;
-  `targetOf`) and `stillOn` (same source, path and folder identity), `m.shownPane(id)` (a hidden tab
-  is gone), `m.holdsFocus` (a focus or select is held to more: dropped with a modal open, a quick
-  search, or the cursor or selection changed since the request; reload still applies),
-  `m.applyMoves` (stale: `logNotice`; `gotoMove` through `loadDirectoryCmd(localFS{}, …)`, dropped
-  with a note while a modal is open or the pane has a quick search; its listing carries a
-  `pluginGoto` in `directoryLoadedMsg.byPlugin`, and `m.heldGoto` checks the same again, plus the
-  pane's `loadSeq` and `stillOn`, when it lands). A focus, select or goto that applies sets
-  `m.pluginMoved` (by `keyClock`); for `pluginMoveGuard` (0.5 s) `action.do` refuses the
+  and where the keyboard was: `active`, `panel`; `m.targetOf`) and `stillOn` (same source, path and folder identity), `m.shownPane(id)` (a hidden tab
+  is gone). The rule: a focus, select or goto applies only if the user gave Twin no input since the request.
+  `m.inputs` counts it in one place, `route` (`userInput` in update.go: key presses but marked repeats, clicks, the
+  wheel, pastes; `TestUserInputCounts` knows every message type of Bubble Tea), and `pluginTarget.inputs` is its
+  value at the request (`pressedSince`). Under it `m.changed` still compares the state, for what changes without
+  the user: a modal, a quick search, the cursor or selection, the pane with the keyboard (side panel included), a
+  pane `leaving()` for a folder that is not the reply's own goto (`pluginTarget.going`). `m.holdsFocus` is both; do not
+  loosen either. Panes are known by id (`swap_panes`). A reload still applies, but not to a leaving pane.
+  `m.applyMoves` is `checkGotos`, then `doMoves`. `checkGotos`, before any move, drops a goto (`logNotice`,
+  and a note where the user should know) unless its pane is `stillOn` and `userMovedOn` finds both panes of the request as
+  those rules want them; `doMoves` does the focuses and selects (stale: `logNotice`), stamps
+  `pluginMoved`, then asks for the gotos (`gotoMove`: `loadDirectoryCmd(localFS{}, …)`, its listing marked with a
+  `pluginGoto` in `directoryLoadedMsg.byPlugin`). `m.heldGoto` checks it all again when the listing lands, plus the
+  pane's `loadSeq`, against `pluginGoto.expect`: the two panes as the reply left them, shared by its gotos
+  (`landed` updates it), and drops one later than `pluginGoto.until` (`pluginHoldMax`); under a hidden tab it
+  clears `pending`, so the tab is read when shown. A focus, select or goto that applies sets
+  `m.pluginMoved` (by `keyClock`, read once the moves are done); for `pluginMoveGuard` (0.5 s) `action.do` refuses the
   `pluginGuarded` actions (copy, move, trash, trash_ask, delete_permanently, rename,
   multi_rename, pack, user_menu, chmod, chown, and every `plugin.*`: `isPluginGuarded`) with
   "press again" (`pluginJustMoved`, `pluginHeldNotice`), and the places that choose the work
   check again through `m.pluginHeld` (`openUserMenu`, `runMenuEntry`, `runPlugin`,
   `chmodTargets`, `chownTargets`). After a
-  terminal plugin `m.startMoves` asks for the gotos, then lists the other shown panes in one command,
-  `pluginRelistedMsg`, whose `apply` installs the listings and then does the focus and select and
-  the notice. `pane.namedEntry` (exact name among `files`: twice, hidden, missing), `focusNamed`,
+  terminal plugin `m.startMoves` lists the shown panes again, each in its own command: those the moves need
+  (`pluginMoves.needs`: a pane's own, both for a goto) through a `relisting`, which gathers them for
+  `pluginRelistedMsg`; its `apply` checks the gotos, installs the listings, then does the moves and the notice. A pane
+  with a goto is reread only if it stays (dropped, held or not listable). It first waits (`pluginMovesMsg`) while a needed pane
+  has a listing on its way, and rereads another such pane later (`rereadCmd`, `rereadLater`: `paneRereadMsg`, which after `pluginHoldMax` asks anyway unless the pane is leaving): no reread or `reload` calls a pane back. Either wait ends after
+  `pluginHoldMax` (5 s): every move dropped (`dropHeld`). `pane.entryNames` indexes the pane's entries once a
+  reply (`find`: exact name among `files`, else twice, hidden or missing), for `focusNamed` and
   `selectNamed` (a new map; a `set` that picks clears `selectionLost`, an `add` never does, a set to
   nothing over a selection sets it).
 - `plugin_terminal.go` — terminal plugins (`terminal = true`; the header comment has the rules):
@@ -646,6 +935,12 @@ responsibility rather than by feature:
   makes the `pluginDoneMsg` with `ran`. Tests: `stubTerminal`, the fake's `term*` modes, and a
   real pseudo-terminal session (`termhost`, `TestTerminalPluginTakesTheTerminal`: stdin
   /dev/null, the terminal on another descriptor, a plugin whose exec fails, then one that runs).
+  In a session `pluginExec.runHosted` runs it through `terminalHost.run` with the same `command` (request,
+  reply pipe and checked program as descriptors, run as `/proc/self/fd/5` by the trampoline); Twin keeps
+  the pipe's read end, with the same cap and `endReply`. `pluginRun.recheck` (plugin.go) looks again, once the
+  terminal is open, at the entries, the folder and its real_dir, the other pane's folder and the
+  program's mode and owner, and refuses, never rebuilding the request. A reply counts only from a plugin that
+  ended with success with its terminal still open (`closed`). Tests: `plugin_session_test.go`.
 - `find.go` — Find files (the header comment has the rules). `findSpec` is what to look for
   (`compile` gives a `findMatch`); `runFind` runs `fd`/`fdfind` (names) or `rg` (content) when
   `lookTool` finds them, else `walkFind`, a walk on the `fdwalk.go` helpers. Programs start through
@@ -971,7 +1266,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `cancel`, `clearFinished` and `counts` change or count them. There are no nil receivers:
   `newModel` always makes a manager. `jobsStatus` is the status-bar line and `quitQuestion`
   the text of the question Quit asks while `counts` is not zero. `stop(timeout)` cancels all
-  and waits; `main`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
+  and waits; `main.go`'s `runTwin(ctx, m, stderr, opts...)` runs the program and calls it when
   `ctx` is cancelled by SIGHUP/SIGTERM (5 s).
   `jobScan` and `jobSync` are the kinds of Synchronize Directories; `jobSpec.from` is the other
   folder of a job between two, shown before `dest`. `jobIndex` ("read") reads an archive's
@@ -1038,7 +1333,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   mounts (`driveBusy` from `jobManager.activePaths`, by name or device, asked through `jobsOf`
   right before each program runs). `udisksArgv` is `udisksctl VERB
   --block-device=DEV --no-user-interaction`; polkit's refusal is a `*driveAuthError`
-  (`errDriveNotAuthorized`, `driveTerminalArgv` for runInTerminal). A mount point is taken from
+  (`errDriveNotAuthorized`, `driveRefusal`; its `recheck` is `checkDrive` on a new listing, before a session's terminal runs it). A mount point is taken from
   a new listing (`mountPointOf`), an unmount confirmed by one; `powerOff` unmounts the deepest
   first and stops at the first failure. Results: `drivesListedMsg` (`m.driveList`, numbered by `m.driveSeq`),
   `driveMountedMsg`, `driveUnmountedMsg`, `drivePoweredOffMsg`, which reload the panes on the
@@ -1058,14 +1353,14 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   listing shown gives the refusals as the picker's `note`. `m.driveDoing` (device → "mounting…")
   is what the picker started, cleared by the results (`driveFinished`); `m.driveDone` /
   `m.driveErr` say a listing is under way or failed. `offerDriveTerminal` turns polkit's
-  refusal (`driveTerminalArgv`) into a question to run udisksctl through `runInTerminal`, over the
+  refusal (`driveRefusal`) into a question to run udisksctl through `runInTerminal`, over the
   picker when it is on top, else `openBelow`; it runs with `runOptions.relist`, and
   `programExitedMsg.relist` reads the drives again. Enter on a host calls `m.connectHost(paneID, host)`, which
   connects the pane through `m.dialSFTP` (`modal_connect.go`; target `hostTarget(h)`, the remote home). `driveGlyphs` has the Unicode and ASCII marks.
 - `modal_connect.go` — the Connect dialog (`sftp_connect`, Alt+S; the header comment has the
   rules): `connectModal`, a `paneView` in the active pane's place (`pickerBox`), opened by
   `m.openConnect`, which rereads the ssh hosts. A `textinput` read live by `parseSSHTarget` (the
-  line under it: `note`, "Connecting to …", else `preview`), then `connectChoices(query)`: the
+  line under it: `note`, "Connecting to …", else what `connects` gives: the target's label and the folder, or why not), then `connectChoices(query)`: the
   recent targets, then `m.sshHosts`, each narrowed by `sahilm/fuzzy` (`fuzzyChoices`); `cursor`
   -1 is the field. Enter (`connect`) and Ctrl+T (`connectInTerminal`); Tab (`complete`); Delete
   forgets a recent target. `m.dialSFTP(paneID, t, dir)` is the one connect path of the dialog and
@@ -1165,7 +1460,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   and the `sortedMsg` is dropped if stale, so a large listing sorts off the UI thread while the
   header changes at once. `modal_filter.go` is the filter line; the filter itself lives on the
   pane and outlives the modal.
-- `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[[plugin]]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]` and `[ssh]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
+- `config.go` — `config.toml` (sections `[keys]`, `[keymap]`, `[[plugin]]`, `[theme]`, `[panes]`, `[preview]`, `[shell]`, `[archives]`, `[ssh]` and `[gui]`) at `$XDG_CONFIG_HOME/twin/` (`configPath`): `readConfig` decodes
   it with BurntSushi/toml, and an unknown setting is an error. The `Open` field holds the `[[open]]` rules, checked in `loadConfig` by `checkOpenRules`; the `Menu` field holds the `[[menu]]` entries of the user menu, checked by `checkMenu` (`menu.go`); the `Plugins` field holds the `[[plugin]]` entries, checked by `checkPlugins` (`plugin.go`), whose actions `pluginActions` appends to `defaultActions()` before the keys. `config.actions()` applies the
   `[keymap]` preset (keymaps.go) and then its `[keys]` to `defaultActions()`, both through
   `applyKeys` (`renamedActions`, a `renamedAction{to, why}` per old name, maps an old `[keys]` name to its new action through `withRenamedActions` with a notice, or explains one with no replacement, `delete`; `renamedSettings` / `readRenamed` do the same for config settings, read from the same bytes, so a v1.x rename keeps old configs working): a named action gets exactly the listed keys, and other actions
@@ -1181,7 +1476,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   actions; `m.setConfig` stores both as `m.cfg` and `m.actions` (`configMsg.changed` tells a
   reread from an unchanged file). `previewConfig` is `[preview]` (`syntax`, `markdown`, `programs`, `images`):
   `options()` makes the `previewOptions`, `check()` refuses an unknown `images`. `archivesConfig`
-  is `[archives]` (`enter`, `enterOn()`: nil is true; a bool has nothing to check). A new setting is a field of `config`, added
+  is `[archives]` (`enter`, `enterOn()`: nil is true; a bool has nothing to check). `[gui]` is `guiConfig` (`terminal_emulator.go`; its font settings, `font`, `font_size` and `fallback_fonts`, are read as `any` so that a wrong type is said in Twin's words, and parsed by `checkFont` of `window_look.go`). A new setting is a field of `config`, added
   with the feature it sets.
 - `state.go` — `state.json` at `$XDG_STATE_HOME/twin/` (`statePath`): the favorites (nil means
   never saved, so the defaults), the right pane's directory and the recent SFTP targets
@@ -1190,7 +1485,7 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   through a temporary file. So two Twins keep each other's changes, and an unreadable file is
   never written over. Saves are numbered (`nextSave`) and an older one is dropped, since
   commands finish in any order. `m.setFavorites` saves the favorites (not after an unreadable
-  start, `stateUnread`, when they are the defaults); `main` calls `saveOnExit` for the right
+  start, `stateUnread`, when they are the defaults); `Main` calls `saveOnExit` for the right
   pane's directory, including on SIGHUP, and the favorites only if their last save
   (`favoritesSave`) was never written. `startDir` falls back to the working directory when the saved one is
   gone. `mergeState` is `updateState` for a change that only adds to the file or takes out of
@@ -1252,7 +1547,10 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   the terminal running them. `setTerminalColors` takes `tea.ColorProfileMsg` and `tea.BackgroundColorMsg` (`update.go`
   routes them; `Init` requests the background). `m.colorsDropped` keeps `logNotice` (a log line
   without a toast) to one note per config read. The unknown-colour error says the colours are
-  listed in DOCUMENTATION.md, so a new token goes in that table.
+  listed in DOCUMENTATION.md, so a new token goes in that table. In a session (twin-gui) light or
+  dark is the host's word (`SessionOptions.Light`, `Session.SetLight`: `m.lightBG`, with `m.termBg`
+  forgotten), `[theme] mode` deciding over it as over a terminal's background, and the palette's
+  `Fg` and `Bg` are the window's own colours (`window_look.go`).
 - `styles.go` — `newStyles(palette, plain)` builds the `styles` struct; there are no style
   globals, views take `m.styles` (`pane.view(st *styles)`). Sizes (borders, padding) are the
   same in every theme (`layoutStyles`); `plainStyles` is the colourless set. The key bar, help and palette use `hintKey`, `hintLabel`,
@@ -1265,6 +1563,8 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   `minCursorContrast` and its bold only. `TestGoldenThemes` holds an
   ANSI golden per theme. `styles.syntax` and `styles.markdown` colour the previews, `styles.plain`
   says there is no colour, and `styles.imageBg` is what a picture's transparent parts lie over.
+  `styles.bidi` is how a view marks right-to-left text for a window (`bidi.go`), off outside a
+  session.
 - `trash.go` — the freedesktop trash (F8 and Delete reach it through `trashTargets` and `trashJob`, Alt+D through `trash_ask`, which always asks, since Esc then d arrives as Alt+D; Delete stays with the quick search while it has text, `searchKeys`; a batch over `trashAskAbove` asks first):
   `trashFiles(ctx, src, files, prog)` moves items into the home trash or a filesystem's
   private `.Trash-$uid` (a shared `.Trash/$uid` only when `.Trash` is root-owned and sticky),
@@ -1282,6 +1582,126 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   fsmonitor, no transport, git stops at the root, odd `.git` layouts get no status. Every run drops `GIT_CONFIG` and the pathspec variables from the environment and pins `core.hooksPath` and `diff.orderFile`; `gitCommand` finds git by `absoluteLookPath` and gives it `absoluteEnv(gitEnv(...))`, so neither git nor a program the user's config starts through a shell in the repository (a git-lfs filter) is found by a relative PATH entry. The diff for the previews: `gitDiff(ctx, gitDiffSpec)` runs the plumbing (`diff-files`, `diff-index`), never `git diff`, which writes nothing; `gitDiffSpec.check` keeps its paths inside the repository and `diffSizes` sizes every blob first (`gitDiffMaxFile`, `errTooBigToDiff`); output stops at `gitDiffLimit`. Folder branches (`folder_head.go`) run no git at all; the Trust comment points to it.
 - `utils.go` — small pure helpers (`sgrOnly` keeps only SGR sequences of a renderer's output, `stripControls` readies a file's text for a renderer; `unsafeRune` also names U+10EEEE, Kitty's placeholder, and the prepended concatenation marks; `fuzzyMatch` for quick search, `calculateWrappedLines` for
   preview text wrapping, `truncateStart` for a long path, `clampIndex`, `oneLinePaste`, `safeText`, `safePreview`, `truncateMiddle`).
+- `session.go` — the model run without `tea.Program`, for a host that is not a terminal (the GUI;
+  the comment at the top has the runtime's rules and the one on `Session` the host's contract).
+  `NewSession(SessionOptions)` is `loadModel` plus `initCmd` with the host's seams: `Clipboard`,
+  `CellSize`, `Graphics` (what Twin sends as `tea.RawMsg`, and the goodbye: whole commands, which
+  `DecodeGraphics` of `preview_kitty_decode.go` reads; the slice is the host's to keep), `Wake` (the
+  frame may have changed), and the terminal environment from the options (`NerdFont`, `LSColors`,
+  `Kitty`, and `PicturePixels`, `PictureSide` and `PictureUncompressed`: what a picture is sent
+  as, for a window that draws it at its own pixels; `sessionEnv(opts)` makes the `terminalEnv`,
+  with `PicturePixels` cut to `PicturePixelsMax`, 2^24), never the process's. `CellSize` is asked when a `tea.WindowSizeMsg` is handled
+  (`cellSizeCmd`), so a host whose cell changed sends the size again, changed or not, and the
+  pictures shown are made again (`TestSessionPictureReachesHost`). One loop goroutine runs `Update`; each command runs on its own; a batch
+  and a sequence are run as Bubble Tea runs them and `tea.QuitMsg` ends the loop; any other
+  message of the bubbletea package is reported in the error log, never dropped silently. `Send`
+  takes only the host's input (key, paste, mouse, window size, background colour, colour
+  profile). `Frame()` is the last `m.render()` with a `Seq` that grows when it changes, rendered
+  when the queue is empty or every 16 ms. `RequestQuit` is the window's close button: the quit
+  action, and with jobs running an armed `quitQuestionModal` on top (the quit key opens the same
+  type unarmed, so they never stack). `DragPaths(col, row)` asks what a drag from the cell last
+  pressed takes (`drag.go`): queued as a `dragAskMsg` behind every message sent before, checked in
+  a command, waited for at most `dragWait` (1 s) and given up at once when the session ends
+  (`ErrSessionEnded`); never called from `Wake` or `Graphics`. `Painted(seq)` is how the host says a
+  frame is on the screen, without which no drag is allowed (`drag_screen.go`). `Notify(text)` shows the host's text
+  (a refusal, a drag's note) through `m.notify`. `DragTried()` is the host saying that the press
+  became a drag attempt (`dragTriedMsg`, sent before `DragPaths` is asked): it marks the click
+  (`clickMemo.tried`), so the click after it is never the second of a double click on it,
+  whatever becomes of the drag, and the press stays the one `DragPaths` answers for.
+  `DragStarted()` is the host saying its drag of the
+  last answer has begun (`dragStartedMsg`): the click is forgotten, as after a key press, so the
+  next click is no double click of the press dragged (whose release the window never sees) and
+  nothing is dragged from that press again; nothing else changes. `Close(timeout)` cancels the jobs first, waits for the loop
+  (at least `minLoopWait`), then runs what `twin-fm` runs after its program: `endRun` (stop
+  watching, `jobs.stop`, `sftp.closeAll`) and `afterRun` (graphics goodbye, `saveOnExit`), both in
+  `main.go` and shared with `runTwin` / `Main`; it also stops finds and size counts. A loop that
+  does not end is `errLoopStuck`: nothing is saved and, as after a job that did not stop
+  (`errJobLeft`), no other session starts in the process (`errSessionStuck`). A result that
+  arrives after the end and owns something has a `drop()` (`watchStartedMsg`, `dirSizeMsg`).
+  The seams go through `activeHost`, one `sessionHost` a process (`ErrSessionOpen`); `twin-fm`
+  never sets it, so each seam falls through to what it did: `copyToClipboardCmd`, `cellSize()`,
+  `programInTerminal` (what `runWith` and the ssh login call in place of `execProcess`) and
+  `pluginInTerminal` (in place of `execPlugin`). With `SessionOptions.Terminal` both run the
+  program in the user's terminal emulator (`terminal_host.go`; `NewSession` refuses the option in a
+  program that did not call `ChildMain(TerminalRole)`); without it the program is refused (`errNeedsTerminal`). The callback that releases what
+  the command held runs either way; once a session ran in the process (`sessionsRan`) a late one
+  never reaches `tea.Exec`. In a session `setActions` disables `shell_split` and `edit_split`
+  (`windowActions`, actions.go). `logNoticeMsg` puts a line of the host side's in the log.
+  `Frame.Look` is how the window is to look under the frame (`window_look.go`): `publish` makes a
+  new frame when the text, the size or the look changed, and keeps the look's pointer while it is
+  the same; the frame before the first size has it too. `SessionOptions.Light` is the desktop's
+  colour scheme at the start and `Session.SetLight` a change of it. A session's frame also
+  carries the marks of right-to-left text (`bidi.go`) while its look has `Bidi`.
+  `TestTeaCallsAllowlisted` fails on a bubbletea function used outside its allowlist and on a
+  direct `execProcess(` / `execPlugin(` call, so a new `tea.` helper cannot go dead in the GUI
+  unnoticed. `ChildMain(roles...)` is the re-exec roles a program's `main` calls first: the Markdown
+  child always, the trampoline only with `TerminalRole`, which `twin-fm` does not name; `KeyNames` and `BoundKeys` are for the host's key translation test.
+- `window_look.go` — how a session's window is to look (the header comment has the rules): `Look`
+  (`Light`; `FG` and `BG`, the theme's text and background as `LookColor`s, which keep a basic or
+  indexed colour's number; `Font`, `FontSize` in points and `FallbackFonts`, the `[gui]` settings)
+  and `m.look()`, which picks the palette again (`themeConfig.pick`; the mono theme and a theme
+  with no colour get `monoDark` / `monoLight`). `lightMsg` is `SetLight` on the loop: `m.lightBG`,
+  `m.termBg = nil` (a session's pictures lie over the theme's background), `restyle`; nothing at
+  all when neither changes, since a restyle is a new `styleGen`, which keys the preview cache.
+  `guiConfig.checkFont` reads `[gui] font` (`fontFamily`: a name in quotes, trimmed, at most
+  `fontNameMax` bytes, `pluginText`), `font_size` (`fontSize`: a number from `fontSizeMin` 6 to
+  `fontSizeMax` 72, whole or not; NaN and Inf refused) and `fallback_fonts` (a list of families,
+  at most `fallbackFontsMax` 16) into `guiConfig.font`, `fontSize` and `fallback`. Twin knows
+  nothing of the fonts installed: the host says when a family is not there. twin-fm checks the
+  settings and uses none (`TestGUIFontLeavesTheFrame`). `Look.Bidi` asks the host to put
+  right-to-left text into visual order (`[gui] bidi`, on unless the config says false): with it
+  the frame carries the marks of `bidi.go`, and a change of it is a new look and a new frame.
+
+Outside `internal/twin`:
+
+- `internal/cellgrid` — for the GUI: `Parse(frame, w, h)` / `ParseInto` turn a rendered frame
+  (`m.render()`'s text with SGR sequences) into a `*Grid` of `Cell`s the window draws one by one
+  (the package comment has the rules). One cell per column; a wide cluster is a head cell of
+  `Width` 2 and a continuation cell; clusters and widths are `ansi.StringWidth`'s, line by line,
+  as lipgloss laid the frame out, so a column never shifts. Only SGR changes anything: whatever
+  else a frame holds is left out and counted in `Grid.Skipped` (0 for a frame that is all drawn);
+  `Truncated` says the byte limit came before the last row. `Color` keeps Default, Indexed and
+  RGB apart, Reverse stays an attribute (`Style.Resolve`), a Kitty placeholder is one cell with
+  `Placeholder` set, and `Cell.Placement()` reads it: the image's id (the 24 bits of an RGB
+  foreground, never 0) and the row and column of the image's grid, through `diacritics`, which is
+  `kitty.Diacritic` the other way round. It reads only what Twin writes on true colour (two
+  diacritics, an RGB foreground): any other placeholder names no picture, a cell made by hand
+  with `Placeholder` set and another text included. `Runs(y)` gives a row as runs of one style; `Plain()` and `ANSI()` serve the
+  tests. It imports nothing of `internal/twin`. The `frame` helper of `golden_test.go` parses
+  every frame it cuts and panics unless the grid reads as the golden text, leaves nothing out and
+  gives each cluster its `ansi.StringWidth` columns: every golden test is a test of the grid too.
+  `TestParseGoldenANSI` does the same from the colour goldens' files and checks styles against
+  lipgloss's canvas; `FuzzParse` holds the invariants.
+  Right-to-left text (`bidi.go`; the header comment has the rules): `ParseInto` also reads SDS
+  (ESC [ 1 ], ESC [ 2 ], ESC [ 0 ] or ESC [ ]) as the fields of a row, `Grid.Fields(y)`, which
+  take no cell and are not counted in `Skipped` (a field open at the row's end ends there, a start
+  inside one ends it, an end with no start says nothing; any other parameter is no mark, and is
+  counted, and so is the same after the 8-bit CSI byte 0x9B: a mark is `ESC [` … `]` only,
+  `TestMarkOnlyAfterESC`), and notes the rows that may hold right-to-left text (`rtlRows`, a bit a row, no memory
+  of its own) on the path of a cluster that is not ASCII. `Grid.ToVisual(*Bidi)` then moves the
+  cells of each field into visual order at the field's direction, and those of unmarked text by a
+  rule that keeps to a word or a phrase (left-to-right base; a run ends at box drawing, two blanks,
+  `/`, `|`, an arrow, a placeholder and a field: `separates`, which goes by a cell's first
+  character, as `blankCell` does, so one that a mark of the next text joined is still one); once a parsed frame, in the `Bidi`'s
+  memory, with no allocation; a row with no right-to-left text is not looked at. Cells move only
+  within their field or run, a wide cluster as one, each with its style; a field with a
+  placeholder is left alone. `Bidi.Moved` tells a test where each cell went. The ordering is
+  UAX #9 for one run at one level (`resolve`: W1–W7, `brackets` N0, N1–N2, I1–I2, L1, L2, L4), a
+  cell's class its first character's; explicit embeddings, overrides and isolates are not followed
+  (boundary neutrals and neutrals). The tables are checked in, so that the root module needs no
+  `golang.org/x/text`: `bidi_classes.go` (`bidiRanges`, `bidiUnicode`; generated from x/text by
+  `TestBidiTables` of `gui/internal/host` with `TWIN_BIDI_TABLES=write`, which also holds it and
+  the brackets to x/text on every run) and `bidi_mirror.go` (`mirrors`: mirrored characters and
+  bracket pairs, made once by `testdata/bidi/make.py mirror` from GNU FriBidi). `TestBidiCases`
+  holds `resolve` to `testdata/bidi/cases.txt`, some 2,000 texts with FriBidi's levels and order
+  at both directions (`make.py cases`). FriBidi 1.0.18 is no oracle for a combining mark after a
+  bracket (it pairs the brackets otherwise than BD16 and N0): `make.py` leaves those texts out,
+  and `TestBidiMarkAfterBracket` and `TestBidiCanonicalBrackets` (U+2329/U+232A pair with
+  U+3008/U+3009) hold them by hand. `TestBidiAgainstXText` of `gui/internal/host` compares
+  `ToVisual`'s order with x/text's public `bidi.Paragraph` over 8,000 generated texts read from
+  the right and those read from the left that its API can tell (it gives only whether a level is
+  odd, so no digits there; and it never pairs brackets, so none in the alphabets).
+  `FuzzToVisual` holds the invariants.
 
 ### Key conventions
 
@@ -1311,6 +1731,11 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
 - Text from the filesystem, errors or files is drawn only through `safeText` / `safePreview`
   (`utils.go`) at the drawing boundary, never changed in the model or in the paths operations
   use. `TestHostileNamesRenderInert` must cover any new draw site.
+- In a window, text of a file that is to be read as one is marked through `styles.bidi`
+  (`bidi.go`), after `safeText` and after it is cut to its cells, and never across two things a
+  click tells apart; twin-fm's frame must stay the same bytes (`TestBidiLeavesTwinFM`). A row
+  with marks that goes into a Lip Gloss box may be wrapped by it: draw it through `panesView`
+  (or run `styles.bidi.whole` on the box), so that a row whose marks are not whole loses them.
 - A target set that was a selection never silently becomes the cursor entry. When a reload
   leaves no selected file as it was, `pane.selectionLost` is set and `checkSelection` makes
   copy, move and delete refuse; only moving the cursor to another entry, Insert or showing
@@ -1352,13 +1777,521 @@ and sysfs) is left out; with nothing written (`packer.wrote`) no archive is made
   something has `msg.Text` set (any script; `String()` then returns the text, and `"space"`
   for a space). Text fields are `bubbles/textinput`; pastes arrive as `tea.PasteMsg`.
 
+## The GUI module (`gui/`)
+
+`twin-gui` is Twin in a window of its own: the same model and `Update`, run by a `Session`
+(`internal/twin/session.go`), its rendered frame drawn as a grid of cells (`internal/cellgrid`) by
+[go-gui](https://github.com/go-gui-org/go-gui) (immediate-mode, CGO-free, v0.102.0 with one patch,
+carried on a fork: see "The go-gui fork" below). It lives in `gui/`, a nested module (`github.com/meirka8/twin/gui`) with its
+own `go.mod` and `go.sum`, a `require github.com/meirka8/twin v0.0.0` and `replace
+github.com/meirka8/twin => ../`. Nested, so that go-gui and what it brings (go-glyph, purego, xgb,
+dbus, go-text, and newer versions of x/sys, x/text, x/image, x/sync, regexp2 and goldmark than the
+root pins) never enter `twin-fm`'s `go.mod`, `go.sum` or binary: a change in `gui/` must leave
+`git diff -- go.mod go.sum` at the root empty. The host itself imports godbus (`scheme.go`), which
+go-gui brings anyway. Go's `internal` rule lets the nested module import
+`internal/twin` and `internal/cellgrid`, since its path is below the root module's. `twin-gui`
+therefore runs Twin's code on the GUI module's versions of the shared dependencies; `go test
+github.com/meirka8/twin/internal/...` run inside `gui/` runs Twin's own tests on them (about 2
+minutes).
+
+```bash
+cd gui                                      # everything below runs here: the root's ./... does not see this module
+go build -tags prod ./cmd/twin-gui          # the build: without the tag F12 opens go-gui's inspector over the grid
+go vet ./... && go vet -tags prod ./...     # both tag sets
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run ./...   # finds ../.golangci.yml by itself
+go test -race ./... && go test -race -tags prod ./...   # keys_prod_test.go is of the tagged build only
+go mod tidy -diff && go mod verify
+go test github.com/meirka8/twin/internal/...            # Twin's own tests on this module's versions
+```
+
+The tests never open a window: `TestMain` (`helpers_test.go`) unsets `WAYLAND_DISPLAY`, `DISPLAY`
+and `GOGUI_WAYLAND` (and calls `twin.ChildMain(twin.TerminalRole)` first, the test binary being a
+program built on `internal/twin`, and sets `$TERMINAL` to `/bin/false`, so that no terminal
+emulator of the machine starts either), and everything is drawn on `gui.NewTestWindow` and go-gui's `soft` backend, into
+memory. Run them with the display variables unset all the same. They need a monospace font where
+go-glyph looks (the system's and the user's font folders, no fontconfig): DejaVu Sans Mono is what
+CI installs, and the tests that draw with the machine's fonts fail with `needsFont` without one
+(`TestHebrewIsDrawnInAPlainFace` and `TestMissingFontIsSaid` also want DejaVu Sans, of the same
+package, `fonts-dejavu-core`).
+They assert positions, sizes and pixels of rectangles, never a width a font measures. No test
+talks to a D-Bus of the machine: `TestMain` unsets `DBUS_SESSION_BUS_ADDRESS`, `newApp` has no
+colour scheme source (only `Main` gives it the portal's), and the portal's conversation is tested
+against a bus the test plays over a pipe (`fakeBus`, `scheme_test.go`).
+`TWIN_GUI_SHOTS=DIR` makes `TestGoldenFrameRenders` and `TestPicturesOnTheScreen` save their
+pictures there, and `TestBidiScenes` (skipped without it) draws folders of Hebrew and Arabic
+names through real sessions at scales 1 and 1.5, for the eye. `TestBidiTables` holds the tables
+of `internal/cellgrid`'s reordering to `golang.org/x/text/unicode/bidi`, which is why `gui/go.mod`
+requires x/text directly: its tables are of the Unicode of the Go that builds it (15 with Go 1.26,
+17 with 1.27), so with an older one only the code points that version has are compared, and with a
+newer one the test fails until the file is made again. The live tests read the screen through
+`live.text()`, the frame in the order it is written in, and click where the window drew a cell
+(`live.cell`, `drawn`): the window's own grid has right-to-left text turned round. `liveHooks.frame`
+rewrites the text of every frame the window gets (`countingSession.Frame`): the scene of names all
+read from the left is the same session with its right-to-left fields marked left-to-right. CI's `gui` job runs
+all of the above ("Commands").
+
+`gui/cmd/twin-gui/main.go` calls `twin.ChildMain(twin.TerminalRole)` and then `host.Main`. Everything else is
+`gui/internal/host`:
+
+- `host.go` — the package's rules (the comment at the top) and its constants: the font without a
+  `[gui]` setting (`fontFamily` "monospace", which go-glyph resolves itself, `fontSize` 14 logical
+  pixels, 10.5 points), the window's colours before Twin names its theme's and for a frame with no
+  `Look` (`defaultFG`, `defaultBG`), the grid the window opens at and the
+  smallest it asks for, `closeTimeout` (5 s), `gridID` (the ID of the container that holds the focus) and `canvasID`
+  (the canvas's in it), and `appID` ("twin-gui": the desktop entry's name, given to go-gui as
+  `WindowCfg.WMClass`, which is xdg_toplevel's app_id on Wayland and WM_CLASS on X11;
+  `TestWindowAppID`).
+- `app.go` — `Main(args, stdout, stderr) int` (flags `--version`, `--help`; exit code 2 with "no
+  display" when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set, before any window is made) and
+  `app`, the window with its session behind the `session` interface (`Send`, `Frame`, `Painted`,
+  `Notify`, `DragTried`, `DragPaths`, `DragStarted`, `SetLight`, `RequestQuit`, `Done`, `Close`; `*twin.Session`, or a test's fake). `run(loop)` runs
+  `backend.Run` on the main goroutine, catches SIGTERM, SIGHUP and SIGINT, recovers a panic of the
+  loop (the stack only for a `runtime.Error`) and reports through `report`, once: exit code 1 for a
+  session that did not open or close cleanly, 2 for a failure of the window. `init` is `OnInit`:
+  it opens the session (`open`, a field for the tests) with `NerdFont` from `drawsNerdFont` (a
+  layout of a few Nerd Font symbols: each must have a glyph) and `Light` from the desktop's colour
+  scheme (`awaitScheme`, below), takes the look of the session's first frame (the config's font,
+  and the theme's background as `Window.Config.BgColor`), sends the size and
+  true colour, and starts the goroutine that waits for `Done`. It names no background: the
+  window's own is the theme's. `closeSession` is the only caller of
+  `Session.Close`. `wake` / `waker` pass the session's `Wake` on; `closeRequest` is the close
+  button; `view` is the grid: a container (`gridID`; focusable, `AcceptsTextInput`, which is what
+  starts the input method and which a canvas does not have) around the one canvas (`canvasID`);
+  `placeIME` puts the input method's rectangle on the first cell of the last row; `resize`
+  measures the cell and sends `tea.WindowSizeMsg` only when the count of columns or rows changes;
+  `version` is the canvas's `VersionFn` (the frame's `Seq`, and `gen` plus the pictures' `gen` plus
+  `gui.ImageRegistryGen()`, so a new cell, a picture that came or went and an image go-gui let go
+  of draw again); `onDraw` draws, says once when a frame
+  is not drawn whole (`Grid.Skipped`, `Truncated`) and queues `Session.Painted`. The session is
+  opened with `Kitty`, `Graphics` (`pics.take`) and what a picture is sent as (`PicturePixels`
+  `picturePixels`, `PictureSide` `pictureSideMax`, `PictureUncompressed`); `resize` sends the size
+  again when the cell's pixels changed, which is how Twin learns the new cell
+  (`TestCellChangeIsSaid`); `pictureRefused` says the first picture that is not drawn on stderr
+  and, in a line, through `Session.Notify`, from the pictures' goroutine; `loopEnded`
+  frees the pictures. Input: `onKeyDown` and
+  `onMouseDown` are the container's (go-gui would move the focus for an unconsumed Tab, and marks
+  a press handled as it focuses the grid). How the window looks is the frame's `twin.Look`:
+  `version` hands every frame's look to `setLook`, which keeps only its font (`want`, a
+  `lookFont`) and, when that changed, marks it stale and runs `resize` (and
+  `Window.InvalidateLayout`, for the input method's rectangle); `resize` then calls `fonts`
+  (`fontsOf` with the backend's catalogue, `gui.ListSystemFonts`; the renderer's `faces`; a family
+  asked for that is not installed is said once, on stderr and through `Session.Notify`) and
+  measures the cell of that font. The colours are never kept: `renderer.setFrame` takes them from
+  the frame it parses and `onDraw` sets `Window.Config.BgColor` to that frame's background, which
+  go-gui reads after the pass as it draws what the pass made; the grid and its canvas have no
+  colour of their own. The desktop's colour scheme: `Main` sets `schemes` (`portalScheme`) and
+  calls `watchScheme` before the window is made; `setScheme` keeps the last report (`light`,
+  under `mu`, which `init` reads as it opens the session) and tells an open session a change
+  (`SetLight`); `awaitScheme` is the window's start waiting for the first report, `schemeWait`
+  (150 ms) at most since the bus was asked. `onEvent` (the window's `OnEvent`) takes what no shape
+  handles: characters, key ups, releases, moves, scrolls, `EventUnfocused` / `EventFocused`
+  (`away`). `key` runs `keyboard.keyDown` and sends or pastes (`paste`: `Window.GetClipboard` as
+  one `tea.PasteMsg`; more than `pasteMax`, 256 KiB, is refused whole with a notice through
+  `Session.Notify`, never cut), `mouse` runs `pointer.event` and sends at once, and then asks what to
+  drag when the move makes the press a drag (`drag.go`); files dropped on the window
+  (`EventFileDropped`, which go-gui sends on macOS only) are ignored by name; `copy` is the session's
+  `Clipboard` (queued to the window's thread, `Window.SetClipboard`). Everything goes through
+  `send`, which says a refusal other than `ErrSessionEnded` once. `exit`, `closeWait`, `loopWait`,
+  `startDrag` (`Window.StartFileDrag`: no test starts a drag) and `now` are fields for the tests.
+- `metrics.go` — `metrics`: the `font` (family and size in logical pixels) and its cell (the
+  advance of "M" by the line height) in whole device pixels
+  for one scale, the font's own advance and ascent, the stroke thickness and where an underline and
+  a strikethrough go, and `mono`: every printable ASCII character is as wide as "M" (`uniform`,
+  asked once a measure), so none needs fitting. `measure(tm, scale, font)` measures, or guesses
+  with no text measurer (0.6 by 1.2 of the size), and `newMetrics(tm, scale)` is it for `defaultFont`;
+  `gridSize(w, h)` is the columns and rows of a window in logical pixels, `px(v)` a device length
+  in the logical pixels go-gui draws in.
+- `render.go` — `renderer`: `setFrame` parses a frame into its grid only when `Seq` differs,
+  `draw(canvas)` draws it: pictures, backgrounds (one rectangle a run, those of the window's own
+  colour left out), marks, then text, each cluster alone at its cell. `canvas` is the six calls
+  used of `*gui.DrawContext` (a recorder in the tests). `fg` and `bg` are the window's own colours
+  under the frame parsed (`windowColors(f.Look)`), what `resolve` gives a cell with none of its
+  own. `place` is how a cluster is drawn (a `placing`, remembered by text, typeface and cells in
+  `fit`): the family, when the main font lacks it and `faces` finds one (`fonts.go`), how much
+  smaller, when it is wider than its cells, and how far down, so that its baseline is the row's
+  whatever the family's ascent. An ASCII character skips it only while the font is `mono`. The
+  placings are thinned between frames, never inside one: at the top of `draw`, once `fit` holds
+  `fitCacheMax` (4096), it becomes `fitOld` and starts empty, and `place` takes back from
+  `fitOld` what the frame asks for without measuring; so a frame of more clusters than the bound
+  is measured once, and what no frame uses any more is gone two thinnings later.
+  `parses`, `draws`, `skipped` and `truncated` are read by `app` and the tests.
+  When the frame's look asks (`twin.Look.Bidi`; a frame with no look does not), `setFrame` calls
+  `cellgrid.Grid.ToVisual` right after `ParseInto`, with the renderer's own `cellgrid.Bidi`:
+  right-to-left text is then in the order it is seen in, and nothing of the drawing knows
+  (`TestRightToLeftIsDrawnInVisualOrder`, `TestDrawingHebrewAllocatesNothing`).
+  Pictures: `placeholders` takes a run of placeholder cells apart into stretches that go on from
+  one another (`placed`: `Cell.Placement`, then the picture held under that id, the cell inside
+  its grid), `tile` joins stretches of the same columns in rows that follow into a `tile`, and
+  `pictures` draws each tile with one `ImageClipped`: the whole picture at the one place its
+  grid's first cell gives (`fitPicture`: fitted into `cols`×`rows` cells with its shape kept,
+  centred, on whole device pixels, as a terminal fits a virtual placement), clipped to the tile's
+  cells, the clip `clipInset` inside them because go-gui rounds a clip outwards (the tests hold
+  it to `clipOf`, a copy of go-gui v0.102.0's internal `gpu.ClipRect`: the soft backend alone
+  would pass without the inset, and `TestClipRoundingIsGoGUIs` fails when the pinned version
+  changes, so that the copy is read again). go-gui draws a
+  canvas's images under its rectangles whatever the order of the calls, so a tile's background is
+  drawn only beside the picture. `pictureFilter` is linear, as a terminal smooths a picture, but
+  for a tiny one (`tinySide`, 128 pixels) enlarged `tinyEnlarged` (4) times or more, which is
+  nearest. A placeholder with no picture held is its background. `TestPictureCellsOutOfPlace`
+  holds the tiles to cells that go on from one another.
+- `pictures.go` — the pictures Twin sent (the header comment has the rules): Twin is asked for
+  `picturePixels` (2^23: a picture that fills 3840×2160 device pixels is sent pixel for pixel),
+  no side over `pictureSideMax` (4096, all go-gui registers) and a PNG that is not compressed
+  (in this process the bytes cost nothing; compressing 8 megapixels costs Twin half a second and
+  the window a quarter). `pictures.take` is the session's `Graphics` and only queues the bytes;
+  one goroutine at a time (`work`, in `round`s) reads them in order with `twin.DecodeGraphics`
+  (`read`) and runs each command (`run`): a deletion frees, a picture is bounded
+  (`decodePicture`: `pngBytesMax`, the PNG header's size against `picturePixels` and
+  `pictureSideMax`), decoded here by `image/png` (go-gui's `RegisterEncodedImage` takes 16 MiB of
+  PNG at most), its pixels given to go-gui as they are (`pixelsOf`: no copy of an opaque 8-bit
+  picture) by `gui.UseImage` under a name used once (`pictureSerial`), and held by id (`hold`),
+  the oldest let go past `picturesMax` (8) or `pictureBytesMax` (64 MiB: two of the largest).
+  go-gui's registry is budgeted and lets go of what it used least: `setRegistryBudget` gives it
+  `registryBudget` (what is held here and its own 32 MiB), and `get`, the renderer's lookup,
+  registers a picture again should it be gone, and returns it without its pixels, so that the
+  renderer, which keeps what it looked up from frame to frame, never keeps a deleted picture's. A picture a later command of the batch deletes,
+  replaces or loses is not decoded. A write that cannot be read, or more than `pendingBytesMax`
+  (128 MiB) waiting, forgets everything held (`forgetAll`): blank, never a wrong picture; on
+  an overflow the write that came last is kept. `refuse` says the first refusal (`refused`, the
+  app's `pictureRefused`). A panic in a decoder is recovered there (`read`, `run`); one anywhere
+  else in the reader ends that goroutine and `crashed` starts another, which forgets everything
+  held, and after `crashesMax` (3) within one busy spell gives pictures up, which is said whatever
+  was said before; no call of go-gui's is made with
+  the lock held but under a defer. `gen` grows with every change and `changed` (the app's
+  `wake`) has the window draw again; `close` frees everything. `parse`, `decode` and `bytesMax`
+  are fields for the tests.
+- `boxdraw.go` — U+2500 to U+259F as rectangles: `boxArms` (the weight of each character's four
+  arms, checked against the Unicode names by `TestBoxArmsTable`), `drawLines` (light and heavy),
+  `drawDouble` (all-double), `drawCorner` (rounded corners: a quarter circle and two strokes),
+  `drawBlock` (halves, eighths, quarters, shades). `boxDrawn(r)` is false for the dashed lines, the
+  diagonals and single/double mixes, which are drawn as text with the cell declared to go-glyph.
+- `palette.go` — `indexed(n)` (0 to 15 a fixed palette, 16 to 255 xterm's cube and greys),
+  `lookColor` and `windowColors(look)` (the look's text and background, an indexed one as a cell
+  of that colour; `defaultFG` / `defaultBG` for no look), `resolve(style, winFG, winBG)`: the
+  colours drawn, through `cellgrid.Style.Resolve` for Reverse, Faint as a blend.
+- `fonts.go` — the fonts (the header comment has what go-glyph does by itself and the rules).
+  `font` is a family as go-glyph knows it and a size in logical pixels (`pointPx`: a point is 4/3
+  of one); `catalogue` is the families installed by lower-case name (go-glyph is exact about
+  case), nil when the backend lists none; `fontsOf(lookFont, catalogue)` gives the font, the
+  families to fall back on (the config's, then `fallbackFamilies`, of those installed, each once,
+  without the main one; a generic name such as `sans-serif` counts as installed) and the families
+  asked for that are missing.
+  `faces` chooses the family of a cluster: `family(text, wide)` is "" for one the main font has,
+  for a private-use character (an icon: go-glyph ranks the icon fonts) and for one no family of
+  the list has; else the first family that `has` it, which lays the cluster out in the family and
+  wants every glyph from the family's own file (`glyph.Item.FontPath`, `fileOf`: the file a space
+  is drawn from) and none the missing-glyph box. A cluster of two cells is asked of the config's
+  families only (`own`): the built-in ones have no ideograph, and a folder of Chinese names would
+  ask each of them about every character. A family that is the main font under another name is
+  left out.
+- `scheme.go` — the desktop's colour scheme (the header comment has the rules, and why go-gui's
+  own `SystemAppearance`, which runs `gsettings`, is not used): `portalScheme` is the
+  `schemeSource` of the settings portal, `watchPortal(ctx, dial, answerIn, report)` its
+  conversation on a connection of its own (godbus: `Auth`, `Hello`, `AddMatch` for
+  `SettingChanged` first, then `ReadOne`, or `Read` on an older portal, within `schemeTimeout`,
+  2 s). A signal is never believed, only taken as a hint (`appearanceHint`: the portal's member,
+  at the portal's path, for the appearance namespace, whoever sent it and whatever it says) to
+  read again: the scheme is always the answer to a read, which the bus routes to the portal's
+  owner. The connection's signal handler is `hints`, which keeps nothing: any number of hints
+  are one mark in a one-slot channel. After the first answer the watcher only waits in its
+  loop: a read runs on a goroutine of its own, one at a time, its answer in a buffered channel,
+  no two beginning within `hintPause` (100 ms); a hint that comes while a read is under way, or
+  before its answer is taken, is read again (`again`), since a portal may answer with the value
+  of before a change it has signalled already. Nothing is assumed of the order of signals and
+  answers. A scheme is reported when it differs from the last. `schemeOf` reads the value
+  (1 dark, 2 light, anything else none: dark). `sessionBusAddress` is the `unix:` entries of
+  `$DBUS_SESSION_BUS_ADDRESS`, else the socket `bus` of `$XDG_RUNTIME_DIR`: no other transport
+  is ever dialled (godbus would connect to a `tcp:` or `nonce-tcp:` host), and nothing is run to
+  find or start a bus. No bus, no portal or no answer is no scheme, said nowhere.
+- `keys.go` — the keyboard (the header comment has what go-gui sends for a press and the rules):
+  `keyboard.keyDown(e)` and `keyboard.char(e)` are the whole translation, pure but for the key
+  down that waits for its character (`typing`, `key`, `mods`; `reset` on key up and focus loss).
+  A key down is the message for a named key (`namedKeys`) and for a chord (Ctrl, Alt or Super
+  held: `commandMods`), with `chordCode` of go-gui's `KeyCode`, which on a Hebrew or Russian
+  layout is already the Latin letter; with AltGr, or for a key with no code, of `TypedKey` and
+  `TypedModifiers`. Any other key down sends nothing: its character event is the message, with
+  `Text` (the keypad's keys keep their code, `keypadKeys`; a letter outside ASCII gets
+  `BaseCode`), and a character event with Ctrl, Alt or Super is dropped, so a chord never types
+  whatever the backend sends after it. The text of a character event is a key press for each
+  grapheme cluster (`typedKey`, cut by `ansi.FirstGraphemeCluster` as `cellgrid` cuts a frame;
+  `tea.KeyExtended` for a cluster of several characters), which is how a terminal sends what an
+  input method commits; never one key press with the whole text, which Twin would read as the key
+  of that name (`Key.String` is the text: a commit of "delete" would be Delete), and never a paste.
+  `BaseCode` and the keypad's code on a key press that has text are for fidelity with a Kitty
+  terminal: nothing of Twin's reads them yet. `pasteKey` is Ctrl+Shift+V and Shift+Insert
+  (`keyPaste`); `notKeys` are the modifier and lock keys; `teaMods` leaves AltGr out; `typedText`
+  drops control characters.
+- `mouse.go` — the mouse (the header comment has the rules): `metrics.cellAt` is the cell under a
+  point in logical pixels, kept within the grid (`edgeSlack` for X11's divided pixels);
+  `pointer.event` turns a press, release, move or scroll into `tea.MouseClickMsg`,
+  `MouseReleaseMsg`, `MouseMotionMsg` (only with a button down and only on a new cell) and
+  `MouseWheelMsg` (one for every `wheelLines` lines, added up per axis in `wheelY` / `wheelX`,
+  dropped after `wheelPause`, a turn or a leave, at most `wheelBurst` an event), with Shift, Alt and
+  Ctrl; `blur` releases the buttons down when the keyboard is lost or the grid has no cell left,
+  and a move whose `Modifiers` no longer name a button that is down releases it (on Wayland no
+  release comes once the compositor took the pointer). `pointer.press` (its number `n`, cell,
+  place, time, `down`, `asked`) is the last press, which a drag starts from (`drag.go`): `down` is
+  true only while the button is. No double click is made up: Twin tells one from two clicks.
+- `drag.go` — dragging files out of the window (the header comment has the rules; Wayland only,
+  through the fork's `Window.StartFileDrag`). `pointer.dragDue(e)` is the gesture: a move
+  `dragThreshold` (8 logical pixels, GTK's) from the last press, which is the left button's,
+  made with no Shift, Ctrl or Alt, still down and the only button down; once a press
+  (`press.asked`). `app.dragOut` then tells Twin that the press became a drag attempt
+  (`Session.DragTried`, on the window's thread, so that it is ahead of any later click: the click
+  after such a press is never its double click, whether or not the drag starts; for every such
+  press, also once `dragging.unsupported` is set, when nothing more is asked) and asks
+  `Session.DragPaths` for the press's cell on a goroutine
+  of its own (it can take a second; `drag.asks` counts those on their way) and
+  `Window.QueueCommand` brings the answer to the window's thread, `app.dragAnswer`: dropped whole
+  when another press came since (`press.n`), silent for `twin.ErrNothingToDrag` and a session that
+  ended, any other refusal through `Session.Notify`, nothing handed over when the button is no
+  longer down; then `dragBound` (`dragPathsMax` 1000 paths; `dragLineMax`, 4096 bytes for a URI
+  and its CR LF, which is PIPE_BUF: the fixed fork writes the list a line a write, so a list its
+  reader does not get all of ends between two lines, never inside a path; `dragListMax`, 64 KiB
+  of URI list as `gui.FileURI` makes it, what a pipe usually takes at once; more is refused
+  whole) and `startDrag` with `gui.DragCopy` only and no `OnDone`. When it starts, the
+  button is released for Twin (`pointer.blur`), Twin is told (`Session.DragStarted`, which forgets
+  the click) and the note is shown. `gui.ErrFileDragNoPress` is silent,
+  `gui.ErrFileDragUnsupported` (X11) is said once a run and stops the asking
+  (`dragging.unsupported`), `gui.ErrFileDragBusy` is said (the fixed fork's Wayland backend never
+  answers it; the case stays as defence). Twin's rules of what may be dragged
+  are in `internal/twin/drag.go` and `drag_screen.go`, never here.
+- `version.go` — `versionLine`: the linker's `version`
+  (`-X github.com/meirka8/twin/gui/internal/host.version=...`), else the commit from the build info,
+  which names the gui module.
+
+Rules a change must keep:
+
+- **No test opens a window**, and none depends on a display: `gui.NewTestWindow`, the `soft`
+  backend, and `TestMain`'s unset variables. `backend.Run` is called from `Main` only; tests give
+  `app.run` a loop of their own.
+- **`Session.Close` exactly once, and never on the window's thread while it runs nor from `Wake`**:
+  every way out (Twin quitting, a signal, the loop returning or panicking) goes through
+  `app.closeSession`, and the window is closed only after it. The close button only calls
+  `RequestQuit`.
+- **`Wake` only invalidates.** It runs on the session's goroutine and must never wait: `wake`
+  leaves a mark in a one-slot channel, and `waker` calls `Window.InvalidateRender` (on X11 waking
+  go-gui's loop can wait for the server). Nothing of the renderer is touched outside the window's
+  thread; the frame is pulled there by `version`.
+- **The session is opened in `OnInit`**, not before the window: the fonts are known only then
+  (`NerdFont` is fixed at `NewSession`), and a window go-gui could not make (it exits by itself
+  with no GPU context, and panics otherwise) has then opened no session that would need closing.
+- **`Painted` follows a draw**: `onDraw` queues it through `Window.QueueCommand` with the `Seq` of
+  the frame it drew, so it runs on the loop's next pass, after the pixels are shown and after the
+  events dispatched meanwhile were sent; a pass that draws what go-gui kept tells Twin nothing.
+- **A frame is drawn in its own colours, whole.** The window's own colours are the theme's, which
+  every frame carries (`twin.Look`); the renderer takes them with the frame it parses and the
+  window is cleared with that frame's background, set in `onDraw`. Never keep a look's colours
+  between frames, and never give the grid or its canvas a colour: `TestFrameIsDrawnInItsOwnColours`
+  and `TestThemeSwitchDrawsNoMixedFrame` (every picture the window shows while the desktop turns
+  light and dark) fail when the clear colour comes a draw late.
+- **The window's start waits for nothing but `schemeWait`.** The bus is asked on its own
+  goroutine, before the window is made; a slow or missing bus is no scheme, and a late answer is
+  a change (`TestSchemeNeverHoldsTheWindow`).
+- **Only a unix socket is dialled, and no signal is believed.** The bus's address comes from the
+  environment (`TestSessionBusAddress` has every transport), and any client of the bus can send
+  this connection a signal: the scheme is only ever what the portal answers
+  (`TestPortalScheme`, `TestAppearanceHint`).
+- **The portal's watcher never waits in a read and keeps no signal**: a read is on its own
+  goroutine, a hint is a mark, and a hint during a read means one more read, whatever order the
+  portal answers in (`TestPortalSchemeStaleAnswer`, `TestPortalSchemeFlood`,
+  `TestPortalSchemeSilentPortalFlood`, `TestHintsKeepNothing`). Do not order hints against
+  answers by godbus's sequence numbers: a portal may answer a read with a value older than a
+  signal it has sent.
+- **The placings are never forgotten inside a frame**: measuring a cluster costs a layout or
+  several, so a frame must be measured once however many clusters it has
+  (`TestPlacingsOutliveALargeFrame`).
+- **The font's advance of another family lays nothing out either**: a cluster drawn in a fallback
+  family is placed at its cell and fitted to it like any other, its baseline on the row's
+  (`TestFallbackIsDrawnOnTheGrid`, `TestHebrewIsDrawnInAPlainFace`).
+- **Positions are whole device pixels.** A cell is a whole number of them at any scale (go-gui
+  draws in logical pixels, 1.25 or 1.5 of a device pixel on a scaled display), every rectangle and
+  cluster is at column × cell width, row × cell height, and a font's advance never lays anything
+  out: `TestCellGeometry`, `TestBoxDrawingJoins` and `TestGoldenFrameRenders` hold it at whole and
+  fractional scales.
+- **Box drawing and block elements are rectangles** that reach their cell's edges in the same
+  bands in every cell, never glyphs, so borders join and half-block pictures have no seams.
+- **A picture is drawn only where a placeholder cell names an image held**, at the place its
+  grid's first cell gives, clipped to whole cells: nothing here knows what a dialog or a scroll
+  is, and nothing of the protocol is parsed in `gui/` (`twin.DecodeGraphics`,
+  `cellgrid.Cell.Placement`). A cell whose picture is not held is blank, an id names one picture
+  at a time, and what cannot be read forgets everything rather than guess. Text of a file never
+  makes a placeholder cell (Twin's `unsafeRune`; `TestLivePictures` holds it in the window, with
+  a file's name and text that carry one). `Graphics` only queues: decoding is never on the
+  session's goroutine, nor on the window's thread.
+- **Nothing is drawn or parsed twice**: `setFrame` by `Seq`, `onDraw` only when go-gui's canvas
+  cache misses (`TestRedrawOnlyOnChange`), and the renderer allocates nothing per frame
+  (`TestDrawAllocatesNothing`, `TestDrawingPicturesAllocatesNothing`; `allocsPerRun` takes the
+  least of a few tries, since a session a test before closed may still have a command ending). A pass with nothing new still costs go-gui's own work, about 5 ms
+  at 200×60 (see `version`).
+- **Build with `-tags prod`**; a test of what the tag changes goes in a `//go:build prod` file
+  (`keys_dev_test.go` is its counterpart: `inspectorTakesF12`).
+- **One message a press, and a chord never types.** Text comes only from character events, a
+  named key or a chord only from the key down, and which of the two a press is is decided from
+  each event's own modifiers, never from what a backend leaves out (both send a character after
+  Alt+C). `TestKeyTranslation` presses every key of `twin.BoundKeys()` on the US keyboard of the
+  test's model (`keyboard_test.go`; its names are a table of its own) and wants Twin to read
+  exactly that key: a newly bound key the model cannot press fails it. The model's German,
+  Polish, Hebrew and Russian keyboards are pressed by `TestTypedText` and `TestChordsTypeNothing`.
+- **Text is typed a grapheme cluster at a time**, never as one key press with several
+  characters: Twin matches a key press by `String()`, which is its text (`TestIMECommit` commits
+  "delete" on a file and "enter" in a prompt).
+- **A click is sent as its event is handled**, on the window's thread, never through a queue of
+  the host's: the session stamps it then, so it goes before the `Painted` still queued for a frame
+  drawn meanwhile (`TestClickBeforePainted`). That is strict on Wayland, where the loop reads the
+  socket itself. On X11 a goroutine of go-gui's reads the connection, and go-gui runs a pass inside
+  a resize event, so a click can follow a `Painted` it came before by a moment; the session's
+  half second (`dragRowGuard`) is what makes that safe, and a `Painted` that is late only makes a
+  frame younger. Do not add a wait or a queue that could make the moment longer.
+- **A drag changes nothing of what Twin is sent**: the moves are only looked at, after their own
+  messages went out, so every existing mouse test holds as it is (`dragRig` in `drag_test.go`
+  gives every event to the pointer's translation alone too, and compares). Twin is told that a
+  press became a drag attempt before it is asked (`DragTried`, on the window's thread, never from
+  the goroutine that asks: a second click could overtake it, be a double click and run the
+  entry's `[[open]]` program; and for every attempt, on X11 too, where Twin is asked nothing;
+  `TestLiveDragTriedAgain`), and is asked once a
+  press, off the window's thread, for the press's cell; an answer is used only for the press it
+  was asked for, with its button still down, and never kept. Only `gui.DragCopy` is ever offered
+  and nothing is done when a drag ends: no `OnDone`. What Twin refuses is never decided again or
+  loosened in the host. No test starts a drag: `app.startDrag` is the test's, or go-gui's own on
+  a test window, which refuses for want of a window system.
+- **The grid keeps the keyboard**: every key down on it is consumed, a click of any button leaves
+  the focus there, and `view` gives it back if go-gui dropped it (`TestGridKeepsTheKeyboard`).
+  When the window loses the keyboard the buttons down are released for Twin and nothing of the
+  keyboard or the wheel is kept (`TestFocusLossReleases`).
+
+The tests of what Twin does with the input run a real session in a test window (`live_test.go`:
+`runLive` with `step`s that wait for a screen and then send a backend's events), in the folders
+`isolate` makes: one at a time, as a process has one session.
+
+Left to the desktop, and not worked around: the keys a compositor takes before any window sees
+them (commonly Alt+F1 and Alt+F2, which are Twin's drive pickers, Alt+F4, Alt+Tab, Alt+Space, the
+Alt+F5 to Alt+F10 window keys of GNOME and Xfce, Ctrl+F1 to Ctrl+F4 on KDE, every Super chord,
+Ctrl+Alt+F-keys, Print Screen, the input method's own switch keys) and F12 in a build without
+`-tags prod`. Taken by the window itself, before the translation: Ctrl+Shift+V and Shift+Insert,
+which paste, so a `[keys]` binding of the user's on either never runs, and nothing says so
+(DOCUMENTATION.md's "The window (twin-gui)" does). go-gui gives a key on a layout without
+Latin letters a Latin identity for letters and digits only, so there a chord on punctuation (Alt+/,
+Alt+.) is the key that types that character, not the US position as in a terminal; and a chord on
+a symbol the layout has under Shift reads with Shift (Alt+Shift+7 on a German keyboard, as in a
+terminal). On X11 without libxkbcommon, go-gui types no Hebrew, Cyrillic or Greek text.
+
+Not there yet: the preedit text of an input method is not drawn (its own window shows it), and its
+rectangle is the status line's start, not Twin's cursor; middle-click paste of the primary
+selection; right-to-left text in the lists and tables of
+dialogs and in messages that hold a name in a sentence (they are not marked by Twin yet, so
+`cellgrid`'s rule for unmarked text turns each Hebrew or Arabic word or phrase round where it
+stands, at a left-to-right base: a sentence's full stop is at its right, and a name reads
+otherwise in a message than in its pane), the joining of Arabic letters (each cluster is drawn alone), and
+the arrow keys of a text field following the visual order;
+changing the font's size from the keyboard (Ctrl+plus, Ctrl+minus and Ctrl+0 can be bound in
+`[keys]`, so the window does not take them); the 16 colours of `indexed` are fixed, not a
+setting; the window opens at the same pixels whatever the font (the config is read after it is
+made), and the title bar's light or dark is the desktop's (go-gui's `TitlebarDark` is not
+called); a family that has several widths resolves to whichever go-glyph met first (Noto Sans
+Hebrew to its Condensed face); pictures shown over more
+than 2^23 device pixels or 4096 across (a pane of a window larger than 4K: sent smaller, and
+enlarged by the window); dragging files out on X11 (go-gui has no XDND source), a picture of
+the files under the pointer while they are dragged, and drops onto the window (go-gui accepts
+none on Linux). Every pointer
+move still costs a pass of go-gui's (a window with an `OnEvent` has no idle moves).
+
+### The go-gui fork
+
+go-gui v0.102.0 cannot drag files out of a window on Linux. A patch that adds it for Wayland is
+carried on a fork, two commits over the v0.102.0 tag, and `gui/go.mod` names the second:
+
+```
+require github.com/go-gui-org/go-gui v0.102.0
+replace github.com/go-gui-org/go-gui => github.com/meirka8/go-gui v0.102.1-0.20261224200553-3fed121a950c
+```
+
+The `require` stays at v0.102.0, so the import paths are go-gui's, `TestClipRoundingIsGoGUIs`
+(which reads the `require` line) still holds `clipOf` to that version's `gpu.ClipRect`, and the
+packages' dependencies in `.goreleaser.yaml` and the flake's libraries are still those of
+v0.102.0's `Dlopen` calls: the patch opens no library (it uses the data device the clipboard has
+bound already).
+
+What the fork adds: `gui/file_drag.go` (`Window.StartFileDrag(FileDragCfg{Paths, Actions, OnDone})`,
+`FileURI`, `URIList`, `DragCopy`/`DragMove`/`DragAsk`, `FileDragLineMax`, `ErrFileDragUnsupported`,
+`ErrFileDragNoPress`, `ErrFileDragBusy`, `ErrFileDragPathTooLong`,
+`FileDragDropped`/`FileDragCancelled`), `gui/backend/gl/wayland_drag_linux.go` (a
+`wl_data_source`, `wl_data_device.start_drag`; its header comment has the rules), fields of
+`wlSeat` in `wayland_input_linux.go`, and their tests, which need no compositor. X11 and every
+other backend answer `ErrFileDragUnsupported`. The first commit (8c1357c) is the drag as it was
+first written, the second what was wrong with it; never build a window on the first alone. What
+the second holds, each with a test in `wayland_drag_linux_test.go`:
+
+- **A list is never cut inside a path.** The list of URIs is written to the receiver's pipe a
+  line a write, and no line is longer than PIPE_BUF (`gui.FileDragLineMax`, 4096 with its CR LF;
+  `ErrFileDragPathTooLong`), which a pipe takes whole or not at all. So wherever the writing
+  stops it stops between two lines: fewer files, never half a path, which would be the path of
+  another file or of a folder above. That is a pipe's promise only: a descriptor that is not a
+  FIFO is refused (`wlDragPipe`). The first commit wrote the list whole, with a deadline of 5 s.
+- **A target cannot make a write wait.** Whether a write blocks is a flag of the open pipe, which
+  the target shares (it keeps a descriptor of the write end it handed over, and could clear the
+  flag: the loop's thread, or a `Close`, would then wait for it for ever). So `wlDragPipe` opens
+  the pipe again through `/proc/self/fd` and writes through that description, which is the
+  window's alone. Without `/proc`, or for a target that runs as another user (a pipe is its
+  maker's), nothing is served.
+- **A drop is not handed an empty list.** As a `send` is handled, as many whole lines as the pipe
+  takes are written at once, without blocking the loop; only the rest goes to a goroutine. A list
+  that fits the pipe is there before anything can close the pipe.
+- **After a drop the writes run on**, with no deadline, until the reader has read or closed its
+  end, whether the drag then ends as finished or as cancelled (a target that frees its offer
+  without `finish` reads as cancelled, and may read the list afterwards). A drag cancelled with
+  no drop has its pipes closed.
+- **The writes left open are the seat's, 64 at most** (`wlSeat.dragWrites`, `wlDragWritesMax`),
+  whichever drags they are of, so drags that are over leave no more than that behind. Past the
+  bound one is closed for the newest: first those asked for before their drag was dropped (a
+  look at the list as the pointer came over), the oldest first, and only then a target's read
+  made after its drop. All are closed when the seat goes.
+- **Only `text/uri-list` is offered.** The list as plain text would be typed by a terminal and
+  run a line at a time (`file:///x/a` is also a relative path), and given to a web page's text
+  field.
+- **A drag is never taken for running** once a button is down on the window again: the next
+  start supersedes it (kept while its target reads after a drop, ended as cancelled otherwise).
+  A `start_drag` that a compositor ignores (a stale serial: as their sources read, Mutter, KWin
+  and Smithay say nothing, and only wlroots cancels the source; not tried on each) would
+  otherwise leave every later drag answered `ErrFileDragBusy`, which the Wayland backend now
+  never answers.
+- **The serial is the press that holds the pointer** (`wlSeat.grabSerial`, `grabButtons`: the
+  first button down, counting those go-gui has no name for), and a drag starts with exactly one
+  button down.
+
+What the host relies on: `StartFileDrag` is called on the window's thread with a button down;
+`ErrFileDragNoPress` when none is; the URIs are made by `FileURI` (every byte but letters, digits
+and `-._~/` as `%XX`); the list is written as above. It relies on no end of a drag being reported
+(no `OnDone`), refuses a line over 4096 bytes itself (`dragLineMax`), and uses no symbol that the
+second commit added.
+
+Moving to a new go-gui version: rebase the fork's commits onto the new tag (or drop the fork if
+go-gui has taken an outbound drag upstream, and call its API from `app.startDrag`; then read
+how it writes the list, what it offers and when it takes a drag for over), push it, set
+the `require` to the new tag, then in `gui/` run `go mod edit
+-replace=github.com/go-gui-org/go-gui=github.com/meirka8/go-gui@COMMIT` and `go mod tidy`, which
+writes the commit as a pseudo-version. (The fork's `go.mod` keeps go-gui's module path, as a
+replacement must, so it cannot be required under its own.) Then do what a go-gui bump needs
+anyway: `TestClipRoundingIsGoGUIs` and `clipOf`, the `Dlopen` calls against the packages'
+dependencies, the flake's `vendorHash`. CI, goreleaser and Nix fetch the fork like any module, so
+it must stay public; `proxyVendor` in `flake.nix` downloads a replacement module like any other.
+To try the host against a fork that is not pushed, leave `gui/go.mod` alone: copy it and `go.sum`
+somewhere else, point the copy's two `replace` lines at absolute folders (the fork's checkout,
+and this repository's root), and run the commands in `gui/` with
+`GOFLAGS=-modfile=/that/copy/go.mod`; golangci-lint does not take that flag, and runs instead
+with `GOWORK` naming a `go.work` elsewhere that has `use /…/gui` and the fork's `replace`.
+
 ## Releasing
 
 The man page and `CHANGELOG.md` ship in the archives and the deb/rpm; goreleaser's before hook writes
-`twin-fm.1.gz` at the repo root (gitignored), since hooks run before `--clean` empties `dist/`. At a
+`twin-fm.1.gz` at the repo root (gitignored; the root `.gitignore` anchors `/twin` and `/twin-fm`), since hooks run before `--clean` empties `dist/`. At a
 release tag, rename the CHANGELOG's "Unreleased" section to the version and date.
 
 Demos: `demo/*.tape` (vhs) and `demo/setup.sh`, which builds `twin-fm` and a fixture tree in a temp dir with `HOME` and `XDG_*` there. The Demos workflow (`workflow_dispatch` only, `.github/workflows/demos.yml`) renders them to `docs/demo/*.gif` and uploads them as an artifact; commit them by hand. `TestDemoSizes` holds each GIF to 1.5 MiB and all to 6 MiB.
+
+Merging `main` into `dev` (the GUI's trunk): a new `.go` file at the root of `main` moves to `internal/twin/` with
+its package line changed to `package twin`; a test that compares `%T` strings expects `twin.X`, not `main.X`; and
+a test reaches a root file through `atRoot`.
 
 Every phase ends with a semver tag on `main` (`v0.2.0` for Phase 1, and so on); fixes in
 between get patch tags. Only the user tags and pushes.
@@ -1373,21 +2306,35 @@ between get patch tags. Only the user tags and pushes.
    publishes the GitHub release, with notes from the merged PRs. The same run builds the `twin-fm` deb and rpm packages (`nfpms`; programs Twin can use are
    recommends, never depends; `checksums.txt` covers them). Only the release job has
    `contents: write`.
-5. Check the release page (archives, `.deb`, `.rpm`, checksums), then download an archive and run `twin-fm --version`: it prints
-   `twin-fm vX.Y.Z`. A build without the linker flag (`go build`) falls back to
-   `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `main.go`).
+   It also ships `twin-gui` (built in `gui/` with `-tags prod`, version flag
+   `-X github.com/meirka8/twin/gui/internal/host.version=...`) for the same two architectures, in an
+   archive, deb and rpm of its own (`twin-gui`, with `packaging/twin-gui.desktop`), so twin-fm's
+   carry no window libraries. The binary is dynamic (glibc) though built without cgo, and opens its
+   libraries at run time: the packages' dependencies are written by hand in `.goreleaser.yaml`, so
+   read go-gui's `Dlopen` calls again when its version changes.
+5. Check the release page (archives, `.deb`, `.rpm`, checksums, of both programs), then download an archive and run `twin-fm --version`: it prints
+   `twin-fm vX.Y.Z` (`twin-gui --version`: `twin-gui vX.Y.Z`). A build without the linker flag (`go build ./cmd/twin-fm`) falls back to
+   `debug.ReadBuildInfo`, a pseudo-version in a git checkout (see `versionString` in `internal/twin/main.go`). The flag is `-X github.com/meirka8/twin/internal/twin.version=...`, set in `.goreleaser.yaml`, which builds `./cmd/twin-fm`.
 
 To try the build without publishing: `goreleaser check` and `goreleaser release --snapshot
 --clean` (or `go run github.com/goreleaser/goreleaser/v2@v2.20.6 ...`), then delete `dist/`.
-The `packages` job of `ci.yml` builds the same snapshot on every push and lists the `.deb` and
-`.rpm` contents; by hand, `dpkg-deb -I/-c dist/*.deb` and `rpm -qlp dist/*.rpm`. The Nix flake
-(`flake.nix`, package `twin-fm`) is built by the `nix` job of `ci.yml`; when `go.mod` or `go.sum`
-changes, that job fails with the new `vendorHash` ("got: sha256-..."), which goes into `flake.nix`.
-Its version is the commit, not the tag.
+The `packages` job of `ci.yml` builds the same snapshot on every push, lists the archive, `.deb` and
+`.rpm` contents, and fails if twin-fm's hold `twin-gui` or twin-gui's lack the binary, desktop file or
+licence; by hand, `dpkg-deb -I/-c dist/*.deb` and `rpm -qlp dist/*.rpm`. The Nix flake
+(`flake.nix`, packages `twin-fm` and `twin-gui`) is built by the `nix` job of `ci.yml`; when `go.mod`
+or `go.sum` changes (for `twin-gui`, `gui/go.mod` or `gui/go.sum`), that job fails with the new
+`vendorHash` ("got: sha256-..."), which goes into `flake.nix`. Its version is the commit, not the tag.
 
 A tag that failed can be deleted (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`),
 the problem fixed on `main` and the tag made again; never move a tag that has a published
 release, make a patch tag instead.
+
+Tag only commits that are on `main`; never tag from `dev` or a feature branch. `release.yml`
+starts with an `on-main` job that fails the run, before CI or goreleaser start, unless the
+tagged commit is reachable from `origin/main`; its error says to delete the tag and tag the
+merge commit on `main`. The other workflows publish nothing from other branches: `ci.yml` runs
+on every branch and only builds and checks, `pages.yml` deploys on pushes to `main` (run its
+`workflow_dispatch` from `main` only), `demos.yml` is by hand and uploads an artifact.
 
 ## Agent team
 
