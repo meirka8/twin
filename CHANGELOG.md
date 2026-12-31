@@ -8,6 +8,71 @@ each tag also carries the list of merged pull requests, which goreleaser writes.
 
 The versions before 1.0 are one per phase of the roadmap, so each entry is a summary.
 
+## Unreleased
+
+### Added
+
+- `twin-gui`: Twin in a window of its own (Wayland or X11). It runs the same code as `twin-fm`,
+  with the same keys, config file, state and plugins, and takes typed text in any layout, an
+  input method's text, paste (Ctrl+Shift+V, Shift+Insert) and the mouse. See "The window
+  (twin-gui)" in DOCUMENTATION.md.
+- Programs that need a terminal (the editor, the shell, the command line, the user menu, `ssh`
+  and `udisksctl` asking, terminal plugins) run from `twin-gui` in your terminal emulator:
+  `[gui] terminal`, else `$TERMINAL`, else the first one found.
+- Picture previews in `twin-gui` are drawn at the window's own resolution.
+- With `[theme] mode = "auto"`, `twin-gui` follows the desktop's light or dark setting. `[gui]
+  font`, `font_size` and `fallback_fonts` set its fonts.
+- Files can be dragged out of `twin-gui` onto other applications, on Wayland: press an entry and
+  move the pointer. A selected entry drags the selection. The files are offered as a copy only,
+  as a list of file addresses and not as text, and Twin changes nothing for a drag. See "Dragging files out of the window" in
+  DOCUMENTATION.md.
+- `twin-gui` packages of its own: release archives, `.deb`, `.rpm` and the Nix flake's `twin-gui`,
+  with a desktop entry.
+- `twin-gui` reads Hebrew and Arabic names from the right: a name is laid out from the side of
+  its first letter, with its digits, Latin words and brackets in their places, so a
+  right-to-left name shows its extension at the left (`א.exe` is drawn as `exe.א`). It looks the
+  same in its pane, in the status line, in a pane's header (each folder of the path, the branch
+  and the tab labels by themselves), in quick view's and info's borders, in info's values and
+  in the viewer's title. The viewer and quick view lay their documents out too: a Hebrew
+  paragraph of a text file is flush right with its full stop at its left, every line it is
+  wrapped into read from the right; source code, JSON and the diff of code read from the left
+  with the Hebrew ordered inside the line; rendered Markdown by its headings, paragraphs,
+  lists, quotes and table cells; the names of a folder's tree and of an archive's listing as
+  in a pane. Text fields read the same way: a value from the side of its first letter, the
+  cursor on the character it stands on, a prompt's value after the prompt and a dialog's
+  flush right in its field; the command line and its history are shell text, read from the
+  left. Dialogs show a name, a path, a host or a plugin's text as a value of its own the same
+  way: the conflict dialog, the Multi-Rename table, the favorites and the history, the jobs
+  panel's current entry, the plan of Synchronize Directories, the drive picker, the Connect
+  dialog, the user menu, the palette and the help screen. `[gui] bidi = false` turns it off.
+  In a sentence that names a file (a question, a notice, an error, the log) only each
+  Hebrew or Arabic word is turned round where it stands, and Arabic letters are not joined
+  yet. `twin-fm` is unchanged: there the terminal lays the text
+  out.
+
+### Changed
+
+- The code moved to `internal/twin`, with the command in `cmd/twin-fm`: install with
+  `go install github.com/meirka8/twin/cmd/twin-fm@latest` (the binary is `twin-fm`) and build with
+  `go build ./cmd/twin-fm`. The old path `github.com/meirka8/twin` no longer holds a command.
+- A plugin's `focus`, `select` and `goto` apply only if you have not pressed a key, clicked, turned
+  the wheel or pasted in Twin since you started it; otherwise they are dropped, with a notice. They
+  could redirect your next Move or Delete. A `goto` is also dropped when the cursor, the selection or
+  the folder of either pane changed.
+- No move of a plugin calls a pane back that is on its way to another folder, `reload` included.
+- The moves of a terminal plugin are dropped when a pane they need is still loading after 5
+  seconds, and so is any plugin's `goto` whose folder takes longer than that to list.
+- An archive that finishes being read after its pane went elsewhere says so, instead of nothing.
+
+### Fixed
+
+- The half second in which Copy, Move, Delete and others refuse after a plugin moved the panes
+  counts from the end of its moves: selecting thousands of entries could use it up. Such a select
+  is also much faster.
+- After a terminal plugin, a pane whose source does not answer no longer holds up the other's
+  listing, and a pane whose `goto` could not be listed is read again.
+- A `goto` dropped while its pane was under another tab no longer leaves that tab loading for ever.
+
 ## 1.0.0 - 2026-12-20
 
 Phase 8, Ecosystem and 1.0.

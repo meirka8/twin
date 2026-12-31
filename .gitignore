@@ -1,8 +1,14 @@
 # Binaries
-# Matches the directory name or explicit build output
-twin
-twin-fm
-twin_manager
+# The build output at the top only: unanchored, these would also ignore internal/twin and
+# cmd/twin-fm
+/twin
+/twin-fm
+/cmd/twin-fm/twin-fm
+# twin-gui, built in the gui module (cd gui && go build -tags prod ./cmd/twin-gui: the tag
+# gives F12 to Twin instead of go-gui's inspector) or in its command's folder
+/gui/twin-gui
+/gui/cmd/twin-gui/twin-gui
+/twin_manager
 *.exe
 *.exe~
 *.dll
@@ -16,6 +22,7 @@ twin-fm.1.gz
 
 # nix build output
 result
+result-gui
 
 # Test binary, built with `go test -c`
 *.test

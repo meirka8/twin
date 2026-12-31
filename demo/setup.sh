@@ -7,7 +7,7 @@ TWIN_DEMO_ROOT="$(pwd)"
 TWIN_DEMO_TMP="$(mktemp -d)"
 # Build before HOME changes, so go keeps its own caches.
 mkdir -p "$TWIN_DEMO_TMP/bin"
-go build -o "$TWIN_DEMO_TMP/bin/twin-fm" "$TWIN_DEMO_ROOT" || return 1
+go build -o "$TWIN_DEMO_TMP/bin/twin-fm" "$TWIN_DEMO_ROOT/cmd/twin-fm" || return 1
 export PATH="$TWIN_DEMO_TMP/bin:$PATH"
 export HOME="$TWIN_DEMO_TMP/home"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"
